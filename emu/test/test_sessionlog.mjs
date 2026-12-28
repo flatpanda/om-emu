@@ -10,7 +10,7 @@
 //     a save changes nothing: the pending idle slices stay for the next log entry, the log has no entry of it
 //     refusals: a log of another model, named with both models; another firmware release; a log without its first
 //         inputs; a saved session under other options (each named), S-LENS among them; a session.json from before the
-//         fields, and a session.jsonl, not checked; another --c3d, in both formats; by Player.run too, before a session starts
+//         fields, and a session.jsonl, not checked; another battery, --c3d, --jpeg or --lv-frames, in both formats; by Player.run too, before a session starts
 //     cards: a replay's cards take the log's capacities; the note for a card that was not blank
 //     the route: 200 with the document, 409 once stopped, 504 with no answer, 400 for a bad timeout
 //     the pages: both have the buttons and the line that says what the file holds; the names and the line after a save
@@ -28,9 +28,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { notRun } from './testrun.mjs';
+import { testCards } from '../checks/lib/cardenv.mjs';
 
 const EMU = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const LATE_NS = 50_000;                         // the latest input seen in a replay: 33,154 ns (4.9.6)
@@ -45,11 +46,11 @@ const thrown = (f) => { try { f(); return null; } catch (e) { return e.message; 
 export async function sessionlogUnits() {
   const t = tester(), { ok } = t;
   const F = await import('../src/lab/sessionfile.mjs');
-  const { Player, replayC3dRefusal } = await import('../src/lab/player.mjs');
+  const { Player, replayC3dRefusal, replayDspRefusal, replayLvFramesRefusal } = await import('../src/lab/player.mjs');
   const { PlayApi } = await import('../src/lab/playapi.mjs');
-  const { MODEL, MODEL_INFO } = await import('../src/fw/model.mjs');
+  const { MODEL, MODEL_INFO, LENS_DEFAULT } = await import('../src/fw/model.mjs');
   const { MODELS } = await import('../src/fw/models.mjs');
-  const { ACTIONS, parsePlayArgs } = await import('../host/playcli.mjs');
+  const { ACTIONS, parsePlayArgs, takeReplayJpeg } = await import('../host/playcli.mjs');
   const { playerArgs } = await import('../web/args.mjs');
   const U = await import('../web/ui.mjs');
 
@@ -132,29 +133,74 @@ export async function sessionlogUnits() {
   ok(whyModel({}) === null && whyModel({ model: undefined }) === null && whyModel({ model: other }, 'd/s.jsonl') === null && F.replayModelRefusal(file, '{') === null,
     'this model\'s log, one that names none, a session.jsonl and a malformed file are not refused here');
   ok(whyModel({ model: 'E999', firmware: undefined })?.includes('ran on E999: refused'), 'a model this tree does not have is named too');
-  const whyFile = (o, a = [], lens = 'native') => F.replayFileRefusal(file, saved(o), parsePlayArgs(['--replay', file, ...a]), lens);
+  const whyFile = (o, a = [], lens = LENS_DEFAULT) => F.replayFileRefusal(file, saved(o), parsePlayArgs(['--replay', file, ...a]), lens);
   ok(whyFile({}) === null && whyFile({}, ['--debug-api']) === null, 'the same options replay (idle is the replay\'s own; --debug-api may be added)');
   const hdmi = { args: { ...F.SAVED_ARGS, hdmi: 'on', debug_api: true } };
   ok(/ran with --hdmi on, --debug-api: refused/.test(whyFile(hdmi) ?? '') && whyFile(hdmi, ['--hdmi', 'on', '--debug-api']) === null && /ran with no --hdmi: refused/.test(whyFile({}, ['--hdmi', 'on']) ?? ''),
     `other options are refused by name: ${whyFile(hdmi)}; ${whyFile({}, ['--hdmi', 'on'])}`);
-  if (MODEL_INFO.lens_native) ok(/OM_EMU_LENS=stand-in/.test(whyFile({ lens: 'stand-in' }) ?? '') && whyFile({ lens: 'stand-in' }, [], 'stand-in') === null, 'S-LENS in the log and not in the run: refused');
+  const other_lens = LENS_DEFAULT === 'native' ? 'stand-in' : 'native', asked = `OM_EMU_LENS=${other_lens}`;
+  if (MODEL_INFO.lens_native) ok(whyFile({ lens: other_lens })?.includes(`ran with ${asked}: refused`) && whyFile({ lens: other_lens }, [], other_lens) === null && whyFile({}, [], other_lens)?.includes(`ran with no ${asked}: refused`),
+    'the other lens than the body\'s default in the log and not in the run, or the other way round: refused');
   ok(whyFile({ ...hdmi, format: undefined }) === null, 'a session.json\'s options are its user\'s, as before');
   ok(/first 1000 inputs/.test(whyFile({ inputs_dropped: 1000, format: undefined }) ?? '') && /version 2/.test(whyFile({ version: 2 }) ?? ''), 'a log without its first inputs and an unknown version are refused');
+  // the battery: in the document and its command, and refused where this run's is another
+  const B = player({}, { battery: '5:2' }), bdoc = ask(B).log, cmd = bdoc.replay.split(' '), whyB = (o, battery, f = file) => F.replayBatteryRefusal(f, J(o), battery);
+  ok(bdoc.battery === '5:2' && B.session_doc().battery === '5:2' && cmd[cmd.indexOf('--battery') + 1] === '5:2' && parsePlayArgs(cmd.slice(cmd.indexOf('--model') + 2)).battery === '5:2' && !('battery' in player().session_doc()) && !/battery/.test(ask(player()).log.replay), `the battery's option is in the document and its command: ${bdoc.replay}`);
+  ok(/ran with --battery "?5:2"?: refused with none \(give --battery "?5:2"?\)/.test(whyB(bdoc, null) ?? '') && /refused with --battery 60 /.test(whyB(bdoc, '60') ?? '') && whyB(bdoc, '5:2') === null && /names no --battery: refused with --battery 60 \(leave it out; .*add "battery": "60"/.test(whyB(JSON.parse(saved()), '60') ?? '') && whyB({}, null) === null && whyB(bdoc, null, 'd/s.jsonl') === null,
+    `another battery is refused by name: ${whyB(bdoc, null)}; ${whyB({}, '60')}`);
+  const old = { args: { usb: 'cable' }, stand_ins: ['H-PWRCHECK'], inputs: [] };
+  ok(/a --battery that the file does not name/.test(whyB(old, null) ?? '') && whyB(old, '60') === null && whyB({ ...old, args: { usb: 'charger' } }, null) === null && whyB({ ...old, args: { usb: 'charger' }, battery: '60' }, '60') === null, `a document from before the field: ${whyB(old, null)}`);
+  ok(thrown(() => player({ replay: file }, { readReplay: () => J({ ...bdoc, inputs: [] }) }).run()) === whyB(bdoc, null), 'the Player refuses it before a session starts');
   // --c3d, in both formats: a saved session's as its other options, a session.json's by replayC3dRefusal
   const model = { args: { ...F.SAVED_ARGS, c3d: 'model' } }, on = ['--c3d', 'model'];
   ok(/ran with --c3d model: refused/.test(whyFile(model) ?? '') && /ran with no --c3d: refused/.test(whyFile({}, on) ?? '') && whyFile(model, on) === null && whyFile({ args: { hdmi: 'off' } }) === null && /ran with no --c3d: refused/.test(whyFile({ args: { hdmi: 'off' } }, on) ?? ''),
     'a saved session under another --c3d is refused, one that names none is the default\'s');
   ok(whyFile({ args: undefined }) === null && /ran with no --c3d: refused/.test(whyFile({ args: undefined }, on) ?? ''), 'a saved session with no args at all is the default\'s too (an ordinary session.json without them is not checked, below)');
+  // --jpeg: a replay runs under the log's; one that names none, made before the option or by a Player without it, had blocks
+  ok(F.replayJpeg(file, saved({ args: undefined })) === 'blocks' && F.replayJpeg(file, saved({ args: { hdmi: 'on' } })) === 'blocks' && F.replayJpeg(file, saved({ args: { jpeg: 'full' } })) === 'full' && F.replayJpeg('d/session.jsonl', '{}') === null && whyFile({}, ['--jpeg', 'blocks']) === null
+    && F.sessionFile({ ...base(), args: {} }, END).args.jpeg === 'blocks' && F.sessionFile({ ...base(), args: { jpeg: 'full' } }, END).args.jpeg === 'full', 'the --jpeg of a log, and of a session saved without the option');
+  const gave = (...a) => parsePlayArgs(['--replay', file, ...a]).jpeg_asked, whyJpeg = (args, jpeg, f = file) => F.replayJpegRefusal(f, J({ args, inputs: [] }), jpeg);
+  ok(!gave() && gave('--jpeg', 'full') && gave('--jpeg=blocks'), 'whether the user gave --jpeg');
+  ok(whyJpeg({}, 'blocks') === null && whyJpeg({}, undefined) === null && whyJpeg({ jpeg: 'full' }, 'full') === null && whyJpeg({ jpeg: 'full' }, 'blocks', 'd/s.jsonl') === null
+    && /ran with --jpeg blocks: refused with --jpeg full/.test(whyJpeg({}, 'full') ?? '') && /ran with --jpeg full: refused with --jpeg blocks/.test(whyJpeg({ jpeg: 'full' }, undefined) ?? ''), `a log under another --jpeg is refused, both ways: ${whyJpeg({}, 'full')}`);
+  const full = J({ args: { jpeg: 'full' }, inputs: [] });
+  ok(thrown(() => player({ replay: file }, { readReplay: () => full }).run()) === F.replayJpegRefusal(file, full, undefined), 'the Player refuses it before a session starts');
+  // play.mjs: the log's where the user gives none; one given is kept, and refused where the log has another
+  const taken = (args, ...given) => { const a = parsePlayArgs(['--replay', file, ...given]), why = takeReplayJpeg(a, J({ args, inputs: [] })); return [a.jpeg, why === null]; };
+  ok(J([taken({}), taken({ jpeg: 'full' }), taken({}, '--jpeg', 'full'), taken({ jpeg: 'full' }, '--jpeg', 'blocks'), taken({}, '--jpeg', 'blocks')]) === J([['blocks', true], ['full', true], ['full', false], ['blocks', false], ['blocks', true]]),
+    `--replay without --jpeg, and with one the log agrees with or not: ${J([taken({}), taken({ jpeg: 'full' }), taken({}, '--jpeg', 'full'), taken({ jpeg: 'full' }, '--jpeg', 'blocks')])}`);
   const plain = (args) => J({ args, inputs: [] }), logOf = (c3d) => J(player({ c3d }).session_doc()), whyC3d = (text, c3d, f = file) => replayC3dRefusal(f, text, c3d);
   ok(/ran with --c3d model: refused with --c3d stand-in \(give --c3d model\)/.test(whyC3d(logOf('model'), undefined) ?? '') && /ran with --c3d stand-in: refused with --c3d model \(give --c3d stand-in\)/.test(whyC3d(logOf('stand-in'), 'model') ?? ''),
     'the player\'s own session.json under another --c3d is refused, both ways');
   ok(whyC3d(logOf('model'), 'model') === null && whyC3d(logOf('stand-in'), undefined) === null, 'and replays under its own');
+  // --dsp the same way (H-DSPMODEL)
+  const dspLog = (dsp) => J(player({ dsp }).session_doc()), whyDsp = (text, dsp) => replayDspRefusal(file, text, dsp) ?? '';
+  ok(/ran with --dsp model: refused with --dsp stand-in \(give --dsp model\)/.test(whyDsp(dspLog('model'))) && /ran with --dsp stand-in: refused with --dsp model/.test(whyDsp(dspLog('stand-in'), 'model')) && whyDsp(dspLog('model'), 'model') === '' && whyDsp(plain({})) === ''
+    && /ran with --dsp model: refused/.test(whyFile({ args: { ...F.SAVED_ARGS, dsp: 'model' } }) ?? ''), 'a session under another --dsp is refused, in both formats');
   ok(whyC3d(plain({}), undefined) === null && /ran with --c3d stand-in: refused with --c3d model/.test(whyC3d(plain({}), 'model') ?? ''), 'a log whose args name none ran with the stand-in, and is refused with model');
   ok([undefined, 'model'].every((c) => [['{}', file], ['{', file], [plain({ c3d: 'model' }), 'd/s.jsonl']].every(([x, f]) => whyC3d(x, c, f) === null)), 'a document without args, a malformed one and a session.jsonl are not checked');
   const foreign = { args: { ...F.SAVED_ARGS, c3d: 'native' } };
   ok([[], on].every((a) => /ran with --c3d native, another om-emu's .*: refused$/.test(whyFile(foreign, a) ?? '')) && [undefined, 'model'].every((c) => /ran with --c3d native, another om-emu's .*: refused$/.test(whyC3d(plain({ c3d: 'native' }), c) ?? '')),
     `a log marked native is refused in both formats and under both, saying why: ${whyC3d(plain({ c3d: 'native' }), 'model')}`);
   ok(thrown(() => player({ replay: file }, { readReplay: () => plain({ c3d: 'model' }) }).run()) === whyC3d(plain({ c3d: 'model' }), undefined), 'the Player refuses it before a session starts');
+  // --lv-frames, whose default was off before it was auto: in both formats by replayLvFramesRefusal, a log that names
+  // none ran with off (the Player's own rule); a body whose TAKE is never native is not checked
+  const lvLog = (v) => J(player({ lv_frames: v }).session_doc()), lvOld = J({ ...F.sessionFile(base(), END), args: { ...F.SAVED_ARGS, lv_frames: undefined } });
+  const lvSaid = (v, r) => (['E143', 'E146', 'E147'].includes(MODEL) ? `--replay ${file}: the session ran with --lv-frames "${v}": refused with --lv-frames ${r} (give --lv-frames ${v})` : null);
+  const lvRows = [[lvLog('off'), 'auto'], [lvLog('auto'), 'off'], [plain({}), 'auto'], [lvOld, 'auto'], [saved({ args: { ...F.SAVED_ARGS, lv_frames: 'off' } }), 'auto'], [lvLog('auto'), undefined]].map(([x, r]) => replayLvFramesRefusal(file, x, r));
+  ok(J(lvRows) === J([lvSaid('off', 'auto'), lvSaid('auto', 'off'), lvSaid('off', 'auto'), lvSaid('off', 'auto'), lvSaid('off', 'auto'), lvSaid('auto', 'off')]), `a log under another --lv-frames is refused, one that names none ran with off: ${J(lvRows)}`);
+  ok([[lvLog('off'), 'off'], [lvLog('auto'), 'auto'], [plain({}), 'off'], [plain({}), undefined], ['{}', 'auto'], ['{', 'auto']].every(([x, r]) => replayLvFramesRefusal(file, x, r) === null) && replayLvFramesRefusal('d/s.jsonl', lvLog('off'), 'auto') === null,
+    'the same value replays; a document without args, a malformed one and a session.jsonl are not checked');
+  ok(whyFile({ args: { ...F.SAVED_ARGS, lv_frames: 'off' } }) === null, 'a saved session\'s --lv-frames is that check\'s alone');
+  ok(F.sessionFile({ ...base(), args: {} }, END).args.lv_frames === 'off' && F.sessionFile(base(), END).args.lv_frames === 'auto', 'a file saved from a Player without the option says off, what it ran with');
+  ok(MODEL !== 'E143' || thrown(() => player({ replay: file, lv_frames: 'auto' }, { readReplay: () => lvLog('off') }).run()) === lvSaid('off', 'auto'), 'the Player refuses it before a session starts');
+  const f3 = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sessionlog-lv-')), 's.json');
+  try {
+    fs.writeFileSync(f3, lvLog('off'));
+    const code = `const { replayLvFramesRefusal: f } = await import(${J(new URL('../src/lab/player.mjs', import.meta.url).href)}); const fs = await import('node:fs'); console.log(JSON.stringify(f('s.json', fs.readFileSync(${J(f3)}, 'utf8'), 'auto')));`;
+    const [e118, e147] = ['E118', 'E147'].map((m) => spawnSync(process.execPath, ['--input-type=module', '-e', code], { env: { ...process.env, OM_EMU_MODEL: m }, encoding: 'utf8' }));
+    ok(e118.stdout.trim() === 'null' && /ran with --lv-frames/.test(e147.stdout), `E118, where the option changes nothing, replays a log of either value; E147 refuses: ${e118.stdout}${e118.stderr.slice(0, 200)} ${e147.stdout}${e147.stderr.slice(0, 200)}`);
+  } finally { fs.rmSync(path.dirname(f3), { recursive: true, force: true }); }
   const trimmed = player();
   trimmed.log_count = 21000; trimmed.log = [];
   ok(trimmed.session_doc().inputs_dropped === 21000 && !('inputs_dropped' in player().session_doc()), 'session.json counts the inputs trimmed from memory');
@@ -194,7 +240,7 @@ export async function sessionlogUnits() {
 // ---- the pages in Chrome, and the replay on node -------------------------------------------------------------------------
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function startPlay(args) {
-  const child = spawn(process.execPath, [path.join(EMU, 'bin/play.mjs'), '--no-browser', ...args], { env: { ...process.env, OM_EMU_NVRAM: '', OM_EMU_CARD: 'off' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [path.join(EMU, 'bin/play.mjs'), '--no-browser', ...args], { env: { ...testCards(), OM_EMU_NVRAM: '' }, stdio: ['ignore', 'pipe', 'pipe'] });
   const p = { child, log: '', exited: null };
   child.stdout.on('data', (d) => { p.log += d; }); child.stderr.on('data', (d) => { p.log += d; });
   p.exited = new Promise((r) => child.on('close', r));
@@ -346,6 +392,7 @@ export async function sessionlogBrowser(host) {
     fs.writeFileSync(bare, J(host === 'play' ? { ...doc, nvram: undefined } : { ...doc, inputs: doc.inputs.filter((e) => e.input.type !== 'dial') }));
     const k = await replay(bare, path.join(tmp, 'control'));
     ok(k.last !== last.frame, `control: ${host === 'play' ? 'without the kept state' : 'without the dial\'s input'} the replay ends on another frame: ${k.last}`);
+    ok(p.thrown.length === 0, `thrown on the page, caught by nothing: ${J(p.thrown)}`);
   } catch (e) { ok(false, `${host}: ${e.stack?.slice(0, 900) ?? e}`); } finally {
     c?.cleanup(); server?.close(); server?.closeAllConnections?.();
     if (play) play.child.kill('SIGKILL');

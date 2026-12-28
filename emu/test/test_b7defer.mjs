@@ -66,7 +66,7 @@ export async function deferSession() {
   for (const [camapp3, control, standIn] of [[false, false, false], [true, false, false], [false, false, true], [false, true, true]]) {
     const tag = `${camapp3 ? 'camapp 3 (play module off)' : 'camapp 1'}${standIn ? ', no-dispvsync, --time lab' : ''}${control ? ', control (every set counted)' : ''}`;
     if (control) NavLab.prototype.awaiting = () => false;
-    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'off', start: 'menu', tab: '7,5,1', no_camseq: true, debug_api: true,
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'off', start: 'menu', tab: '7,5,1', debug_api: true,
       out: '<out>', no_wait_on_error: true, camapp: '1', ...(standIn ? { x_mutant: 'no-dispvsync', time: 'lab' } : {}) }, env);
     if (camapp3) { pl.camapp_components = true; pl.camapp_native_tra = true; pl.camapp_play_native = false; }
     try {
@@ -81,9 +81,9 @@ export async function deferSession() {
           const inp = type === 'key' ? { type, id: x, action } : { type, token: x };
           const seq = pl.submit(inp);
           pl.tick();
-          const r = pl.pop_result(seq);
-          results.push([type === 'key' ? `${x} ${action}` : x, r?.error ?? null, lab.state(), lab.get(MODE_SLEEP), deferred.length]);
-          if (r?.error) break;
+          const r = pl.pop_result(seq), error = r ? r.error ?? null : 'no result after its tick';
+          results.push([type === 'key' ? `${x} ${action}` : x, error, lab.state(), lab.get(MODE_SLEEP), deferred.length]);
+          if (error) break;
         }
         if (results.at(-1)[1]) break;
       }

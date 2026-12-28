@@ -10,7 +10,8 @@
 // --calls: the directory of the replayed scenarios' inputs (default emu/scenarios/calls; osd's are generated when it
 // holds none, bin/run.mjs osdDoc).
 // --png: where the page's screenshots go (shooting screen, menu, Super Control Panel); default emu/out/web/png.
-// --rounds N: timing rounds of Chrome against node, alternating (default 1).
+// --rounds N: timing rounds of Chrome against node, alternating (default 1); not with --quick or --page-only, nor
+// --page-only with --skip-page.
 // What runs:
 // - node (B2): web/runner.mjs with the pure sha256 (src/util/sha256.mjs) on the blocks unpacked from the .BIN by
 //   src/fw/olyfw.mjs (the resource block cut to its prefix; the NAND extract the Worker keeps, src/fw/labfw.mjs
@@ -61,7 +62,7 @@ import { dump as dumpTrace } from '../src/trace/tracer.mjs';
 import { createHash as nodeHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { asTracer } from '../checks/lib/tracecmp.mjs';
-import { defaultChrome, CHROME_PATHS, startChrome, openPage as openTarget } from '../host/chrome.mjs';
+import { defaultChrome, CHROME_PATHS, startChrome, openPage as openTarget, KEEP_SENT } from '../host/chrome.mjs';
 import { parseArgs } from '../checks/lib/args.mjs';
 import { exitFor } from '../checks/lib/env.mjs';
 
@@ -74,6 +75,9 @@ try {
     { opt: '--chrome', type: 'path', metavar: 'PATH' }, { opt: '--calls', type: 'path', metavar: 'DIR' }, { opt: '--png', type: 'path', metavar: 'DIR' },
     { opt: '--rounds', type: 'int', metavar: 'N' }, { opt: '--skip-page', type: 'flag' }, { opt: '--quick', type: 'flag' }, { opt: '--page-only', type: 'flag' },
     { opt: '--keep', type: 'flag' }]);
+  // the options that would leave nothing to run, or a round without its job or its firmware
+  if (args.page_only && (args.quick || args.skip_page)) args.error('--page-only goes with neither --quick nor --skip-page');
+  if (args.rounds > 1 && (args.quick || args.page_only)) args.error('--rounds goes with neither --quick nor --page-only');
 } catch (e) { process.exit(exitFor('webgate.mjs', e)); }
 const opt = (k, d = null) => args[k.slice(2).replaceAll('-', '_')] ?? d;
 // absolute: Chrome's DOM.setFileInputFiles does not resolve a relative path against the gate's directory (seen on macOS:
@@ -235,17 +239,18 @@ async function sampled(fn) {
   try { const value = await fn(); return { value, peak }; } finally { clearInterval(t); }
 }
 
-// A page target with its Workers auto-attached; every network request recorded (B7), console errors kept. ready: an
-// expression that holds once the page can be driven, awaited after the load event (the player page's module goes on
-// past it: its top-level await of the model import delays the file input's listener and window.__playPage).
-const requests = [], consoleLines = [];
+// A page target with its Workers auto-attached; every network request recorded (B7), console errors kept, and
+// what the page and its Workers threw and nothing caught (a failure at the end). ready: an expression that holds once the
+// page can be driven, awaited after the load event (the player page's module goes on past it: its top-level await of the
+// model import delays the file input's listener and window.__playPage).
+const requests = [], consoleLines = [], opened = [];
 async function openPage(url, ready = null) {
   const onEvent = (m, fromPage) => {
     if (m.method === 'Network.requestWillBeSent') requests.push({ url: m.params.request.url, method: m.params.request.method, post: !!m.params.request.hasPostData, target: fromPage ? 'page' : 'worker' });
-    if (m.method === 'Runtime.exceptionThrown') consoleLines.push('EXCEPTION ' + JSON.stringify(m.params.exceptionDetails).slice(0, 800));
     if (m.method === 'Runtime.consoleAPICalled' && ['error', 'warning'].includes(m.params.type)) consoleLines.push(`${m.params.type} ${m.params.args.map((a) => a.value ?? a.description).join(' ').slice(0, 800)}`);
   };
-  const { S, ev, detach, close: closeTarget, sessionId } = await openTarget({ send, listeners }, url, { onEvent, waitLoad: true });
+  const { S, ev, detach, close: closeTarget, sessionId, thrown } = await openTarget({ send, listeners }, url, { onEvent, waitLoad: true });
+  opened.push({ url, thrown });
   if (ready !== null) {
     const end = performance.now() + 60000;
     while (!await ev(ready)) {
@@ -265,7 +270,6 @@ async function openPage(url, ready = null) {
 }
 
 // ---- B5: the runner in the Worker, from the file (fresh profile), then from the OPFS cache
-const chromeRes = {};
 for (const [round, useFile] of PAGE_ONLY ? [] : QUICK ? [['file', true]] : [['file', true], ['cache', false]]) {
   const page = await openPage(`${ORIGIN}/web/gate.html`);
   if (useFile) await page.setFile('#fwfile');
@@ -276,7 +280,6 @@ for (const [round, useFile] of PAGE_ONLY ? [] : QUICK ? [['file', true]] : [['fi
     let res;
     try { res = await sampled(() => page.ev(`gateRun(${JSON.stringify(job)})`)); } catch (e) { fail(`B5 ${round} ${j.key}: ${e.message.slice(0, 1500)}`); continue; }
     const m = res.value, wall = Math.round(performance.now() - t0);
-    chromeRes[`${round}:${j.key}`] = { ...m, wall, load: l0, rss: res.peak };
     let verdict = '';
     if (j.key === 'lz4') verdict = `LZ4 decode of the two blobs ${m.out.ms} ms (${m.out.sizes.join(', ')} bytes)`;
     else if (j.name === 'play-perf-workload') {
@@ -330,6 +333,7 @@ const PAGE_READY = '!!window.__playPage';         // web/index.html sets it last
 const unwall = (entries) => JSON.stringify(entries.map((e) => { const x = { ...e }; if (x.record) { x.record = { ...x.record }; delete x.record.seconds; } return x; }));
 if (!argv.includes('--skip-page') && !QUICK) {
   const page = await openPage(`${ORIGIN}/web/index.html?idle=off&nvram=0&card=0`, PAGE_READY);
+  await page.ev(KEEP_SENT);
   const t0 = performance.now();
   await page.setFile('#fwfile');
   const settled = `(() => { const p = window.__playPage, s = p.status, d = p.drawn; return !!(s && d && s.phase === 'running' && s.queue === 0 && d.seq === s.frame_seq); })()`;
@@ -337,7 +341,7 @@ if (!argv.includes('--skip-page') && !QUICK) {
   if (!await until(settled)) fail('B6: the page did not reach a running session with its first frame drawn');
   log(`page (idle off): session up with its first frame ${Math.round(performance.now() - t0)} ms after the file was set (load ${load()})`);
   const shot = async (name) => { const { data } = await page.S('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(path.join(PNG, `${name}.png`), Buffer.from(data, 'base64')); };
-  const state = () => page.ev(`(() => { const p = window.__playPage, s = p.status; return { drawn: p.drawn, canvas: p.canvasSha16(), frame_seq: s.frame_seq, gui: s.gui, gui_name: s.gui_name, last: s.last && s.last.input, error: s.input_error, results: window.__player.frame && window.__player.frame.rgba_sha16 }; })()`);
+  const state = () => page.ev(`(() => { const p = window.__playPage, s = p.status; return { drawn: p.drawn, canvas: p.canvasSha16(), frame_seq: s.frame_seq, gui: s.gui, gui_name: s.gui_name, last: s.last && s.last.input, error: s.input_error, sent_rgba: window.__player.frame?.seq === p.drawn.seq ? window.__player.frame.rgba_sha : null }; })()`);
   const checks = [];
   checks.push({ what: 'power on', ...(await state()) });
   await shot('page-shooting');
@@ -431,6 +435,7 @@ if (!argv.includes('--skip-page') && !QUICK) {
     c.node_rgba = want ?? null;
     if (!want) fail(`B6 ${c.what}: node published no composite ${c.drawn?.sha16}`);
     else if (want !== c.canvas) fail(`B6 ${c.what}: the canvas ${c.canvas} != node's RGBA ${want} of composite ${c.drawn.sha16}`);
+    if (c.sent_rgba !== c.canvas) fail(`B6 ${c.what}: the canvas ${c.canvas} != the RGBA the Worker sent, ${c.sent_rgba}`);
   }
   for (const c of checks) log(`page ${c.what}: frame ${c.drawn?.seq} ${c.drawn?.sha16} GUI ${c.gui} ${c.gui_name}; canvas ${c.canvas} ${c.canvas === c.node_rgba ? '==' : '!='} node ${c.node_rgba}`);
   log(`page session log: ${pageLog.inputs.length} entries, ${logSame ? 'equal to' : 'DIFFERENT from'} node's run of the ${sent.length} inputs the page sent`);
@@ -540,6 +545,7 @@ const foreign = requests.filter((q) => !q.url.startsWith(ORIGIN + '/') || q.meth
 log(`network (B7): ${requests.length} requests (${requests.filter((q) => q.target === 'worker').length} from Workers), ${foreign.length} not a body-less GET to ${ORIGIN}; server saw ${served.length} requests, methods ${[...new Set(served.map((x) => x[0]))].join(',')}`);
 for (const q of foreign) fail(`B7: ${q.method} ${q.url}${q.post ? ' with a body' : ''} (${q.target})`);
 if (served.some((x) => x[0] !== 'GET')) fail('B7: the server saw a request other than GET');
+for (const { url, thrown } of opened) for (const t of thrown) fail(`exception, ${url.slice(ORIGIN.length)}: ${t}`);
 if (consoleLines.length) log(`console: ${consoleLines.slice(0, 10).join('\n  ')}`);
 ws.close();
 cleanup();

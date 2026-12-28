@@ -9,7 +9,7 @@
 // run-time base of the image (the peak of pointer - string start over the image's pointers; E143: 0x60021020), the
 // MMIO family (mov-imm32 loads of E143's ISC 0x97000000 / VSC 0x9bb80000 against E144's ISC 0x8fe00000 / VSC
 // 0x9c000000 / OSD engine 0x9c100000) and whether the resource block holds olycompress blobs (resources.mjs's origin
-// rule needs one).
+// rule needs one). It exits 1 when a body's checksums column says BAD.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -102,6 +102,7 @@ async function survey(files) {
       if (b.typ === 'OE' && b.flags === 0x100) rom = Buffer.from(r.data);
       if (b.typ === 'OE' && b.flags === 0x101) res = Buffer.from(r.data);
     }
+    if (!ok) process.exitCode = 1;
     const name = path.basename(file);
     if (!rom) { console.log([`E${name.slice(6, 9)}`, name, blocks.length, ok ? 'ok' : 'BAD', 'no OE 0x100 block'].join('\t')); continue; }
     const img = Buffer.from(rom);

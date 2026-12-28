@@ -279,7 +279,7 @@ const TAPS = { 2048: [64, 34, -2], 1024: null };   // the library's rows for a r
 // control's decimation). Of a size that is no whole number of blocks the whole luma blocks, and the chroma for their
 // width halved and rounded up, the last block's mean over the samples it has (A-IMGPIPE-15, 4.8.md 4.8.40).
 // part {w, h, cx, cy}: the view shows w x h pixels around (cx, cy) of the picture, which the prefilter runs over whole
-// odd [x, y]: 1 for an axis whose map is centred on the even size (A-IMGPIPE-21, docs/hle-gaps/4.8.md 4.8.43)
+// taps: one axis's row for both, or [x's, y's]. odd [x, y]: 1 for an axis whose map is centred on the even size (A-IMGPIPE-21, docs/hle-gaps/4.8.md 4.8.43)
 export function expectedView(pic, dw, dh, taps, codes = null, pick = false, part = null, odd = [0, 0]) {
   const lumaW = codes ? Math.floor(pic.components[0].width / (codes[0] + 1)) : 0;
   const reduce = (c, k) => {
@@ -295,8 +295,9 @@ export function expectedView(pic, dw, dh, taps, codes = null, pick = false, part
   const [cy, cb, cr] = pic.components.map(reduce), w = cy.width, h = cy.height;
   const filt = (c) => {
     if (!taps) return c.samples;
-    const [c0, c1, c2] = taps;
     const pass = (src, horizontal) => {
+      const [c0, c1, c2] = Array.isArray(taps[1]) ? taps[horizontal ? 0 : 1] ?? [] : taps;
+      if (c0 === undefined) return src;
       const o = new Uint8Array(src.length);
       for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) {
         const g = (k) => (horizontal ? src[y * c.width + Math.max(0, Math.min(c.width - 1, x + k))] : src[Math.max(0, Math.min(c.height - 1, y + k)) * c.width + x]);
@@ -377,7 +378,7 @@ export function imgpipeUnits() {
       ok(j.refused && why.test(j.said) && u.runs === runs && !u.luma_go, `let through with ${what}: refused: ${j.said}`);
     }
     const mark = mem(0xab0bd800, 64), j = job();
-    ok(!j.refused && j.L.src === 0x08000000 && j.L.dst === 0xab0bd800 && u.runs === runs + 1 && u.luma_runs === 1 && u.busy() && !u.luma_go && intc.line[irq] === 0, `let through it runs: ${JSON.stringify(j)}, ${j.said}`);
+    ok(!j.refused && j.L.src === 0x08000000 && j.L.dst === 0xab0bd800 && u.runs === runs + 1 && u.hand_luma_runs === 1 && u.luma_runs === 0 && u.busy() && !u.luma_go && intc.line[irq] === 0, `let through it runs: ${JSON.stringify(j)}, ${j.said}`);
     clock.advance(clock.t + 10 * RUN_NS, false);
     ok(!u.busy() && intc.line[irq] === 1 && mem(0xab0bd800, 64).join() === mark.join(), 'it ends with the block\'s interrupt and writes no pixel');
     wr(0x120, 0x100000);
@@ -1083,7 +1084,7 @@ export function imgpipeUnits() {
   bus.write(SRC, ac);
   const fpic = refDecode(ac), fq = { pic: fpic, stream: SRC, w, h, dw: w, dh: h, dst: FDST, pitch: FPITCH, work: FWORK, taps: null };
   const fmasks = [0x80001, 0x100001, 0x107];
-  const wsent = new Uint8Array(4096).fill(0x5a), fsent = new Uint8Array(FPITCH * 2 * h + 64).fill(0x5a);
+  const FWP = Math.ceil(w / 64) * 128, wsent = new Uint8Array(FWP * h).fill(0x5a), fsent = new Uint8Array(FPITCH * 2 * h + 64).fill(0x5a);
   bus.write(FWORK, wsent); bus.write(FDST - 32, fsent);
   t0 = clock.t;
   const fe = request(fq, {}, { masks: fmasks, skip: mapPf });
@@ -1093,10 +1094,15 @@ export function imgpipeUnits() {
     let wrong = 0, spilled = 0;
     for (let y = 0; y < h; y++) for (let x = 0; x < rowb; x++) if (got[32 + y * 2 * FPITCH + x] !== fe.out[y * rowb + x]) wrong++;
     for (let i = 0; i < got.length; i++) { const o = i - 32, inside = o >= 0 && o % (2 * FPITCH) < rowb && Math.floor(o / (2 * FPITCH)) < h; if (!inside && got[i] !== 0x5a) spilled++; }
-    const [cy] = fpic.components, last = u.last();
+    const [cy, cb, cr] = fpic.components, last = u.last();
+    // the codec's picture in the work buffer too, as the view decode's (A-IMGPIPE-5; docs/hle-gaps/4.8.md 4.8.40)
+    const buf = mem(FWORK, wsent.length), off = buf.reduce((n, b, i) => {
+      const y = Math.floor(i / FWP), k = i % FWP, x = k >> 1;
+      return n + (b !== (k >= 2 * w ? 0x5a : k & 1 ? (x & 1 ? cr : cb).samples[y * cb.width + (x >> 1)] : cy.samples[y * cy.width + x]));
+    }, 0);
     ok(wrong === 0 && spilled === 0 && fe.out.every((b, i) => i & 1 || b === cy.samples[i >> 1]) && last.full === true && last.work === FWORK && last.dst === FDST && last.dst_width === w
-      && mem(FWORK, wsent.length).every((b) => b === 0x5a) && rd(0x120) === 0x100000 && intc.high(irq),
-      `the full-size decode: after RUN_NS the codec's ${w} x ${h} picture is at the destination 1:1 as 3074 pairs (${wrong} bytes differ, ${spilled} beside them), the work buffer untouched (A-IMGPIPE-5), the decode's end raised`);
+      && off === 0 && rd(0x120) === 0x100000 && intc.high(irq),
+      `the full-size decode: after RUN_NS the codec's ${w} x ${h} picture is at the destination 1:1 as 3074 pairs (${wrong} bytes differ, ${spilled} beside them), and in the work buffer (A-IMGPIPE-5: ${off} bytes differ), the decode's end raised`);
   }
   ack(); end();
   for (const [name, re, over] of [['a destination of another size', /full-size decode's destination/, { [P.dst_size]: (h << 16) | (w - 2), [P.dst_last]: ((h - 1) << 16) | (w - 3) }],
@@ -1639,8 +1645,9 @@ export function imgpipeUnits() {
     ['an input code other than 4', /\+0x47c|0, 0, 0x107/, { over: { 0x47c: 3 } }],
   ];
   for (const [name, re, opt] of zcases) ok(refused(re, () => { scaled(opt); go(); }), `the scaled encode: ${name} is refused: ${said.slice(said.indexOf('(')) || 'no bus error'}`);
-  said = '';
-  ok(throwsAs(() => encode({ masks: [0x98080, 0x1190101, 0x507] }), BUS), `the encode under the still program's unit masks is refused: ${said.slice(said.indexOf('('))}`);
+  // (+0x1a4, which that program does not write, is left out: its read would be refused before the codec's encode)
+  ok(refused(/the codec's encode: modelled for the unit masks/, () => encode({ masks: [0x98080, 0x1190101, 0x507], skip: [0x1a4] })),
+    `the encode under the still program's unit masks is refused outside still mode: ${said.slice(said.indexOf('('))}`);
   return { checks: t.checks, bad: t.bad };
 }
 
@@ -1666,7 +1673,7 @@ export async function decodedFitUnits() {
     `E147's EVF view: IMG1 at the bank fits the fill's 1024 x 768 frame with the decode inside it (${JSON.stringify(f && { ...f, regs: undefined })})`);
   const inner = fit(e147, [...regs.slice(0, 5), (BANK + 43 * PITCH) >>> 4, ...regs.slice(6)]);
   ok(inner?.path === 'decode' && inner.src[1] === 682, 'IMG1 at the decode\'s first row still fits the decode itself');
-  const none = (name, src, r = regs) => ok(fit(src, r) === null, `control, no frame: ${name}`);
+  const none = (name, src, r = regs, c = 1) => ok(fit(src, r, c) === null, `control, no frame: ${name}`);
   none('the decode alone, no fill', { decoded: [decode(300)] });
   none('the decode before the fill', { filled: [fill(400)], decoded: [decode(300)] });
   none('a decode outside the fill (one row past its end)', { filled: [fill(100)], decoded: [decode(300, { dst: BANK + 87 * PITCH })] });
@@ -1677,12 +1684,16 @@ export async function decodedFitUnits() {
   const info = { filled: [fill(100, { dst: BANK2, bytes: 1800, rows: 600 })], decoded: [decode(300, { dst: BANK2 + 62 * PITCH, dst_width: 474, dst_height: 316 })] };
   const fi = fit(info, tft, 2);
   ok(fi?.path === 'fill' && fi.base === BANK2 && fi.src[0] === 900 && fi.src[1] === 600, `INFO's detail view on the TFT: IMG1 at the second bank fits the fill's 900 x 600 frame with the decode inside it (${JSON.stringify(fi && { ...fi, regs: undefined })})`);
-  none('INFO on the TFT without its decode (S-PLAYDEC\'s request, before 4.1.45)', { filled: info.filled, decoded: [decode(50)] }, tft);
+  none('INFO on the TFT without its decode (S-PLAYDEC\'s request, before 4.1.45)', { filled: info.filled, decoded: [decode(50)] }, tft, 2);
   // a bank an older view was decoded into, filled since (X: playDecodeSession's INFO into the first bank): the fill's
   // frame, not the older decode's; the older decode alone, or newer than the fill, is the decode's frame
   const old900 = decode(50, { dst: BANK2, dst_width: 900, dst_height: 600 }), fo = fit({ ...info, decoded: [old900, ...info.decoded] }, tft, 2);
   ok(fo?.path === 'fill' && fit({ decoded: [old900] }, tft, 2)?.path === 'decode' && fit({ filled: info.filled, decoded: [decode(150, { dst: BANK2, dst_width: 900, dst_height: 600 })] }, tft, 2)?.path === 'decode',
     `a decode older than the fill at IMG1's address gives way to the fill's frame (${fo?.path}); alone, or newer than the fill, it is the frame`);
+  // a view of 898 columns (1024 x 684; X), which the firmware puts at the frame's first column: IMG1 shows the frame's 900
+  const near = (over = {}) => fit({ filled: info.filled, decoded: [decode(300, { dst: BANK2, dst_width: 898, dst_height: 600, ...over })] }, tft, 2);
+  ok(near()?.path === 'fill' && near().base === BANK2 && near().src.join() === '900,600' && near({ dst_width: 1000 })?.path === 'decode' && near({ pitch: PITCH * 2 }) === null,
+    `a decode 2 columns narrower than its fill, from its first column, leaves the frame the fill's: ${JSON.stringify(near()?.src)}; one that is wider is its own`);
   // the unit's rectangle copy (mode 1; docs/hle-gaps/4.2.md 4.2.17): the EVF's index page (X: 1600 x 1130 at 0xb8000000,
   // IMG1's pitch 3200, DMALD 0xc8), and the enlarged view's pan at one pixel per pixel (X: the fill, then the copy)
   const PAGE = 0xb8000000, index = [0, null, null, 0x640, 0x3046a, PAGE >>> 4, 0xc8, 0xc8, 0, 0];
@@ -1709,14 +1720,14 @@ export async function decodedFitUnits() {
   ok(row(fit(again, win(1200), 2)) && row(fit({ ...again, filled: again.filled.slice(0, -1).concat(slotCopy(302, 2)) }, win(1200), 2)), 'and where its slot was filled and copied anew, or filled anew beside a newer copy');
   ok(at(fit({ filled: [...slots, copy(300, { dst: PAGE, bytes: 9700, rows: 700, pitch: ROW })], decoded: other }, win(1200), 2), PAGE, 4850, 700), 'control: a newer copy over more than the slots is the frame itself');
   ok(at(fit({ filled: [slots[1], slotCopy(200, 1)], decoded: other }, win(1000), 2), slot(1), 970, 600), 'control: one slot alone, its copy is the frame');
-  none('a swipe\'s slots without a copy', { filled: slots, decoded: other }, win(1200));
+  none('a swipe\'s slots without a copy', { filled: slots, decoded: other }, win(1200), 2);
   // a playing movie (X, E143: docs/hle-gaps/4.8.md 4.8.57): two fills of 47 rows and between them the picture, 900 x 506
   const band = (t_ns, row, over = {}) => fill(t_ns, { dst: BANK2 + row * PITCH, bytes: 1800, rows: 47, ...over }), film = (over = {}) => decode(300, { dst: BANK2 + 47 * PITCH, dst_width: 900, dst_height: 506, ...over });
   const fm = fit({ filled: [band(100, 0), band(101, 553)], decoded: [film()] }, tft, 2);
   ok(fm?.path === 'bands' && fm.base === BANK2 && fm.src.join() === '900,600' && fm.stride === PITCH, `a movie's picture between its two bands is IMG1's frame (${JSON.stringify(fm && { ...fm, regs: undefined })})`);
-  none('a movie\'s picture without the band below', { filled: [band(100, 0)], decoded: [film()] }, tft);
-  none('a movie\'s picture a row further down', { filled: [band(100, 0), band(101, 553)], decoded: [film({ dst: BANK2 + 48 * PITCH })] }, tft);
-  none('a narrower picture between the bands', { filled: [band(100, 0), band(101, 553)], decoded: [film({ dst_width: 898 })] }, tft);
+  none('a movie\'s picture without the band below', { filled: [band(100, 0)], decoded: [film()] }, tft, 2);
+  none('a movie\'s picture a row further down', { filled: [band(100, 0), band(101, 553)], decoded: [film({ dst: BANK2 + 48 * PITCH })] }, tft, 2);
+  none('a narrower picture between the bands', { filled: [band(100, 0), band(101, 553)], decoded: [film({ dst_width: 898 })] }, tft, 2);
   return { checks: t.checks, bad: t.bad };
 }
 

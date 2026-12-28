@@ -22,6 +22,7 @@
 //   OM_EMU_MODEL=E147 node emu/test/test_walkfound.mjs [units|session|touch|stills|zoom|zoomcontrol|afon|afoncontrol|display|soon|control]     (exit 1 on a failure)
 import { fileURLToPath } from 'node:url';
 import { TOUCH_CONTROLLERS } from '../src/lab/touchpanel.mjs';
+import { partNamed } from './testrun.mjs';
 
 export const FOUND_BODIES = ['E143', 'E146', 'E147'];
 const MOVIE = 'SS_PLAY_SINGLE/ID_ST_DISP_SIMPLE_MOVIE', STILL = 'SS_PLAY_SINGLE/ID_ST_DISP_SIMPLE';
@@ -160,14 +161,18 @@ export async function walkFoundAfOn(still = false) {
 }
 
 // the picture mode: the Super Control Panel's first cell by the front dial (E143 and E146: two steps back to i-Enhance, on
-// to Vintage II the other way); E147's creative dial at its position 2 has i-Enhance six steps on, at ART the page's list
+// to Vintage II the other way); E147's creative dial at its position 2 has i-Enhance six steps on, and turned to ART it
+// opens the page's list, Vintage II 23 steps on
 export async function walkFoundStills() {
   const t = tester(), { openSession } = await import('../host/session.mjs'), { MODEL } = await import('../src/fw/model.mjs'), { SETTING_SET } = await import('../src/lab/menu.mjs');
   const dial = (n) => Array(Math.abs(n)).fill(`main_dial:${n > 0 ? '+' : '-'}1`), old = MODEL !== 'E147';
   const WAYS = [['i-Enhance', old ? 111 : 898, 7, old ? ['ok', ...dial(-2)] : ['switch:creative_dial=2', 'wait:1500', 'ok', ...dial(6)], 'small'],
-    ['Vintage II', old ? 111 : 899, 49, old ? ['ok', ...dial(30)] : null, 'texture']];
-  for (const [name, id, mode, way, ran] of WAYS) {
-    if (!way) continue;
+    ['Vintage II', old ? 111 : 899, 49, old ? ['ok', ...dial(30)] : ['switch:creative_dial=3', 'wait:1500', ...dial(23)], 'texture']];
+  // and i-Enhance with the image library's run natively (OM_EMU_REC_WB=run; not on E146, whose masks and still are E147's)
+  if (MODEL !== 'E146') WAYS.push([...WAYS[0], 'run']);
+  for (const [title, id, mode, way, ran, wb] of WAYS) {
+    const name = wb ? `${title}, OM_EMU_REC_WB=${wb}` : title, was = process.env.OM_EMU_REC_WB;
+    if (wb) process.env.OM_EMU_REC_WB = wb;
     const s = await openSession({ model: MODEL, nvram: 'off', settle: 400, goOn: true });
     try {
       const sets = [], { lab } = s.player.session, pipe = lab.sim.m.devices.imgpipe;
@@ -178,9 +183,11 @@ export async function walkFoundStills() {
       const n = pipe.texture_runs, stills = lab.stills?.length ?? 0;
       for (const k of ['s2', 'wait:3000']) { r = s.step(k); if (!r.ok) break; }
       t.ok(r.ok && !s.stopped() && pipe.texture_runs === n + 1 && pipe.log.some((x) => x[ran]), `${MODEL}: ${name}: a still: ${pipe.texture_runs - n} such runs, ${stills} ${first(r)}`);
+      // the still's go kept once where the body has one (E143), and only it
+      if (wb) t.ok(pipe.still_n === (MODEL === 'E143' ? 1 : 0) && pipe.still_encodes > 0, `${MODEL}: ${name}: ${pipe.still_n} goes kept, ${pipe.still_encodes} encodes of a still`);
       r = s.step('play');
       t.ok(r.ok && r.gui === STILL, `${MODEL}: ${name}: the picture in playback: ${r.gui} ${first(r)}`);
-    } catch (e) { t.ok(false, `${MODEL}: ${name}: ${(e.stack ?? String(e)).slice(0, 1200)}`); } finally { s.close(); }
+    } catch (e) { t.ok(false, `${MODEL}: ${name}: ${(e.stack ?? String(e)).slice(0, 1200)}`); } finally { s.close(); if (was === undefined) delete process.env.OM_EMU_REC_WB; else process.env.OM_EMU_REC_WB = was; }
   }
   return t;
 }
@@ -199,7 +206,10 @@ export async function walkFoundControl() {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const part = process.argv[2] ?? 'session', t = part === 'units' ? walkFoundUnits() : part === 'touch' ? await walkFoundTouch() : part === 'stills' ? await walkFoundStills() : part === 'zoom' ? await walkFoundZoom() : part === 'zoomcontrol' ? await walkFoundZoom(true) : part === 'afon' ? await walkFoundAfOn() : part === 'afoncontrol' ? await walkFoundAfOn(true) : part === 'display' ? await walkFoundDisplay() : part === 'soon' ? await walkFoundDisplay(true) : part === 'control' ? await walkFoundControl() : await walkFoundSession();
+  const part = process.argv[2] ?? 'session', parts = { units: walkFoundUnits, session: walkFoundSession, touch: walkFoundTouch, stills: walkFoundStills, zoom: walkFoundZoom, zoomcontrol: () => walkFoundZoom(true),
+    afon: walkFoundAfOn, afoncontrol: () => walkFoundAfOn(true), display: walkFoundDisplay, soon: () => walkFoundDisplay(true), control: walkFoundControl };
+  partNamed(part, Object.keys(parts));
+  const t = await parts[part]();
   console.log(`stops a walk met (${part}): ${t.checks - t.bad.length}/${t.checks}`);
   t.bad.forEach((x) => console.log('  ', x));
   process.exit(t.bad.length ? 1 : 0);

@@ -3,8 +3,9 @@
 //   - verifies both pages load ui.css + ./ui.mjs, wire /api/pagetest, and carry the Card panel markup
 //   - verifies web/ui.mjs selftest() invokes cardPanelSteps(step, ...) and reports via postPagetest
 //   - executes the real exported cardPanelSteps() against a mock DOM/card state for both normal
-//     Take out / Put in round-trips and refused-eject models, verifying the card is never left
-//     ejected and both cardpanel.open and active tab state are restored
+//     Take out / Put in round-trips, refused-eject models and a Put in that does nothing (its step
+//     fails, the end puts the card in), verifying the card is never left ejected and both
+//     cardpanel.open and active tab state are restored
 //   - checks the scene panel's Shutter sync (shutterSync): manual takes the exact or nearest option,
 //     auto disables the select on its 'auto' entry and shows the computed time
 //   node emu/test/test_web_selftest.mjs
@@ -12,7 +13,7 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import vm from 'node:vm';
-import { cardPanelSteps, shutterSync, cameraShutter, SHUTTERS, createHoldLatch, isHoldableControl, fwKeyControls } from '../web/ui.mjs';
+import { cardPanelSteps, shutterSync, shutterText, cameraShutter, SHUTTERS, createHoldLatch, isHoldableControl, fwKeyControls } from '../web/ui.mjs';
 import { BODY_CONTROLS, BODY_ALIASES } from '../src/lab/playui.mjs';
 import { defaultScene, applySceneChange, sceneReport } from '../src/lab/scene.mjs';
 
@@ -50,7 +51,7 @@ function checkScriptSyntax(code, isModule, filename) {
   }
 }
 
-async function runCardPanelScenario({ initialOpen, initialTab, refuseRemove }) {
+async function runCardPanelScenario({ initialOpen, initialTab, refuseRemove, ignoreInserts = 0 }) {
   const state = {
     card: null,
     cardReading: null,
@@ -103,7 +104,7 @@ async function runCardPanelScenario({ initialOpen, initialTab, refuseRemove }) {
   insertBtn.onclick = () => {
     state.insertCount++;
     removeBtn.disabled = insertBtn.disabled = true;
-    scheduleRefresh(true);
+    scheduleRefresh(state.insertCount > ignoreInserts);
   };
 
   if (initialOpen) applyCard(true);
@@ -200,6 +201,8 @@ export async function webSelftestUnits() {
   }
 
   // 2b. The scene panel's Shutter sync, against the reports src/lab/scene.mjs makes (sceneReport: the time in use)
+  const shown = [1 / 250, 0.5, 0.397, 0.794, 1, 2].map(shutterText).join(' ');
+  ok(shown === '1/250 1/2 0.4" 0.8" 1" 2"', `shutterText: a time with no 1/n near it in tenths of a second: ${shown}`);
   ok(uiSrc.includes("put('sc-sh', sh.value, sh.text, sh.disabled)"), 'ui.mjs: sceneSync() syncs #sc-sh through shutterSync');
   ok(uiSrc.includes('<option value="" disabled>auto</option>'), "ui.mjs: #sc-sh carries the 'auto' entry shutterSync's auto value selects");
   const shOpts = SHUTTERS.map(([, v]) => v), report = (change) => sceneReport(applySceneChange(defaultScene(), change));
@@ -236,6 +239,13 @@ export async function webSelftestUnits() {
     `ui.mjs scenario B (refused remove): all 4 Card panel steps pass: ${JSON.stringify(b.steps)}`);
   ok(b.state.open === true && b.state.activeTab === 'events' && b.state.card?.slot?.present === true && b.state.insertCount === 0,
     `ui.mjs scenario B: restored cardpanel.open=true, activeTab='events', card present=true without extra insert`);
+
+  // 4b. Behavioral test C: a Put in that leaves the card out: its step fails, and the end puts the card back
+  const c = await runCardPanelScenario({ initialOpen: false, initialTab: 'keys', refuseRemove: false, ignoreInserts: 1 });
+  ok(c.steps.length === 4 && c.steps.every((s) => s.ok === !s.name.includes('Take out and Put in')),
+    `ui.mjs scenario C (the first Put in does nothing): its step alone fails: ${JSON.stringify(c.steps)}`);
+  ok(c.state.insertCount === 2 && c.state.card?.slot?.present === true && c.state.open === false && c.state.activeTab === 'keys',
+    `ui.mjs scenario C: the card put in at the end (${c.state.insertCount} Put in, present ${c.state.card?.slot?.present}), panel and tab as before`);
 
   // 5. E-M5 II (E118) per-body button labels/aliases and Hold/Latch controller (Fn2 + dial rotation)
   ok(BODY_CONTROLS.E118?.exp?.label === 'Fn2' && BODY_CONTROLS.E118?.afon?.label === 'Fn1'

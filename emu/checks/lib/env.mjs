@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { isMainThread } from 'node:worker_threads';
 import { UsageError } from './args.mjs';
 import { stackOf } from './errors.mjs';
 import { WrongFirmware, checkNand } from '../../src/fw/labfw.mjs';
@@ -18,6 +19,7 @@ import { extractSource, decodeExtract, areaSource } from '../../src/fw/nand.mjs'
 import { identifyBytes } from '../../src/fw/identify.mjs';
 import { parseHead, decodeBlock, isTailOf, blockName } from '../../src/fw/olyfw.mjs';
 import { ScpuM4 } from '../../src/lab/scpum4.mjs';
+import { StrictLog, strictOn, strictCache, strictLine } from '../../src/lab/strict.mjs';
 import { binPin } from '../../host/blobs.mjs';
 import { armRules } from '../../host/rulestore.mjs';
 
@@ -220,6 +222,20 @@ function binBlock(file, off) {
 }
 // A lab env's sub-CPU: with OM_EMU_SCPU=native, on a body that gives scpu_lle, its own firmware (env.scpu, scpuImage, ScpuM4)
 export const scpuEnv = () => (process.env.OM_EMU_SCPU === 'native' && MODEL_INFO.scpu_lle ? { scpu: 'native', scpuImage: loadScpuImage(), ScpuM4 } : {});
+// A lab env's strict mode: with OM_STRICT=1 or cache, one log for that env's labs (src/lab/strict.mjs), and what the
+// logs of the process hold as `strict:` lines on stderr at its exit, for the tools whose output has no place for it: each
+// log with a new site, else the first. A worker says its own (host/labworker.mjs)
+const strictLogs = [];
+function sayStrict() {
+  const docs = strictLogs.map((l) => l.doc()), found = docs.filter((d) => d.findings.length);
+  for (const d of found.length ? found : docs.slice(0, 1)) process.stderr.write(`${strictLine(d)}\n`);
+}
+export function strictEnv() {
+  if (!strictOn(undefined, process.env)) return {};
+  const strict = new StrictLog({ model: MODEL, cache: strictCache(undefined, process.env) });
+  if (isMainThread && strictLogs.push(strict) === 1) process.once('exit', sayStrict);
+  return { strict };
+}
 
 // The env of src/lab (HLE, OsdLab, Simulator): the image, sha256, and no session (beginSession absent) unless a tracer
 // installed one with traceLabs (bin/checktrace.mjs: beginSession(lab), slice), so every lab a check creates is traced.
@@ -230,10 +246,10 @@ export function traceLabs(fields) { TRACE = fields; }
 // trace; nothing happens unless a tracer installed onResult.
 export function resultHook(fn, value) { if (TRACE && TRACE.onResult) TRACE.onResult(fn, value); }
 // extra.machine adds to the run's machine options (envMachine()); extra.rom replaces the run-time image. With
-// OM_EMU_SCPU=native the sub-CPU's image too (scpuEnv).
+// OM_EMU_SCPU=native the sub-CPU's image too (scpuEnv), with OM_STRICT the strict mode's log (strictEnv).
 export function labEnv(extra = {}) {
   const { machine = {}, ...rest } = extra;
-  return { createHash, ...(TRACE ?? {}), ...scpuEnv(), ...rest, rom: rest.rom ?? loadImage(), machine: { ...envMachine(), ...machine } };
+  return { createHash, ...(TRACE ?? {}), ...scpuEnv(), ...strictEnv(), ...rest, rom: rest.rom ?? loadImage(), machine: { ...envMachine(), ...machine } };
 }
 
 // The machine options of a run (src/lab/sim.mjs env.machine): OM_MACHINE, white-space separated NAME=VALUE pairs,

@@ -1,7 +1,12 @@
 // bin/test.mjs's blocks and its child processes, for bin/test-all.mjs and for shards:
 //   spawnPool   spawnSync's result as a promise, at most OM_TEST_JOBS children of this process at once (default 8),
 //               each with an OM_CHECK_OUT of its own (a temporary directory removed after), so that two bodies' runs
-//               of one test module never share a check output directory; timeout: SIGTERM after so many ms
+//               of one test module never share a check output directory; timeout: SIGTERM after so many ms; a child
+//               killed by a signal has that as the last line of its stderr
+//   childLines  what a block prints of a child that failed: every line of it but the marked ones (notRun, which the
+//               block prints itself). Not the indented lines alone: node prints an uncaught error's message at column
+//               0 and only its stack indented. None for a child that passed
+//   childSaid   a child's whole output, as text: its stdout, and when it failed that it did, with its stderr's end
 //   blockNames  the names of bin/test.mjs's blocks, in file order: each block is `if (take("name")) {` at the
 //               start of a line, its name unique
 //   queue       the blocks in the order bin/test-all.mjs starts them: the longest first, by the same times as assign
@@ -10,16 +15,19 @@
 //   shardGate   take(name) for bin/test.mjs: true when the block runs here (always without --shard i/n); under
 //               --shard a marker line before each block it runs, and end() writes the end marker before the summary;
 //               --block K (from 0) the same for the one block, one process of bin/test-all.mjs;
-//               --only TEXT runs only the blocks whose name holds TEXT, and says how many others there are
+//               --only TEXT runs only the blocks whose name holds TEXT; left: how many others there are, for verdict
 //   notRun      a part of a block that this machine cannot run (no checkout, no .BIN, no Chrome), as one marked line
 //               `   NOT RUN <name> -- <why>`; never: true for what nobody can supply (a build never published),
 //               `   NEVER RUN ...`. A test module run as a child prints the same line: spawnPool finds it in the
 //               child's standard output, whether or not the block prints the rest of it
+//   partNamed   refuses, exit 2, a part that a test module run by hand is asked for and does not have: it would run
+//               nothing and exit 0, and pass (a renamed part, a typo in bin/test.mjs's list)
 //   partOf      a long block's work in n parts, each a block of its own named `<what>, i of n`: every n-th item of its
 //               list from the i-th on, so each item is in one part; end() fails when a part of a name has no block
 //   verdict     the last lines: the ledger of what did not run, by block and reason, then `all passed`,
 //               `all passed; k not run` or `FAILED (n)`; under --strict-skips each NOT RUN counts as a failure (a
-//               NEVER RUN does not: no machine could pass). left: what test-all --changed left out, at the line's end
+//               NEVER RUN does not: no machine could pass). left: what --only or test-all --changed left out, at the
+//               line's end; not counted, as it was asked for
 // Under OM_TEST_BLOCK_TIMES=path, each block's wall time is appended to path as "name<TAB>seconds" (the table's
 // source: bin/test-all.mjs --write-times).
 import fs from 'node:fs';
@@ -52,6 +60,13 @@ export function notRunIn(text, of = null) {
     if (!has(rows, r)) rows.push(r);
   }
   return rows;
+}
+// which: the part or parts asked for (null or undefined: none was); names: the module's own
+export function partNamed(which, names) {
+  const odd = [which ?? []].flat().filter((x) => !names.includes(x));
+  if (!odd.length) return;
+  console.error(`${path.basename(process.argv[1])}: ${odd.join(', ')}: not ${names.join(', ')}`);
+  process.exit(2);
 }
 export const isNotRun = (line) => /^\s*(NOT|NEVER) RUN .+ -- /.test(line);
 const hear = () => { for (const r of heard.splice(0)) notRun(r.name, r.why, r); };
@@ -93,7 +108,7 @@ export async function spawnPool(cmd, args, { env = process.env, cwd, timeout } =
       c.stdout.setEncoding('utf8').on('data', (d) => { stdout += d; });
       c.stderr.setEncoding('utf8').on('data', (d) => { stderr += d; });
       c.on('error', (error) => done({ status: null, signal: null, stdout, stderr: stderr + String(error), error }));
-      c.on('close', (status, signal) => { heard.push(...notRunIn(stdout)); done({ status, signal, stdout, stderr }); });
+      c.on('close', (status, signal) => { heard.push(...notRunIn(stdout)); done({ status, signal, stdout, stderr: signal ? `${stderr}\nkilled by ${signal}\n` : stderr }); });
     });
   } finally {
     fs.rmSync(out, { recursive: true, force: true });
@@ -101,6 +116,9 @@ export async function spawnPool(cmd, args, { env = process.env, cwd, timeout } =
     if (next) next(); else running--;
   }
 }
+
+export const childLines = (r) => (r.status === 0 ? [] : `${r.stdout}\n${r.stderr}`.split('\n').filter((l) => l.trim() && !isNotRun(l)));
+export const childSaid = (r) => (r.status === 0 ? r.stdout.trim() : `${r.stdout.trim()}\n   FAILED (exit status ${r.status})\n${r.stderr.trim().slice(-2000)}`.trim());
 
 export function blockNames(src) {
   return [...src.matchAll(/^\s*if \(take\("([^"]+)"\)\) \{$/gm)].map((m) => m[1]);
@@ -172,6 +190,7 @@ export function shardGate(file, argv = process.argv) {
   return {
     shard: part,
     notRun,
+    left: only !== null && mine.size < names.length ? `${names.length - mine.size} of ${names.length} blocks left out by --only ${only}` : null,
     take(name) {
       close();
       const k = seen.length;
@@ -192,7 +211,6 @@ export function shardGate(file, argv = process.argv) {
       const parts = partsMissing(names);
       if (parts.length) bad.push(`blocks in parts, not 1 to n in order: ${parts.join('; ')}`);
       if (seen.length !== names.length || seen.some((x, i) => x !== names[i])) bad.push(`blocks reached ${seen.length} of ${names.length} (the take("...") lines of bin/test.mjs)`);
-      if (only !== null && mine.size < names.length) notRun(`${names.length - mine.size} other blocks`, `--only ${only}`);
       if (part) process.stdout.write(`${MARK}end\n`);
       return bad;
     },

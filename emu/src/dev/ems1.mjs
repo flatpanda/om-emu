@@ -3,8 +3,8 @@
 // more; I which is which) share through one queueing driver on CPU 0 (0x501a5bb2..0x501a8dec; the strings
 // "[ EMS1_DRV_PRM ]" and "EMS1_DRV_INT1".."EMS1_DRV_INT5_ERR" name it, D). A register file at the board's base with the
 // behaviour the driver relies on; the engine's computation is not modelled: it writes nothing to memory (its outputs
-// go by DMA to the buffers the area words dma_* name, which only the clients read) and its result RAMs read the lab's
-// words or 0.
+// go by DMA to the buffers the area words dma_* name, which only the clients read) but what the lab says for a run
+// (`motion`: S-EMSMOTION, src/lab/emssrc.mjs), and its result RAMs read the lab's words or 0.
 // The driver's addresses and their evidence are in src/fw/board.mjs ems1's comment and the spec's 2.4.
 //
 //   +0x000  the engine's state word (I): 2 at the power-up and after a run (the handler's write), 3 at the power-down,
@@ -96,6 +96,7 @@ export class Ems1 {
     this.written = new Map(); this.images = []; this.dropped = 0;
     this.source = null;           // the lab's result words: (channel, params) -> {word index: value}
     this.blocks = null;           // the lab's output of a run by blocks, at its end: (the channels, params)
+    this.motion = null;           // the lab's output of any other run, at its end: (the channels, params)
     this.waits = () => true;      // whether the lab expects such a run now
     this.by_blocks = false;       // the newest run is one
     this.armed = 0;               // the channels of such a run that waits for its trigger
@@ -192,6 +193,7 @@ export class Ems1 {
     if (this.due > at) return;
     this.due = Infinity;
     if (this.by_blocks) this.blocks(this.running, this.params());
+    else if (this.motion) this.motion(this.running, this.params());
     for (let k = 0; k < CHANNELS; k++) if (this.running & (1 << k)) this.status = (this.status | chBit(k)) >>> 0;
     this.running = 0;
     this.update();

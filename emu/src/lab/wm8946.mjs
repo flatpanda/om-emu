@@ -38,8 +38,9 @@
 // - a volume counts from the write that sets an update bit: bit 8 of either register of its pair (R0 / R1 the input
 //   PGAs, R2 / R3 the headphone's, R10 / R11 the DACs, R21 / R22 the ADCs, R40 / R41 the speaker's), or R49 bit 2 for
 //   the speaker's (level). An update bit reads back as written (?: the driver reads none);
-// - a register from R768 on holds what the session wrote; its reset value is not in the table, so a read of one not
-//   written, or not since a reset, stops the session.
+// - a register from R768 on holds what the session wrote; the lab takes no reset value for it (the driver's copy of the
+//   table has one halfword more, at R768's place: src/fw/facts-audio.mjs soundIcReset), so a read of one not written,
+//   or not since a reset, stops the session.
 // The write sequencer is not run (A-WM8946-2): the power-on list starts it twice (R90 = 0x80 and 0x92, its built-in
 // sequences "DAC to Headphone Power Up" and "Analogue Input Power Up"), and on a camera it then writes registers by
 // itself: R7, R25, R26, R28, R32, R33, R60, R61, R69 and the mute. The list sets those the outputs depend on again after
@@ -65,18 +66,20 @@
 // interrupt, one each time, the frame's bits at the configured clock after its start: 8 us for 32 bits at 4 MHz). They
 // set the waiter's flag through 0x50a6435b (iset_flg 0x5002bd77 in interrupt context, else set_flg 0x5002bd01; D). Else
 // the end comes on CPU 0 as above.
-import { MODEL_INFO, refuseUnmapped } from '../fw/model.mjs';
+import { A, MODEL_INFO, refuseUnmapped } from '../fw/model.mjs';
 import { FirmwareError, ISR_CALLER, ISR_SP, disasm, runtime, where } from './hle.mjs';
 import * as K from './kernel.mjs';
 import { bytesHex } from '../util/bytes.mjs';
 import { ruleOf } from '../fw/rules.mjs';
-import { sioUnitIrq, sioUnits, soundIcReset, soundIcResetValues } from '../fw/facts-audio.mjs';
+import { sioUnitIrq, sioUnits, soundIcChannel, soundIcReset, soundIcResetValues } from '../fw/facts-audio.mjs';
 import { SIO_OPEN, SIO_CONFIG, SIO_TRANSFER, SIO_CLOSE } from './scpulink.mjs';
 
 export class Wm8946Error extends FirmwareError {}
 
-// PER_SIO's channel of the sound IC: 14 on E143 and E146, 13 on E147 (src/fw/models.mjs audio.codec_channel, D)
-const WM8946_CHANNEL = MODEL_INFO.audio?.codec_channel ?? 14;
+// PER_SIO's channel of the sound IC, where exec_data opens it: 14 on E143 and E146, 13 on E147 (src/fw/models.mjs
+// audio.codec_channel, D), elsewhere the rule's (soundIcChannel): 3 on E134, E137, E139, E144 and E148
+const EXEC_DATA = A(0x50A632C5);
+const codecChannel = (image) => MODEL_INFO.audio?.codec_channel ?? ruleOf(image, 'soundIcChannel', () => soundIcChannel(image, EXEC_DATA, SIO_OPEN));
 export const VOLUME_REGS = [0x0a, 0x0b, 0x28, 0x29, 0x47], MUTE_REG = 0x05, MUTE_BIT = 1 << 3;
 const READ = 0x80, DESC_BYTES = 28, CONFIG_BYTES = 16, LOG_KEPT = 64, STARTS_KEPT = 64;
 // R15 and R127 the resets, the registers R127's is for, R1's read-only bits, R49 with the mute's other place
@@ -166,6 +169,7 @@ function resetTable(image) {
 export class CodecLink {
   constructor(lab, chip = new Wm8946({ reset: resetTable(lab.image) })) {
     this.lab = lab; this.chip = chip;
+    this.channel = codecChannel(lab.image);
     this.open = false; this.config = null;
     this.ends = [];                       // transfers ended, their callbacks not yet run: {rx, tx, desc, arg}
     this.end2 = null;                     // core 2's end interrupt (serve_cpu2): {irq, due (lab ns), calls: [callback, its a0] not yet run}
@@ -177,15 +181,15 @@ export class CodecLink {
   sim() { return this.lab.sim; }
   bring_up() {
     const lab = this.lab;
-    for (const a of [SIO_OPEN, SIO_CONFIG, SIO_TRANSFER, SIO_CLOSE]) refuseUnmapped(a, 'S-WM8946');
+    for (const a of [EXEC_DATA, SIO_OPEN, SIO_CONFIG, SIO_TRANSFER, SIO_CLOSE]) refuseUnmapped(a, 'S-WM8946');
     // over S-SIO2's hook where it has one (a body whose PER_SCPU runs over the link), else over the native call
     const layer = (at, mine, name) => {
       const below = lab.hooks.has(runtime(at)) ? null : (h, r) => lab.passthrough(r);
       if (below) lab.hook(at, (h, r) => (mine(r) ? mine(r)(h, r) : below(h, r)), name);
       else lab.wrap(at, (prev) => (h, r) => (mine(r) ? mine(r)(h, r) : prev(h, r)), name);
     };
-    const byD0 = (fn) => (r) => ((r.d0 & 0xFF) === WM8946_CHANNEL ? fn : null);
-    const byA0 = (fn) => (r) => (this.sim().read(r.a0 >>> 0, 1)[0] === WM8946_CHANNEL ? fn : null);
+    const byD0 = (fn) => (r) => ((r.d0 & 0xFF) === this.channel ? fn : null);
+    const byA0 = (fn) => (r) => (this.sim().read(r.a0 >>> 0, 1)[0] === this.channel ? fn : null);
     // CPU 0's returns: d0, or the open's callback through calls and then 0
     const ret0 = (h, r) => ({ finish: (d0) => h.finish(r, { d0 }), after: (fn, a0) => h.finish_after(r, disasm(fn), { a0 }) });
     layer(SIO_OPEN, byD0((h, r) => this._open(r, ret0(h, r))), 'S-WM8946 open');
@@ -201,7 +205,7 @@ export class CodecLink {
   serve_cpu2(cpu2) {
     const R = (api) => ({ d0: api.R[0] >>> 0, a0: api.R[4] >>> 0, a1: api.R[5] >>> 0, mdr: api.R[11] >>> 0 });
     const ret2 = (api) => ({ finish: (d0) => cpu2.finish(api, d0), after: (fn, a0) => cpu2.finish_after(api, fn, { 4: a0 }) });
-    const ch = (api, r, byD0) => (byD0 ? r.d0 & 0xFF : api.read(r.a0, 1)[0]) === WM8946_CHANNEL;
+    const ch = (api, r, byD0) => (byD0 ? r.d0 & 0xFF : api.read(r.a0, 1)[0]) === this.channel;
     const stop = (name, byD0, op) => (api) => {
       const r = R(api);
       if (!ch(api, r, byD0)) return 'step';
@@ -219,8 +223,8 @@ export class CodecLink {
     const { image, sim } = this.lab, f = ruleOf(image, 'sioUnits', () => sioUnits(image));
     if (f === null) throw new Wm8946Error('S-WM8946: the image has no map of PER_SIO\'s channels to units (sioUnits, src/fw/facts-audio.mjs)');
     if (sim.u32(f.rows) === 0) sim.write(f.rows, sim.read(f.set, 4).slice());
-    const map = sim.u32(f.units), unit = map ? sim.read(map + 2 * WM8946_CHANNEL, 1)[0] : null;
-    if (!unit) throw new Wm8946Error(`S-WM8946: PER_SIO's map of channels to units (0x${map.toString(16)}) has none for channel ${WM8946_CHANNEL}`);
+    const map = sim.u32(f.units), unit = map ? sim.read(map + 2 * this.channel, 1)[0] : null;
+    if (!unit) throw new Wm8946Error(`S-WM8946: PER_SIO's map of channels to units (0x${map.toString(16)}) has none for channel ${this.channel}`);
     const { irq, handler } = sioUnitIrq(image, f, unit), intc = sim.m.devices.intc;
     this.end2 = { irq, due: Infinity, calls: [] };
     intc.drive(irq);
@@ -238,20 +242,20 @@ export class CodecLink {
   fail(r, what) { throw new Wm8946Error(`S-WM8946: ${what} from ${where(r.mdr)}`); }
   // r: the call's {d0, a0, a1, mdr}; ret: the calling core's returns; core: the calling core
   _open(r, ret) {
-    if (this.open) this.fail(r, `open of channel ${WM8946_CHANNEL}, open already`);
+    if (this.open) this.fail(r, `open of channel ${this.channel}, open already`);
     this.open = true;
     if (r.a0) ret.after(r.a0 >>> 0, r.a1); else ret.finish(0);
   }
   _config(r, ret) {
     const b = this.sim().read(r.a0 >>> 0, CONFIG_BYTES), dv = new DataView(b.buffer, b.byteOffset, CONFIG_BYTES);
-    if (!this.open) this.fail(r, `configuration of channel ${WM8946_CHANNEL} while it is closed`);
+    if (!this.open) this.fail(r, `configuration of channel ${this.channel} while it is closed`);
     this.config = { clock: dv.getUint32(12, true), bytes: bytesHex(b) };
     ret.finish(0);
   }
   _transfer(r, ret, core = 0) {
     const sim = this.sim(), d = sim.read(r.a0 >>> 0, DESC_BYTES), dv = new DataView(d.buffer, d.byteOffset, DESC_BYTES);
     const [, dirs, txN, rxN] = d, [txBuf, rxBuf, txCb, txArg, rxCb] = [4, 8, 12, 16, 20].map((o) => dv.getUint32(o, true));
-    if (!this.open || !this.config) this.fail(r, `transfer on channel ${WM8946_CHANNEL} before its open and configuration`);
+    if (!this.open || !this.config) this.fail(r, `transfer on channel ${this.channel} before its open and configuration`);
     const write = dirs === 1 && txN === 4 && txBuf && txCb && txCb !== 0xFFFFFFFF;
     const read = dirs === 3 && txN === 2 && rxN === 2 && txBuf && rxBuf && rxCb && rxCb !== 0xFFFFFFFF && txCb !== 0xFFFFFFFF;
     if (!write && !read) this.fail(r, `transfer ${bytesHex(d)}: only the register access's write (4 bytes) and read (2 + 2 bytes), ended by interrupt, are modelled`);
@@ -261,7 +265,7 @@ export class CodecLink {
     if (core) this.transfers2 += 1;
     const e = { rx: read ? rxCb : 0, tx: txCb, desc: r.a0 >>> 0, arg: txArg };
     if (this.ends_on_cpu2()) {
-      if (this.end2.calls.length) this.fail(r, `a transfer on channel ${WM8946_CHANNEL} before the end of the last`);
+      if (this.end2.calls.length) this.fail(r, `a transfer on channel ${this.channel} before the end of the last`);
       this.ended.cpu2 += 1;
       for (const [fn, a0] of [[e.rx, e.desc], [e.tx, e.arg]]) if (fn) this.end2.calls.push([fn, a0]);
       this.end2.due = this.lab.sim.m.devices.clock.t + Math.round(8 * (txN + (read ? rxN : 0)) * 1e9 / this.config.clock);
@@ -269,7 +273,7 @@ export class CodecLink {
     ret.finish(0);
   }
   _close(r, ret) {
-    if (!this.open) this.fail(r, `close of channel ${WM8946_CHANNEL} while it is closed`);
+    if (!this.open) this.fail(r, `close of channel ${this.channel} while it is closed`);
     this.open = false;
     ret.finish(0);
   }

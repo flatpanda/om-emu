@@ -17,13 +17,20 @@
 // advertising, command 12, which E147's manager sends 1 s after the -102 (X), -1: a command's failure is a negative
 // code (D) and nothing can advertise with no controller (I); the code itself is not known, and the manager tests it for
 // 0 alone (E147 0x519103c0, D). A failure ends the pairing there as the -102 does on E143 and E146 (X).
-// isc_olnet, the Wi-Fi daemon, has an access point that comes up (S-A53AP, src/lab/a53ap.mjs).
+// isc_olnet, the Wi-Fi daemon, has an access point that comes up (S-A53AP, src/lab/a53ap.mjs), and a station of the
+// lab's may join it (S-WIFIPEER, src/lab/wifipeer.mjs): isc_cgi then relays its requests and wifi_remocon has its live
+// view. isc_cgi takes its 16 KiB from the shared pool with the MN's own allocator (src/lab/memblock.mjs), under the
+// pool's lock: bit 5 of the same semaphore group (0x50aa5110..0x50aa5118, D). Where a core holds it, or the pool has no
+// such run free, the node looks again at the next idle point; the buffer goes back in the same way.
 import { FirmwareError } from './errors.mjs';
-import { A53Isc, PENDING, POOL_MN, POOL_SIZE } from './a53isc.mjs';
+import { A53Isc, CGI_BUF, PENDING, POOL_MN, POOL_SIZE, PORT } from './a53isc.mjs';
 import { AccessPoint } from './a53ap.mjs';
+import { Memblock } from './memblock.mjs';
+import { WifiPeer } from './wifipeer.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 
 export const NODE = 4, LOCK_GROUP = 7, FIFO_HEAD = 12, MESSAGE_MAX = 128, STATE_MASK = 0x3000, STATE_RUN = 0x2000;
+export const POOL_LOCK = 5;                              // the pool's bit of LOCK_GROUP
 export const BELL_ISC = 0x4000, BELL_STOP = 0x8000;
 export const BLE_START = 1, BLE_STOP = 2, BLE_ADVERTISE = 12, BLE_NO_RADIO = -102, BLE_FAILED = -1, BLE_START_NS = 50 * 100e6;
 const CONTROL = 0x97F00C00, LOCKS = 0x97000000, LOCK_STRIDE = 0x40, NODES = 5, POOL_PAGE = 0x2a3fe0, POOL_BLOCK = 4096;
@@ -68,8 +75,13 @@ export class A53Node {
     this.halted = 0;                 // the power's start count the stop doorbell ended: one node a start
     this.log = [];                   // [kind, detail], the last ones
     this.ap = null;                  // S-A53AP, while the A53 runs
+    this.peer = new WifiPeer({ now: () => this.lab.lab_time(), note: (what) => this.note('station', what), send: (event, data) => this.isc.olnetEvent(event, data) });
+    this.frees = [];                 // isc_cgi's buffers to give back
     this.mutant = null;              // 'a53-silent': no start-complete (the start's 10 s timer runs out); 'no-wlan':
                                      // isc_olnet finds no wlan0
+    this.remo_window = undefined;    // where wifi_remocon's window lies: the page of the live view's first buffer (wifimgr.mjs)
+    this.hold_frames = false;        // a test's: port 2's answers wait in held_frames
+    this.held_frames = [];
   }
   note(kind, detail) { this.log.push([kind, detail, this.lab.lab_time()]); if (this.log.length > 256) this.log.shift(); }
   u16(a) { const b = this.sim.read(a, 2); return b[0] | b[1] << 8; }
@@ -79,11 +91,33 @@ export class A53Node {
   mem() { return { read: (a, n) => this.sim.read(a, n), write: (a, b) => this.sim.write(a, b) }; }
   // the MN's view of a block it allocated from the shared pool (4 KiB blocks: the iscdrv's shift 12, D)
   pool() {
-    return { at: (block) => {
+    const at = (block) => {
       if (block * POOL_BLOCK >= POOL_SIZE) throw new FirmwareError(`S-A53ISC: block ${block} is outside the shared pool`);
       return POOL_MN + block * POOL_BLOCK;
-    } };
+    };
+    return { at, alloc: (size) => {
+      const h = this.blocks().alloc(size);
+      return h && { ...h, size, addr: at(h.block) };
+    }, free: (h) => { this.frees.push(h); } };
   }
+  // the pool's allocator over the machine's memory
+  blocks() {
+    const { sim } = this, m = new Memblock({ getU16: (a) => this.u16(a), setU16: (a, v) => sim.write(a, Uint8Array.of(v & 0xff, v >>> 8 & 0xff)),
+      getU32: (a) => sim.u32(a) >>> 0, setU32: (a, v) => sim.write(a, Uint8Array.of(v & 0xff, v >>> 8 & 0xff, v >>> 16 & 0xff, v >>> 24)) }, POOL_MN);
+    if (2 ** m.shift !== POOL_BLOCK || m.nblocks * POOL_BLOCK !== POOL_SIZE) throw new FirmwareError(`S-A53ISC: the shared pool at ${h8(POOL_MN)} has ${m.nblocks} blocks of 2^${m.shift} bytes`);
+    return m;
+  }
+  // the pool's work, with its lock free: the buffers given back, and the station's next request once a buffer is there
+  pool_step() {
+    if ((!this.frees.length && !this.peer.waiting()) || this.held(POOL_LOCK)) return false;
+    const m = this.blocks(), n = this.frees.length;
+    for (const h of this.frees.splice(0)) if (!m.free(h.block, h.nblocks)) throw new FirmwareError(`S-A53ISC: the pool does not hold isc_cgi's buffer, block ${h.block}`);
+    if (!this.peer.waiting() || this.isc.cgi || !m.find(m.blocksOf(CGI_BUF))) return n > 0;
+    this.peer.start((req, done, refused) => this.isc.cgiRequest(req, done, refused));
+    return true;
+  }
+  // a port-2 answer held back goes out (hold_frames)
+  release_frames() { for (const m of this.held_frames.splice(0)) this.out.push(m); }
   start() {
     const nodes = this.sim.read(CONTROL + 2, 1)[0];
     if ((this.u16(CONTROL) & 0xf000) !== 0x1000 || nodes !== NODES) throw new FirmwareError(`S-A53ISC: the A53 is out of reset with no control block at ${h8(CONTROL)} (magic 0x${this.u16(CONTROL).toString(16)}, ${nodes} nodes)`);
@@ -95,14 +129,17 @@ export class A53Node {
     this.intc.far = 0;
     this.ap = new AccessPoint((what) => this.note('Wi-Fi', what));
     this.ap.mutant = this.mutant;
-    this.isc = new A53Isc({ send: (node, port, bytes) => this.out.push([node, port, bytes]), mem: this.mem(), pool: this.pool(), ble: (cmd, rec) => this.ble(cmd, rec),
-      olnet: (cmd, data) => this.ap.command(cmd, data) });
+    this.ap.on_stop = () => this.peer.stopped();
+    this.peer.ap = this.ap;
+    this.isc = new A53Isc({ send: (node, port, bytes) => (this.hold_frames && port === PORT.REMO_FRAME ? this.held_frames : this.out).push([node, port, bytes]), mem: this.mem(), pool: this.pool(), ble: (cmd, rec) => this.ble(cmd, rec),
+      olnet: (cmd, data) => this.ap.command(cmd, data), remocon: this.peer.remocon, remoWin: this.remo_window });
     this.note('start', `the A53 runs: node ${NODE}'s FIFO at ${h8(f.at)}, ${f.size} bytes`);
     if (this.mutant !== 'a53-silent') this.isc.start();
   }
   halt(why) {
     if (this.isc === null) return;
-    this.isc = null; this.ap = null; this.out = []; this.ble_due = null;
+    this.peer.end(why);
+    this.isc = null; this.ap = this.peer.ap = null; this.out = []; this.held_frames = []; this.frees = []; this.ble_due = null;
     this.stops += 1;
     this.note('stop', why);
   }
@@ -147,6 +184,8 @@ export class A53Node {
       }
     }
     if (this.ble_due !== null && this.lab.lab_time() >= this.ble_due) { this.ble_due = null; this.isc.bleDone(BLE_NO_RADIO); }
+    if (this.pool_step()) done = true;
+    this.peer.watch(this.isc.cgi);
     while (this.out.length) {
       const [node, port, bytes] = this.out[0], f = this.fifo(node);
       if (this.held(node) || !f.runs || !f.push(port, bytes)) break;

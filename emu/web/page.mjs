@@ -1,8 +1,9 @@
 // The page side of the browser player: starts web/worker.mjs, hands it the firmware File (from the file input; the
 // bytes stay in this browser) and answers the page's API calls the way the play server (bin/play.mjs) does, over
 // postMessage. api(path, body) replaces play.html's fetch-based api(): it returns a Response-like object ({ok, status,
-// headers: {get}, json(), text(), bytes(), blob()}, plus `frame` = {w, h, rgba} for a 200 /api/frame and `audio` =
-// the events with their samples for /api/audio). The status, frame and audio long polls (GET /api/status?after=N,
+// headers: {get}, json(), text(), bytes(), blob()}, plus `frame` = {w, h, rgba} for a 200 /api/frame (null once the
+// page has drawn that frame: its pixels are the Worker's again, its headers are still answered) and `audio` = the
+// events with their samples for /api/audio). The status, frame and audio long polls (GET /api/status?after=N,
 // /api/frame?after=N, /api/audio?after=N, 25 s) and GET /api/log are answered here from what the Worker pushed
 // (every published status, the newest frame, the newest AUDIO_KEEP sound events, the session-log entries), so they
 // never wait for a busy Worker, as the node host's HTTP front never waits for the Player; every other request goes to the Worker's router
@@ -33,7 +34,7 @@ export class PagePlayer {
     this.workerUrl = workerUrl;
     this.worker = null;
     this.status = null;          // the newest status document
-    this.frame = null;           // {seq, device, lab_ns, sha16, w, h, rgba, rgba_sha16}
+    this.frame = null;           // {seq, device, lab_ns, sha16, w, h, rgba (null once drawn: ackFrame)}
     this.log = [];               // the session log as the Player keeps it in memory
     this.audio = new AudioRing(); // the sound's newest events as the Worker posted them (src/lab/audio.mjs)
     this.waiters = [];           // [pred, resolve, timer]
@@ -97,7 +98,12 @@ export class PagePlayer {
       this.waiters.push(x);
     });
   }
-  ackFrame(seq) { this.worker?.postMessage({ type: 'frame-ack', seq }); }
+  // the page drew the frame seq: its RGBA goes back to the Worker, for the next one, and is no longer here
+  ackFrame(seq) {
+    const rgba = this.frame?.seq === seq ? this.frame.rgba : null;
+    if (rgba) this.frame.rgba = null;
+    this.worker?.postMessage({ type: 'frame-ack', seq, ...(rgba ? { rgba } : {}) }, rgba ? [rgba.buffer] : []);
+  }
   // play.html's api(path, body): GET without a body, POST with one.
   async api(path, body) {
     const [p, q] = path.split('?');
@@ -115,7 +121,8 @@ export class PagePlayer {
       const f = this.frame;
       if (this.stopped && (!f || f.seq <= after)) throw new Error(`${p}: the session has stopped`);
       if (!f || f.seq <= after) return response(204, [['X-Frame-Seq', String(f ? f.seq : 0)]], '');
-      return response(200, [['X-Frame-Seq', String(f.seq)], ['X-Device', f.device], ['X-Lab-Ns', String(f.lab_ns)], ['X-Frame-Sha', f.sha16]], '', { w: f.w, h: f.h, rgba: f.rgba });
+      // (a frame the page has drawn: its headers alone, the RGBA is the Worker's again: ackFrame)
+      return response(200, [['X-Frame-Seq', String(f.seq)], ['X-Device', f.device], ['X-Lab-Ns', String(f.lab_ns)], ['X-Frame-Sha', f.sha16]], '', f.rgba ? { w: f.w, h: f.h, rgba: f.rgba } : null);
     }
     if (body === undefined && p === '/api/audio') {
       // src/lab/playapi.mjs's document without the base64 (the page plays the samples as they came)

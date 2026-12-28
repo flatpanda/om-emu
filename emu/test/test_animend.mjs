@@ -21,7 +21,7 @@ export async function animendUnits() {
   const { CAMAPP_STAND_INS } = await import('../src/lab/camapp.mjs');
   const other = Object.entries(FACTS).filter(([, f]) => f.gui_events.animation_end !== 0x9AC9).map(([k, f]) => [k, f.gui_events]);
   ok(other.length === 0, `the event's number is 0x9ac9 on every body: ${J(other)}`);
-  const hand = Object.keys(MODELS).filter((k) => MODELS[k].animation_end !== undefined);
+  const hand = Object.keys(MODELS).filter((k) => MODELS[k].gui_events?.animation_end !== undefined);
   ok(hand.length === 0, `no body gives animation_end by hand: ${J(hand)}`);
   ok(typeof CAMAPP_STAND_INS['S-ANIMATION'] === 'string' && /E118/.test(CAMAPP_STAND_INS['S-ANIMATION']), 'S-ANIMATION has its page text');
   return { checks, bad };

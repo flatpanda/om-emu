@@ -7,6 +7,8 @@
 //   format 3 scaled (the EVF's ART and SCN selection, RSZ1 0x11): with alpha 0 throughout not drawn and not refused, on
 //     IMG2 and IMG3; refused (RSZ_UNMODELLED) with one pixel of alpha 1 at the first or the last source pixel the
 //     steps reach, without the per-pixel alpha bit, and with a word beside the four; one past the reach is not read
+//   the same with the opt-in A-IMGARGB-2: drawn, on IMG2 and IMG3, two taps on each stored byte, the source's last column
+//     and row repeated and nothing past them read; transparent throughout still not drawn; the other refusals stay
 //   the refusals: format 0 with the alpha bit (FMT_UNMODELLED), a level other than 0 and 0x100 (PLANC_UNOBSERVED), each
 //     skipping the plane; a level 0 not drawn (PLANC_ZERO noted); a window off the area (WINDOW); an unwritten control
 //     word (UNWRITTEN)
@@ -14,6 +16,10 @@
 //     against a two-tap reference of the test's own; refused with bursts that do not cover the row (DMABN_SHORT), a
 //     start position or a start off the 64-byte boundary (SPOS_UNMODELLED), a scaler bit or word beside the four
 //     (RSZ_UNMODELLED), a buffer past the bus's memory (DMA_RANGE)
+//   the histogram unit (histMeasure2; A-VSCHIST-4 and -6 on kind 2) over that IMG1, 32 x 16 at 1:1: the bins of Y, R, G
+//     and B in an area inside it, at the three bin counts, plain, scaled and clipped, against counts made here; no run
+//     without the plane's DMA bit; not known, with the reason, for a word unwritten, the other scan's bit, a form the
+//     setters do not write, and an area past the plane
 // The model is fixed when src/ is imported, so the cases run in a child: OM_EMU_MODEL=E137.
 //   node emu/test/test_vsc2img.mjs          (a child: OM_EMU_MODEL=E137 node emu/test/test_vsc2img.mjs --child)
 import { spawnSync } from 'node:child_process';
@@ -36,7 +42,9 @@ async function child() {
   const { createMachine } = await import('../src/machine.mjs');
   const { BOARD } = await import('../src/fw/board.mjs');
   const V = await import('../src/dev/vsc.mjs');
-  const { compose2 } = await import('../src/dev/vsccompose2.mjs');
+  const { compose2, histMeasure2 } = await import('../src/dev/vsccompose2.mjs');
+  const { HIST_WHY } = await import('../src/dev/vsccompose.mjs');
+  const { ycc_to_rgb } = await import('../src/lab/display.mjs');
   if (BOARD.vsc.kind !== 2) throw new Error(`OM_EMU_MODEL ${process.env.OM_EMU_MODEL}: VSC kind ${BOARD.vsc.kind}, not 2`);
   const BG = 0x80800B, BUF = 0xA1000000, STRIDE = 1024, PW = 16, PH = 8;
   const hex = (x) => '0x' + (x >>> 0).toString(16);
@@ -50,7 +58,7 @@ async function child() {
   const mix = (s, d, a) => [16, 8, 0].reduce((x, sh) => x | ((((s >>> sh & 0xFF) * a + (d >>> sh & 0xFF) * (255 - a) + 127) / 255) | 0) << sh, 0);
   // a TFT open as E137's leaves channel 0 (X, the lab's E137 runs; the GUI's words), IMG2 enabled with ctl, its window
   // at (ox + 10, oy + 6); the buffer's pixels [a, b, g, r] (row 0 holds the cases, the rest opaque blue)
-  const run = (ctl, { rsz = 0, at = [10, 6], writeCtl = true, regs = {}, pixels = null } = {}) => {
+  const run = (ctl, { rsz = 0, at = [10, 6], writeCtl = true, regs = {}, pixels = null, assume2 = 0 } = {}) => {
     const m = createMachine({ rom: new Uint8Array(0x1000) }), v = m.devices.vsc, ch = v.ch[0], mf = v.mFlags(0);
     // the latched bank as a frame boundary leaves it (the register file's tables are read from the firmware image, so
     // the words go straight into the latched copy with their written flags)
@@ -68,6 +76,7 @@ async function child() {
     if (writeCtl) reg(0x198, ctl);
     if (rsz) reg(0x118, rsz);
     for (const [off, value] of Object.entries(regs)) reg(+off, value);
+    v.dbg[V.chanDbg(0, V.CH.ASSUME2)] = assume2;
     const e0 = v.dget(V.D.ERR_TOTAL), n0 = v.dget(V.D.NOTE_TOTAL);
     const status = compose2(v, 0), h = (i) => v.dget(V.D.HDR + 4 * i), w = h(1), ox = h(8), oy = h(9);
     const n = v.dget(V.D.ERR_TOTAL), errors = [];
@@ -77,7 +86,7 @@ async function child() {
     }
     const notes = [];
     for (let k = n0; k < v.dget(V.D.NOTE_TOTAL); k++) notes.push({ kind: v.dget(V.D.NOTE_RING + 16 * k), off: v.dget(V.D.NOTE_RING + 16 * k + 8) & 0xFFFF });
-    return { status, drawn: h(7), skipped: h(6), errors, notes, pix: (i, j = 0) => v.out[(ys - oy + j) * w + (xs - ox + i)], bg: v.out[0] };
+    return { status, drawn: h(7), skipped: h(6), errors, notes, pix: (i, j = 0) => v.out[(ys - oy + j) * w + (xs - ox + i)], bg: v.out[0], scaled: v.argbScaled() };
   };
   const BLUE = ycc(0, 0, 255), RED = ycc(255, 0, 0), GREEN = ycc(0, 255, 0);
   {
@@ -118,6 +127,28 @@ async function child() {
     none('IMG3 scaled, transparent', IMG3(clear()));
     const r = IMG3(clear([8, 4]));
     ok(r.skipped === 1 << 2 && r.errors.some((e) => e.code === V.E.RSZ_UNMODELLED && e.off === 0x130), `IMG3 scaled, a dot: skipped ${hex(r.skipped)} ${JSON.stringify(r.errors)}`);
+  }
+  // A-IMGARGB-2 (bit 2 of the second byte): 8 x 4 of the source onto 16 x 8, white in its column 8 and row 4
+  {
+    const HALF = { 0x118: 0x11, 0x11C: 0x800, 0x124: 0x800 }, SCALE = 4, blue = (...cleared) => {
+      const b = new Uint8Array(STRIDE * PH).fill(255);
+      for (let y = 0; y < 4; y++) for (let x = 0; x < 8; x++) b.set(cleared.includes(x) ? [0, 0, 0, 0] : [255, 255, 0, 0], y * STRIDE + 4 * x);
+      return b;
+    };
+    const IMG3 = { 0x030: 8, 0x040: BUF, 0x058: STRIDE / 64, 0x0BC: 0x28 << 16 | PW, 0x0C0: 0x0E000E, 0x0C4: PH, 0x19C: 0x301100, 0x130: 0x11, 0x134: 0x800, 0x13C: 0x800 };
+    const BLUE = ycc(0, 0, 255), half = mix(ycc(0, 0, 128), BG, 128), weighed = mix(BLUE, BG, 128);
+    for (const [what, regs, plane] of [['IMG2', HALF, 1], ['IMG3', IMG3, 2]]) {
+      const r = run(0x301100, { regs, pixels: blue(2), assume2: SCALE });
+      ok(r.status === 0 && r.drawn === 1 << plane && !r.skipped && !r.errors.length && r.scaled === 1, `${what} scaled: status ${r.status} drawn ${hex(r.drawn)} skipped ${hex(r.skipped)} ${JSON.stringify(r.errors)}`);
+      if (plane === 1) {
+        ok(r.pix(0) === BLUE && r.pix(15, 7) === BLUE && r.pix(4) === BG && r.pix(5) === half && r.pix(3) === half && half !== weighed,
+          `scaled: ${[0, 3, 4, 5].map((i) => hex(r.pix(i)))}, the last ${hex(r.pix(15, 7))}, want ${hex(BLUE)}, ${hex(half)} (weighed by alpha ${hex(weighed)}), ${hex(BG)}`);
+      }
+    }
+    const none = run(0x301100, { regs: HALF, pixels: new Uint8Array(STRIDE * PH), assume2: SCALE });
+    ok(none.status === 0 && !none.drawn && !none.skipped && !none.errors.length && none.scaled === 0, `scaled and transparent with A-IMGARGB-2: drawn ${hex(none.drawn)} ${JSON.stringify(none.errors)}`);
+    refused('A-IMGARGB-2 without the alpha bit', run(0x300100, { regs: HALF, pixels: blue(), assume2: SCALE }), V.E.RSZ_UNMODELLED, 0x118);
+    refused('A-IMGARGB-2 with RSZ3 set', run(0x301100, { regs: { ...HALF, 0x120: 1 }, pixels: blue(), assume2: SCALE }), V.E.RSZ_UNMODELLED, 0x120);
   }
   refused('level 0xcc', run(0x3011CC), V.E.PLANC_UNOBSERVED, 0x198);
   refused('level 0x1ff', run(0x3011FF), V.E.PLANC_UNOBSERVED, 0x198);
@@ -174,6 +205,44 @@ async function child() {
   drawn('format 0 scaled, with IMG2 scaled too', runYc(16, 8, { ...SCALED, 0x118: 0x11 }), 16, 8, RSZ2, RSZ4);
   ycRefused("the block's fifth word set", { 0x114: 1, 0x118: 0x11 }, V.E.RSZ_UNMODELLED, 0x114);
   ycRefused('a buffer the bus does not hold', { 0x038: 0x10000000 }, V.E.DMA_RANGE, 0x038);
+  // the histogram of the area 20 x 10 from the plane's (6, 3)
+  const [AX, AY, AW, AH] = [6, 3, 20, 10], measure = (over = {}) => {
+    const m = createMachine({ rom: new Uint8Array(0x1000) }), v = m.devices.vsc, ch = v.ch[0], mf = v.mFlags(0);
+    m.dbgWrite(BUF, src);
+    const words = { 0x0F8: 0x1E02D0, 0x0FC: 0x80008, 0x100: 0x1E0, 0x030: 0x20, 0x038: BUF, 0x050: YSTRIDE / 64, 0x068: 1, 0x080: 0, 0x0A4: 0x28 << 16 | SW, 0x0A8: 0x0E000E, 0x0AC: SH,
+      0x104: 0, 0x194: 0x100, 0x248: 0x100000, 0x24C: 0, 0x0EC: (0x28 + AX) << 16 | AW, 0x0F0: (0x0E + AY) * 0x10001, 0x0F4: AH, ...over };
+    for (const [off, value] of Object.entries(words)) if (value !== null) { ch.m[off / 4] = value >>> 0; v.dbg[mf + off / 4] = 1; }
+    ch.latched = true;
+    return histMeasure2(v, 0);
+  };
+  const counts = (comp, n) => {
+    const bins = new Array(n).fill(0);
+    for (let y = AY; y < AY + AH; y++) for (let x = AX; x < AX + AW; x++) { const w = want(x, y, 4096, 4096); bins[(comp ? ycc_to_rgb(w)[comp - 1] : w & 0xFF) * n >> 8] += 1; }
+    return bins;
+  };
+  [32, 64, 128].forEach((n, code) => [0, 1, 2, 3].forEach((comp) => {
+    const h = measure({ 0x248: (0x100000 | comp << 24 | code) }), w = counts(comp, n);
+    ok(h.kind === 'bins' && h.bins.length === n && w.every((x, i) => x === h.bins[i]), `histogram of component ${comp} in ${n} bins: ${JSON.stringify(h)}, want ${w}`);
+  }));
+  {
+    const w = counts(0, 32), scaled = w.map((x) => Math.floor(x * 0xC000 / 131072)), top = Math.max(...w) - 1;
+    const a = measure({ 0x248: 0x100100, 0x24C: 0xC000 }), b = measure({ 0x248: 0x100010, 0x24C: top << 16 });
+    ok(a.kind === 'bins' && scaled.every((x, i) => x === a.bins[i]), `histogram scaled: ${JSON.stringify(a)}, want ${scaled}`);
+    ok(b.kind === 'bins' && w.every((x, i) => Math.min(x, top) === b.bins[i]), `histogram clipped at ${top}: ${JSON.stringify(b)}`);
+  }
+  // A-VSCHIST-7: an area partly outside the plane, its pixels of the plane alone
+  for (const [what, x0, w, over] of [['past the plane', 20, SW - 20, { 0x0EC: (0x28 + 20) << 16 | AW }], ['from before it', 0, AW - 8, { 0x0EC: (0x28 - 8) << 16 | AW }]]) {
+    const bins = new Array(32).fill(0), h = measure(over);
+    for (let y = AY; y < AY + AH; y++) for (let x = x0; x < x0 + w; x++) bins[(want(x, y, 4096, 4096) & 0xFF) * 32 >> 8] += 1;
+    ok(h.kind === 'bins' && h.part && bins.every((x, i) => x === h.bins[i]) && !measure().part, `histogram of an area ${what}: ${JSON.stringify(h)}, want ${bins}`);
+  }
+  ok(measure({ 0x030: 0x1F }).kind === 'none', 'no histogram without the plane');
+  for (const [what, over, why] of [['the area unwritten', { 0x0EC: null }, 'UNWRITTEN'], ['a scale unwritten', { 0x248: 0x100100, 0x24C: null }, 'UNWRITTEN'], ['the other scan', { 0x248: 0x101000 }, 'FIELD_MODE'],
+    ['another bit of HIST2', { 0x248: 0x100004 }, 'FORM'], ['a fourth plane', { 0x248: 0x130000 }, 'FORM'], ['two rows that differ', { 0x0F0: 0x11 << 16 | 0x12 }, 'FORM'],
+    ['an area right of the plane', { 0x0EC: (0x28 + SW) << 16 | AW }, 'AREA'], ['an area above it', { 0x0F0: 0x040004 }, 'AREA'], ['an area of no width', { 0x0EC: (0x28 + AX) << 16 }, 'AREA'], ['a buffer the bus does not hold', { 0x038: 0x10000000 }, 'PLANE']]) {
+    const h = measure(over);
+    ok(h.kind === 'unknown' && h.why === HIST_WHY[why], `histogram, ${what}: ${JSON.stringify(h)}, want ${why} ${HIST_WHY[why]}`);
+  }
   return { checks, bad };
 }
 

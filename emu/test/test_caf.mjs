@@ -21,7 +21,7 @@ const refuses = (fn, re) => { try { fn(); return false; } catch (e) { return e i
 
 export async function cafUnits() {
   const t = tester(), { ok } = t;
-  const { parseTrack, trackAt, trackMs, optics, spans } = await import('../src/lab/caf.mjs');
+  const { parseTrack, checkTrack, trackAt, trackMs, optics, spans, runTrack } = await import('../src/lab/caf.mjs');
   const { cafLockOn } = await import('../src/fw/facts.mjs');
   const track = parseTrack('still:100 block:1000:50 to:2000:100 jump:5000 still:50');
   ok(trackMs(track) === 300, `the track's length: ${trackMs(track)}`);
@@ -31,6 +31,14 @@ export async function cafUnits() {
   ok(at(200) === '2500/2500', `half way of a walk: ${at(200)}`);
   ok(at(250) === '5000/5000' && at(10000) === '5000/5000', `a jump at once, and the last place after the end: ${at(250)} ${at(10000)}`);
   for (const [text, re] of [['', /empty/], ['still', /still/], ['still:0', /still:0/], ['to:5', /to:5/], ['fly:1', /fly/], ['block:1:x', /block/], ['still:', /still/]]) ok(refuses(() => parseTrack(text), re), `the track ${JSON.stringify(text)} is refused by name`);
+  // a distance no frame sees
+  const seen = (text, fps = 30) => checkTrack(parseTrack(text), fps);
+  for (const [text, re] of [['jump:1000', /jump:1000: no frame sees it at 30 .*add still/], ['still:100 jump:1000', /jump:1000: no frame/], ['jump:1000 jump:2000 still:100', /jump:1000: no frame/], ['still:1010 block:1000:10 still:100', /block:1000:10: no frame/], ['still:100 jump:1000 block:500:100', /jump:1000: no frame/], ['jump:1000 block:500:100 jump:2000 still:100', /jump:1000: no frame/]]) {
+    ok(refuses(() => seen(text), re) && refuses(() => runTrack(null, { track: text }), re), `the track ${JSON.stringify(text)}: a distance no frame sees is refused`);
+  }
+  let all = true;
+  try { seen('still:1000 jump:1000 still:10 jump:2000 still:100'); seen('still:1010 block:1000:10 still:100', 100); seen('still:1000 to:2000:10'); seen('jump:1000 block:500:100 still:100'); } catch { all = false; }
+  ok(all && refuses(() => seen('still:100', 0), /0 frames a second/), 'control: the same seen by a frame, and a walk between two, are taken');
   const near = optics({ focal: 40, fnumber: 2.8 }), far = optics({ focal: 40, fnumber: 2.8, nearIsLarger: false });
   ok(near.depth === 42 && near.position(1000) === 1667 && near.position(5000) === 323, `the optics: ${near.depth} ${near.position(1000)} ${near.position(5000)}`);
   ok(far.position(1000) === -1667, `the other way round: ${far.position(1000)}`);

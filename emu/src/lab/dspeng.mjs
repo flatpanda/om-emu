@@ -26,30 +26,36 @@
 //               alone: the program shares the work out by it (I). The lab writes the whole target once, at channel 0's
 //               end; ISEQ_MAIN goes on after both ends. The unit takes no memory: the frames' values come from the lab's
 //               scenes (camapp.mjs takepic_nd_sum), since a series is larger than the lab's DRAM
-//   A-NDSUM-1   (I) what the program computes, which is not read: the mean of the frames at each pixel, rounded to the
-//               nearest value, a half up. Eight frames of 1/125 s then have the brightness of one, as an exposure of
-//               1/15 s behind an ND8 filter has. The clip levels are not applied; frames of a black level other than
-//               the target's are refused by name, as what is done with the difference is not known
+//               What the program computes is read (D; 4.3.119): the sum of min(pixel - the frame's own black, the
+//               site's clip level) over the frames, times ceil(2^19 / their number), >> 19, plus the target's black: their
+//               mean. Eight frames of 1/125 s so have the brightness of one, as an exposure of 1/15 s behind an ND8 has
+//   A-NDSUM-1   (I) the last bit of that mean: the shift by 19 cuts off, as the same core's 0xd7 does, and does not round
 //   S-GNDSUM    jobs 19 and 18, Live GND's composition on E146 and E147 (gndsum.mjs; docs/hle-gaps/4.3.md 4.3.106)
 //   S-LIVECOMP  job 2's output (docs/hle-gaps/4.3.md 4.3.107): LIVE COMP's picture so far. The image library's 0x504902e8 asks
 //               for it with the frame before, the new frame and the picture so far (none at the first merge), and waits 1000
 //               ms at most. The setter 0x50426d2d writes the window (mergeWindow): for each of the four Bayer buffers its
 //               address and that of a second buffer of 0x2ff80 bytes, the size, and the two frames' black levels in 12 bits.
 //               After the end 0x50426e28 reads four black levels of the picture from the window. The lab reads the three
-//               frames from the memory and writes the target and the four levels; the second buffers are not written, as
-//               what the program keeps there is not known (?)
-//   A-LIVECOMP-1  (I) what the program computes, which is not read: at each pixel the brightest value of the two frames and
-//               the picture so far, as Live Composite is described. The levels it leaves are the frames' own in 14 bits, since
-//               TAKE stores them as the shot's (0x503a80a0). Frames of different black levels are refused by name
+//               frames from the memory and writes the target, its second buffer and the four levels, by the program's own
+//               arithmetic (D; 4.3.119, rawscene.mjs mergeRaw, mergeSecond): the first merge is the sum of the two frames'
+//               light, a later one that sum where it is over the picture so far at more than 3 of the 25 places round a
+//               pixel. A frame has half of the composite time (camapp.mjs, A-LIVEEXP-1), so the sum has the whole
+//   A-LIVECOMP-2  (I) two things of that: a sum under 0 (the lines' padding, 0 in both frames, or two pixels far under the
+//               black level) is held at 0, where the program's runs leave another value in the padding (X, test_ndsp.mjs);
+//               and the second buffers hold 12 rows of the sensor's optical black at 16 bits a pixel (the size and the
+//               arithmetic D, the name I), which the lab fills with 16 times the frame's black level
 import { A } from '../fw/model.mjs';
-import { dspJob2, dspJob9, dspJob18, dspJob19, composedPass } from '../fw/facts-system.mjs';
-import { brightestRaw } from './rawscene.mjs';
+import { dspJob2, dspJob9, dspJob18, dspJob19 } from '../fw/facts-system.mjs';
+import { rawNoise } from '../fw/facts-imglib.mjs';
+import { mergeRaw, mergeSecond, secondOf } from './rawscene.mjs';
 import { ruleOf } from '../fw/rules.mjs';
 import { runtime, disasm } from './hle.mjs';
 import { FirmwareError } from './errors.mjs';
 import { GND_COMP, GND_BLEND, GAIN_ONE, compWindow, blendWindow } from './gndsum.mjs';
-import { FRAME, passRecord, PASS_BLACK_OUT } from './hirescomp.mjs';
+import { FRAME, passRecord } from './hirescomp.mjs';
+import { watchNoise } from './rawnoise.mjs';
 import { packRegs } from './sim.mjs';
+import { DspModel } from './dspmodel.mjs';
 import { TASK_STACKS, TASK_CALLERS } from './display.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 import { i32 } from '../util/bytes.mjs';
@@ -76,8 +82,9 @@ export function setterProgram(code) {
 }
 // Job 9's window by its setter's code (D): the frames from +0, {address, black, black} of 12 bytes for up to 64 on E143,
 // {address, its upper word, black, black} of 16 bytes for up to 128 on E146 and E147; after them, at the one `add HEAD,a2`
-// (fa d2), the target in the same form, the bytes of a line, the width, the height, the count, the channel, 2 and two
-// words of clip levels. The black words are {even site, odd site} of two rows in 12 bits. null for another form
+// (fa d2), the target in the same form, the bytes of a line, the width, the height, the count, the channel, the step
+// from one row the channel makes to the next (2: channel c makes the rows c, c + 2, ...; 0x50427cfb) and two words of
+// clip levels. The black and clip words are {even site, odd site} of two rows in 12 bits. null for another form
 const ND_FORMS = { 0x300: { entry: 12, black: 4, max: 64 }, 0x800: { entry: 16, black: 8, max: 128 } };
 export function ndLayout(code) {
   const at = [];
@@ -87,18 +94,19 @@ export function ndLayout(code) {
 export function ndWindow(window, { head, entry, black, max }) {
   const v = new DataView(window.buffer, window.byteOffset), u = (at) => v.getUint32(at, true), part = (at) => ({ address: u(at), high: black > 4 ? u(at + 4) : 0, black: [u(at + black), u(at + black + 4)] });
   const tail = head + entry, count = u(tail + 12);
-  return { target: part(head), line: u(tail), width: u(tail + 4), height: u(tail + 8), count, channel: u(tail + 16), mode: u(tail + 20), clip: [u(tail + 24), u(tail + 28)],
+  return { target: part(head), line: u(tail), width: u(tail + 4), height: u(tail + 8), count, channel: u(tail + 16), row_step: u(tail + 20), clip: [u(tail + 24), u(tail + 28)],
     frames: count <= max ? Array.from({ length: count }, (_, k) => part(k * entry)) : null };
 }
 
 // Job 2's window by its setter's code (D, the same on the three bodies): from +0x5e0 the pairs {frame, second buffer} of the
-// frame before, the new one, the picture so far and the target; +40 a word of the request, 0 for LIVE COMP; +44 and +48 the
-// pixels of a line and those the program works, +52 the lines and the bits a pixel; +56 and +64 the frames' black levels as
-// ndWindow's; +72 where the driver reads the target's levels, four halfwords
-const COMP_JOB = 2, COMP_AT = 0x5E0, COMP_LEVELS = 0x628, COMP_KEPT = 4;
+// frame before, the new one, the picture so far and the target; +40 a word of the request, 0 for LIVE COMP; +44 the pixels of
+// a line of the pictures and of the second buffers, +48 those the program works of each, +52 the rows of each; +56 and
+// +64 the frames' black levels as ndWindow's; +72 where the driver reads the target's levels, four halfwords; the byte +81,
+// SWITCH (0x50426e02), 0 for the test of the neighbours, else none (P2:0x9a60..0x9b60)
+const COMP_JOB = 2, COMP_AT = 0x5E0, COMP_LEVELS = 0x628, COMP_KEPT = 4, SECOND = { width: 5280, rows: 12 };
 export function mergeWindow(window) {
   const v = new DataView(window.buffer, window.byteOffset + COMP_AT), u = (at) => v.getUint32(at, true), h = (at) => v.getUint16(at, true);
-  return { frames: [u(0), u(8), u(16)], second: [u(4), u(12), u(20), u(28)], target: u(24), mode: u(40), stride: h(44), width: h(46), height: h(52), bits: h(54), black: [[u(56), u(60)], [u(64), u(68)]] };
+  return { frames: [u(0), u(8), u(16)], second: [u(4), u(12), u(20), u(28)], target: u(24), mode: u(40), stride: h(44), stride2: h(46), width: h(48), width2: h(50), height: h(52), rows2: h(54), black: [[u(56), u(60)], [u(64), u(68)]], no_test: v.getUint8(81) };
 }
 
 export class DspLab {
@@ -106,6 +114,7 @@ export class DspLab {
     this.lab = cpu1.lab;
     this.opts = cpu1.s.opts;
     this.unit = this.lab.sim.m.devices.dspeng ?? null;
+    this.model = this.opts.dsp === 'model' ? new DspModel(this.lab, cpu1.s.env.nand, cpu1.s) : null;      // the jobs' own programs (dspmodel.mjs)
     this.ready = false;                // H-DSPINIT ran
     this.loads = [];                   // S-DSPLOAD: [job, destination]
     this.program = null;               // the AF job's program
@@ -120,9 +129,10 @@ export class DspLab {
     if (job) this.nd_hooks(job);
     this.gnd_source = null;            // S-GNDSUM: (job) => the composed frame's bytes (camapp.mjs takepic_nd_sum)
     this.gnd_made = null;              // (address) => ...: the picture's Bayer frame is there (camapp.mjs takepic_nd_start)
+    this.gnd_cleaned = null;           // () => ...: a pass of the noise reduction over the composed frame has ended (rec.mjs)
     this.gnd_jobs = [];                // the newest compositions {job: job 19's window, passes, blend: job 18's}
     this.gnd_other = null;             // the pair's channel that ended first
-    const gnd = ruleOf(this.lab.image, 'dspJob18 dspJob19 composedPass', () => { const r = [dspJob19(this.lab.image), dspJob18(this.lab.image), composedPass(this.lab.image)]; return r.every(Boolean) ? r : null; });
+    const gnd = ruleOf(this.lab.image, 'dspJob18 dspJob19 rawNoise', () => { const r = [dspJob19(this.lab.image), dspJob18(this.lab.image), rawNoise(this.lab.image)?.at]; return r.every(Boolean) ? r : null; });
     if (gnd) this.gnd_hooks(...gnd);
     const comp = ruleOf(this.lab.image, 'dspJob2', () => dspJob2(this.lab.image));
     if (comp) this.job(COMP_JOB, comp, "S-LIVECOMP, LIVE COMP's merge", { output: (c, window) => this.comp_output(c, mergeWindow(window)) });
@@ -140,7 +150,7 @@ export class DspLab {
       if (!this.ready) this.init(r);
       const own = setterProgram(this.setter(n));
       if (own !== program) throw new FirmwareError(`${name}: job ${n}'s setter writes ${own === null ? 'no one program' : `the program ${h8(own)}`}, its function loads ${h8(program)}`);
-      this.unit.allow(program, `job ${n}, ${name}`, output, ends);
+      this.unit.allow(program, `job ${n}, ${name}`, this.model?.has(n) ? (c, window) => this.model.output(n, c, window, output) : output, ends);
       lab.passthrough(r);
     }, 'H-DSPINIT');
     lab.hook(load, (h, q) => { this.loads.push([q.d1 & 0xFFFF, q.a0 >>> 0]); h.skip_call(q); }, 'S-DSPLOAD');
@@ -191,7 +201,7 @@ export class DspLab {
         const made = { job: { ...job, rows: [0, 2 * job.rows[1]] }, passes: [], blend: null };
         this.gnd_jobs.push(made);
         if (this.gnd_jobs.length > ND_KEPT) this.gnd_jobs.shift();
-        lab.hook(pass, (h, r) => this.gnd_pass(h, r, made, no), 'S-GNDSUM');
+        watchNoise(lab, pass, 'S-GNDSUM', { asked: (a) => this.gnd_pass(a, made, no), ended: (P) => { made.passes.push(P); this.gnd_cleaned?.(); } });
         // (the test's controls: gndsum-flat, the filter's gain 1 on both sides; gndsum-hang, a run without an end)
         return [job.target, this.gnd_source(mutant === 'gndsum-flat' ? { ...made.job, filter: { ...job.filter, gain: GAIN_ONE } } : made.job)];
       }, ends: mutant !== 'gndsum-hang' });
@@ -210,48 +220,53 @@ export class DspLab {
     } });
     this.gnd_read = { bus, bytes, u32 };
   }
-  // A-GNDSUM-2: the image library's pass over the composed frame (the noise reduction, once weak and once strong; r.a0 its
-  // record): a copy, its black level the input's, as A-HIRESCOMP-2's
-  gnd_pass(h, r, made, no) {
-    const { bus, bytes, u32 } = this.gnd_read, sim = this.lab.sim, a = r.a0 >>> 0, P = passRecord(u32, a, [FRAME]), from = made.job.target;
+  // the image library's noise reduction over the composed frame, once weak and once strong (a its record; it runs natively
+  // on S-RAWNR, docs/hle-gaps/4.3.md 4.3.121): the frame it is asked for and where it goes, or no()
+  gnd_pass(a, made, no) {
+    const { bus, bytes, u32 } = this.gnd_read, P = passRecord(u32, a, FRAME), from = made.job.target;
     const why = P.skip ?? (P.from !== from || made.passes.length > 1 ? `the frame at ${h8(P.from)} after ${made.passes.length} passes, not the composed one at ${h8(from)}` : null)
       ?? (bus.span(P.to, bytes) && Math.abs(P.to - from) >= bytes ? null : `its output at ${h8(P.to)} lies over the frame or outside the lab's memory`);
     if (why !== null) no(GND_COMP, null, `the image library's pass over its frame with the record ${h8(a)}: ${why}`);
-    const part = new Uint8Array(0x100000);
-    for (let at = 0; at < bytes; at += part.length) { const b = part.subarray(0, Math.min(part.length, bytes - at)); bus.read(from + at, b); bus.write(P.to + at, b); }
-    sim.write(a + PASS_BLACK_OUT, new Uint8Array(new Uint16Array(4).fill(P.black).buffer));
-    made.passes.push(P);
-    h.finish(r, { d0: 0 });
+    return P;
   }
   // the end of channel c's run of job 9 (job: ndWindow's): the target's address and bytes at channel 0's, else null
   nd_output(c, job) {
     const no = (why) => { throw new FirmwareError(`S-NDSUM: DSP job ${ND_JOB} on channel ${c}: ${why} (docs/hle-gaps/4.3.md 4.3.100)`); };
     const key = JSON.stringify({ ...job, channel: 0 }), t = job.target;
-    if (job.channel !== c || !job.frames || job.count < 1 || job.mode !== 2) no(`its window has the channel ${job.channel}, ${job.count} frames and the word ${job.mode}, want 2: not the form read`);
+    if (job.channel !== c || !job.frames || job.count < 1 || job.row_step !== 2) no(`its window has the channel ${job.channel}, ${job.count} frames and the row step ${job.row_step}, want 2: not the form read`);
     if (this.nd_other && this.nd_other.c !== c && this.nd_other.key !== key) no('the two channels\' windows differ in more than the channel');
     this.nd_other = this.nd_other && this.nd_other.c !== c ? null : { c, key };
     if (c !== 0) return null;
     if (t.high) no(`its target ${h8(t.high)}:${h8(t.address)} is past the CPU\'s view of the memory`);
-    if (job.frames.some((f) => f.black.join() !== t.black.join())) no(`the frames\' black levels ${job.frames.map((f) => f.black.map(h8).join(' ')).join(', ')} are not the target\'s ${t.black.map(h8).join(' ')}: what the program does with a difference is not read`);
     if (!this.nd_source) no('the lab has taken no frame for it');
     this.nd_jobs.push(job);
     if (this.nd_jobs.length > ND_KEPT) this.nd_jobs.shift();
     return [t.address, this.nd_source(job)];
   }
-  // S-LIVECOMP: the end of job 2 on channel c (job: mergeWindow's): the target's address and bytes, and its black levels
+  // S-LIVECOMP: the end of job 2 on channel c (job: mergeWindow's): the target's address and bytes, and its black levels.
+  // The two inputs' second buffers are filled here (A-LIVECOMP-2), the picture so far's is the last merge's own
   comp_output(c, job) {
-    const no = (why) => { throw new FirmwareError(`S-LIVECOMP: DSP job ${COMP_JOB} on channel ${c}: ${why} (docs/hle-gaps/4.3.md 4.3.107)`); };
-    const bus = this.lab.sim.m.devices.bus, size = job.stride / 10 * 16 * job.height, from = job.frames.filter(Boolean), level = job.black[0][0] & 0xFFF;
-    if (job.mode || job.bits !== 12 || job.stride % 10 || !job.frames[0] || !job.frames[1]) no(`its window ${JSON.stringify(job)} is not the form read`);
-    if (job.black.flat().some((v) => v !== (level << 16 | level))) no(`the frames' black levels ${job.black.map((b) => b.map(h8).join(' ')).join(', ')} are not one: what the program does with a difference is not read`);
-    const bare = [...from, job.target].find((a) => !bus.span(a, size));
-    if (bare !== undefined) no(`the ${size} bytes at ${h8(bare)} are not in the bus's memory`);
-    const out = this.opts.mutant === 'livecomp-last' ? from.slice(1, 2) : from;       // (the mutant: the new frame alone, the test's control)
-    const bytes = brightestRaw(out.map((a) => { const b = new Uint8Array(size); bus.read(a, b); return b; }));
-    this.comp_jobs.push(job);
+    const no = (why) => { throw new FirmwareError(`S-LIVECOMP: DSP job ${COMP_JOB} on channel ${c}: ${why} (docs/hle-gaps/4.3.md 4.3.119)`); };
+    const { bus } = this.lab.sim.m.devices, { mutant } = this.opts, size = job.stride / 10 * 16 * job.height, size2 = 2 * SECOND.width * SECOND.rows, { black: blacks } = job;
+    if (job.mode) no(`the image library's merge of kind 2 (the word ${job.mode} at +0x608), which LIVE COMP does not ask for, is not read`);
+    if (job.no_test) no(`the LIVE COMP that ends by itself, whose merge is without the test of the neighbours (the byte ${job.no_test} at +0x631), is not modelled`);
+    if (job.stride % 10 || job.width !== job.stride || job.stride2 !== SECOND.width || job.width2 !== SECOND.width || job.rows2 !== SECOND.rows || !job.frames[0] || !job.frames[1] || !job.frames[2] !== !job.second[2]) no(`its window ${JSON.stringify(job)} is not the form read`);
+    for (const [list, n] of [[[...job.frames, job.target], size], [job.second, size2]]) {
+      const bare = list.find((a) => a && !bus.span(a, n));
+      if (bare !== undefined) no(`the ${n} bytes at ${h8(bare)} are not in the bus's memory`);
+    }
+    const [before, now, sofar] = job.frames.map((a) => { if (!a) return null; const b = new Uint8Array(size); bus.read(a, b); return b; });
+    // (the mutant livecomp-last: the new frame alone, the test's control)
+    const bytes = mutant === 'livecomp-last' ? now : mergeRaw({ before, now, sofar, blacks, width: job.width });
+    const own = blacks.map((b) => secondOf(b, SECOND.width, SECOND.rows)), so = job.second[2] ? new Uint16Array(size2 / 2) : null;
+    own.forEach((b, k) => bus.write(job.second[k], new Uint8Array(b.buffer)));
+    if (so) bus.read(job.second[2], new Uint8Array(so.buffer));
+    const { out, levels } = mergeSecond({ before: own[0], now: own[1], sofar: so, blacks, width: SECOND.width });
+    bus.write(job.second[3], new Uint8Array(out.buffer));
+    this.comp_jobs.push({ ...job, levels });
     if (this.comp_jobs.length > COMP_KEPT) this.comp_jobs.shift();
     this.comp_done?.(job);
-    return [job.target, bytes, { at: COMP_LEVELS, bytes: new Uint8Array(new Uint16Array(4).fill(4 * level).buffer) }];
+    return [job.target, bytes, { at: COMP_LEVELS, bytes: new Uint8Array(new Uint16Array(levels).buffer) }];
   }
   // H-DSPINIT at the entry of 0x5090fe35 or of job 9's function (r its registers, put back after)
   init(r) {

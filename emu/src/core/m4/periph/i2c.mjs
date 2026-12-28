@@ -18,7 +18,8 @@
 // again. CR1.WUPEN lets an address match wake the chip from Stop 0 / 1 (the machine runs the controller there,
 // stm32l4.mjs, by wakeCapable()). The master's bits take its own SCL period (masterTransfer's hz), the bus is never
 // held by a third party (I). Not modelled, each throws Unmodelled where it would act: slave byte control (SBC),
-// NOSTRETCH in slave mode, DMA, 10-bit addresses, a second master on a busy bus, and SMBus (SMBHEN, SMBDEN, PECEN):
+// NOSTRETCH in slave mode, DMA, 10-bit addresses, a second master on a busy bus, and SMBus (SMBHEN, SMBDEN, PECEN, and
+// TIMEOUTR's bus timeouts TIMOUTEN and TEXTEN):
 // no SMBus bit is evidenced in the image's configuration (docs/om1-scpu-spec.md section 8 step 5 records the I2C
 // controllers' TIMINGR only), so all of them stay unmodelled. The analog and digital filters are not modelled.
 import { Regs, Unmodelled, merge } from './regs.mjs';
@@ -94,7 +95,10 @@ export class I2c extends Regs {
       case OAR1: this.oar1 = merge(this.oar1, v, mask, 0x87ff); return;
       case OAR2: this.oar2 = merge(this.oar2, v, mask, 0x87fe); return;
       case TIMINGR: this.timingr = merge(this.timingr, v, mask, 0xf0ffffff); return;
-      case TIMEOUTR: this.timeoutr = merge(this.timeoutr, v, mask); return;
+      case TIMEOUTR:
+        this.timeoutr = merge(this.timeoutr, v, mask);
+        if (this.timeoutr & ((1 << 15) | (1 << 31))) throw new Unmodelled(`${this.name} bus timeouts (TIMEOUTR 0x${this.timeoutr.toString(16)})`);
+        return;
       case ISR:                                   // TXE can be set (flush), TXIS set when NOSTRETCH
         if (v & mask & TXE) { this.isr |= TXE; this.txFull = false; }
         return;

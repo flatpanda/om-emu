@@ -14,9 +14,11 @@
 // stabilises them into up to 8 subjects and hands those to LAF. The lab has one CPU (ARCHITECTURE.md C02); here that
 // code runs on it, natively, at the seams below.
 //
-//   S-TAKEMDET  TAKE's and take_mov's requests, which do not run in the lab (TAKE_MOV is dormant): at MDET's first
-//               request TAKE's registration of its LAF status-change callback (mdet.status_cb), as TAKE's start makes
-//               it before it starts MDET; without it the status callback posts through an empty record, a deferred
+//   S-TAKEMDET  TAKE's and take_mov's requests. With --take stand-in neither runs (TAKE_MOV is dormant), and this and
+//               what follows describe that route; TAKE's native route, the default on E143, E146 and E147, is told
+//               below ("On TAKE's native route"): at MDET's first request TAKE's registration of its LAF
+//               status-change callback (mdet.status_cb), as TAKE's start makes it before it starts MDET; without it
+//               the status callback posts through an empty record, a deferred
 //               call of address 0 (X: the trap at pc 0x16, spec 5.7); then, while the camera's
 //               subject-detection setting names a kind (1..5) and S-SCENE's live view shows the live scene (subject.mjs
 //               live(), the conditions S-SUBJECT had), mdet_dl_start(kind) once, mdet_dl_change_mode(kind) at a change
@@ -57,8 +59,9 @@
 //               (X: the table writer's runs stop, no frame drawn after the aspect's change). So TAKE's calls of the
 //               setter go on natively with the tracking sources' bits (take.laf_sources) cleared, the rest of the
 //               mode as TAKE gives it (the mutant takemdet-laf lets them through); take_serve, a test's, sets them as
-//               before. With the through image's own frames (--lv-frames on: take.mjs S-THRSRC, H-EMS1INIT) TAKE_MOV
-//               gets those events, the bits pass, and LAF's chase cycle runs natively beside the offers here (X)
+//               before. With the through image's own frames (--lv-frames auto, the default, and on: take.mjs S-THRSRC,
+//               H-EMS1INIT) TAKE_MOV gets those events, the bits pass, and LAF's chase cycle runs natively beside the
+//               offers here (X)
 //   S-MDETDL    CPU 3's MDET tasks on the lab CPU: MDET_DL_REQ and MDET_DL_LDL as below, and MDET_E_SEND_CPU3 and
 //               MDET_CALC_MAIN_CPU3 when S-CPU3 serves one of LAF's event setters (mdet.events): the setter runs in
 //               interrupt context and sets MDET_E_SEND's flag, whose turn forwards the event to MDET_CALC_MAIN's queue
@@ -117,8 +120,11 @@
 //               pointer was 0 (spec 5.7); LAF's AF area is then the AF target's cells in the AF grid
 //   H-MDETINIT  then the boot chain's MDET steps natively (mdet.init): MDET's message queues and the PDT and TRC
 //               drivers' inits, which attach IRQs 279 and 278 on CPU 3 and open and close the unit (S-PDT,
-//               src/dev/pdt.mjs; spec 5.8). No camera flow the lab runs starts either engine: their runs serve LAF's
-//               chase cycle (TRC) and the AF library's IP information (PDT), neither of which a session reaches
+//               src/dev/pdt.mjs; spec 5.8). Their runs serve LAF's chase cycle (TRC) and the AF library's IP information
+//               (PDT, which no session reaches)
+//   With --lv-frames on (the through image's own frames always) MDET's tasks and these inits come at the through image's start:
+//               C-AF + TR runs LAF's chase cycle at S1 with no request to MDET at all (docs/hle-gaps/4.4.md 4.4.23).
+//               What TRC and EMS1 find for it is the scene's: trcsrc.mjs (S-TRCRESULT), emssrc.mjs (S-EMSMOTION)
 // What follows the engine's records runs natively: get_dml_result, judge_dml_result, the stabilisation, the
 // combination, set_subject_detect_result (mdet.result) and LAF, which fills the frame table's inputs with MDET's
 // subjects (X, spec 5.4), writes the getter's aspect pair, marks a subject that overlaps the AF area its main-subject
@@ -153,6 +159,9 @@ import { TASK_STACKS, TASK_CALLERS, EXPECTED_ERRLOG } from './display.mjs';
 import { packRegs } from './sim.mjs';
 import { pack } from '../util/bytes.mjs';
 import { KINDS, TABLE_BOX } from './subject.mjs';
+import { TrcSource } from './trcsrc.mjs';
+import { EmsSource } from './emssrc.mjs';
+import { sceneKey } from './scene.mjs';
 import { fact } from '../fw/model.mjs';
 import { STORAGE_E143 } from '../fw/facts-const.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
@@ -202,6 +211,9 @@ export const OFFER_NS = 1e9 / 15;
 // (change_parts_data swaps them, D: spec 5.2)
 const GROUP = 0, SCORE = 0x0E00, MAX_X = 639, MAX_Y = 479;
 const PART = { helmet: 2, head: 2, cockpit: 2, cab: 2, face: 2, eye: 1, eye_1: 1, eye_2: 1 }, AIRPLANE = 2, HUMAN = 6;
+// the AF library's area kinds MDET's subjects give, by their setters' names fcs_coordinate_set_af_point_mdet_* (E143
+// 0x508c4562, 0x508c46f3, 0x508c4955, 0x508c4bb3, D), and where an area holds its middle (face.mjs reads the same)
+const SUBJECT_AREAS = new Map([[6, 'tracking'], [7, 'body'], [8, 'part 1'], [9, 'part 2']]), AREA_X = 16, AREA_Y = 20;
 // HUMAN's classes (E146's and E147's sixth kind; docs/hle-gaps/4.6.md 4.6.37) are the same three: the bodies 0, the eyes 1
 // and the faces 2. D, from its own combination and its functions' names in MDET's trace: a face from class 2, for each up
 // to two eyes from class 1, a body from class 0 and one box from class 3, whose meaning is not known (?), and none is
@@ -235,7 +247,8 @@ export class MdetDl {
     this.installed = false;
     this.kind = null;          // S-TAKEMDET: the kind MDET was started with or changed to, null before a start / after END
     this.step = null;          // the offer step (OFFER_NS) last offered
-    this.requests = [];        // [api name, kind or frame] of every request made
+    this.requests = [];        // [api name, kind] of the requests made but the offers, the last ones (PlaySession.trim)
+    this.requests_n = 0;       // the requests, all of them and the offers
     this.offers = 0;
     this.flags = new Map();    // S-MDETDL: CPU 3's flags by id -> pattern
     this.tasks = [];           // [{name, entry, id, bit}]
@@ -269,6 +282,9 @@ export class MdetDl {
     this.take_seen = 0;        // TAKE's own requests observed (watch_take)
     this.laf_held = 0;         // TAKE's native route: TAKE's mode settings whose tracking-source bits were cleared
     this.serving = false;      // take_serve's own mode setting (not held)
+    this.trc = null;           // S-TRCRESULT (trcsrc.mjs), with the through image's own frames
+    this.ems = null;           // S-EMSMOTION (emssrc.mjs), with them too
+    this.trc_step = null;      // the scene step whose subjects it has
   }
   // TAKE's native route: TAKE's requests observed at the API's entries on CPU 0 (TAKE_FUNC's calls, X), each recorded
   // as S-TAKEMDET's were, with the kind the offers use; installed with the TAKE probe, before TAKE's first request
@@ -278,6 +294,7 @@ export class MdetDl {
     for (const name of ['start', 'change_mode', 'end']) {
       lab.observe(this.f.api[name], (l, r) => {
         const kind = r.d0 & 0xFF;
+        this.requests_n += 1;
         this.requests.push([name, kind]);
         this.take_seen += 1;
         if (name === 'end') { this.kind = null; this.step = null; } else this.kind = kind;
@@ -285,11 +302,11 @@ export class MdetDl {
       }, `obs-take-mdet-${name}`);
     }
     const T = this.f.take;
-    // with the through image's own frames (--lv-frames on) the chase cycle has its frame events and the bits pass
-    if (this.s.opts.mutant === 'takemdet-laf' || this.s.opts.through_frames) return;
+    // with the through image's own frames (--lv-frames auto or on) the chase cycle has its frame events and the bits pass
+    if (this.s.opts.mutant === 'takemdet-laf' || this.s.opts.through_frames === true) return;
     lab.hook(T.mode_set, (h, r) => {
       const bits = (r.d0 & r.d1 & T.laf_sources) >>> 0;
-      if (!this.serving && bits) {
+      if (!this.serving && bits && !this.camapp.take?.thr_frames) {
         this.laf_held += 1;
         this.log('takemdet', `take_mov's mode ${h8(r.d0)} under ${h8(r.d1)} from ${where(r.mdr)}: tracking-source bits ${h8(bits)} held off`);
         lab.sim.set_registers({ ...r, d0: (r.d0 & ~T.laf_sources) >>> 0, fault: 0 });
@@ -297,7 +314,10 @@ export class MdetDl {
       lab.passthrough(r);
     }, 'S-TAKEMDET LAF mode');
   }
-  get used() { return this.requests.length > 0; }
+  get used() { return this.requests_n > 0; }
+  // TAKE has MDET started at a kind it runs: under --lv-frames auto the through image's frames run then, with
+  // S-SCENE's live view (take.mjs thr_frames)
+  tracking() { return this.kind !== null && this.runs(this.kind); }
   // whether MDET runs at a kind (its start's own range, 1..kinds: 5 on E143, 6 on E146 and E147)
   runs(kind) { return kind >= 1 && kind <= this.f.kinds; }
   lab() { return this.s.lab; }
@@ -397,6 +417,8 @@ export class MdetDl {
       [runtime(f.dml.callback), 'obs-dml-callback', count(() => { this.callbacks += 1; })],
       [runtime(f.table_writer), 'obs-mdet-table', count(() => { this.table_writes += 1; })],
       ...Object.entries(f.laf.observe).map(([name, at]) => [runtime(at), `obs-mdet-${name}`, count(() => { this.counts[name] = (this.counts[name] ?? 0) + 1; })]),
+      // S-TRCRESULT, S-EMSMOTION: LAF's start event, once a tracking and before its engines' first runs (X)
+      [runtime(f.events.laf_start), 'obs-mdet-laf-start', count(() => { this.trc?.restart(); this.ems?.restart(); })],
       [runtime(f.learning.read), 'S-LEARNDATA', (api) => this.learning_read3(api)],
       [runtime(NAND_ACCESS()), 'S-RESNAND', (api) => this.nand_access3(api)]]);
     this.installed = true;
@@ -404,6 +426,13 @@ export class MdetDl {
     this.mdet_init();                                                                // H-MDETINIT
     this.take_init();                                                                // S-TAKEMDET
     this.mdet_tids = c3.start_mdet();                                                // H-CPU3MDET
+    if ((this.camapp.take?.thr_mode ?? 'off') !== 'off') {                           // S-TRCRESULT, S-EMSMOTION
+      const { bus, ems1 } = lab.sim.m.devices;
+      this.trc = new TrcSource(bus);
+      this.ems = new EmsSource(bus, () => this.trc.things);
+      if (this.s.opts.mutant !== 'no-trcresult') this.pdt.e.trc.source = (p) => this.trc.words(p);
+      if (this.s.opts.mutant !== 'no-emsmotion') ems1.motion = (ch, p) => this.ems.run(ch, p);
+    }
     this.log('mdet', `installed on core 3: ${this.mdet_tids.map(([n, id]) => `${n} ${h8(id)}`).join(', ')}, the YC buffer ${h8(this.yc)}`);
   }
   // the learning data's read on core 3 (as learning_read): the reader runs on where the host has the item, else
@@ -675,12 +704,27 @@ export class MdetDl {
   // END's clears)
   tick_take() {
     const sub = this.camapp.subject, lab = this.lab();
-    if (!this.take_seen) return;
+    // with the through image's own frames LAF also runs for C-AF + TR, with no request to MDET at all: the tasks are
+    // then started once TAKE's start has registered its callback (on the camera they run from the boot on). Not under
+    // --lv-frames auto, whose frames come with MDET's request
+    const early = this.camapp.take?.thr_mode === 'on' && this.s.cpu3 && lab.sim.u32(this.f.status_cb.record) === runtime(this.f.status_cb.take);
+    if (!this.take_seen && !early) return;
     if (!this.installed) this.install();
+    this.trc_tick(sub);
     if (this.kind === null || !this.runs(this.kind) || !sub.live()) return;
     if (lab.sim.read(this.f.post.slot, 1)[0] || lab.sim.read(sub.f.active, 1)[0] !== 1) return;
     const step = Math.floor(lab.lab_time() / OFFER_NS);
     if (step !== this.step) { this.step = step; this.offer(); }
+  }
+  // S-TRCRESULT: the subjects in view, at each step of the scene (ready for the tracking's first frame: the engine's
+  // start comes inside core 3's step, where the placer's calls cannot run)
+  trc_tick(sub) {
+    if (!this.trc) return;
+    if (!sub.shown()) { this.trc.things = []; this.trc_step = null; return; }
+    const { step, t } = this.s.scene_step(), key = JSON.stringify([step, this.s.device, sceneKey(this.s.scene, 'subject'), this.s.lv_window()]);
+    if (key === this.trc_step) return;
+    this.trc_step = key;
+    this.trc.things = sub.things(t);
   }
   request(name, kind) {
     if (!this.installed) this.install();
@@ -691,6 +735,7 @@ export class MdetDl {
     // camera's TAKE waits with time moving; core 3 then takes IRQ 285 and the request at CPU 0's idle point)
     if (this.native && this.dml.busy()) lab.advance(this.dml.due - lab.lab_time(), `S-DML run ${this.dml.runs} before ${name}`);
     if (lab.sim.read(this.f.post.slot, 1)[0]) throw new MdetError(`S-TAKEMDET: MDET's request slot is busy before ${name}`);
+    this.requests_n += 1;
     this.requests.push([name, kind]);
     const e0 = lab.kernel.errors.length;
     const rc = lab.call(this.f.api[name], { d0: kind }, null, null, LIMIT).d0 & 0xFFFF;
@@ -712,7 +757,7 @@ export class MdetDl {
     dv.setUint16(R.zoom, NO_ZOOM, true);
     rec[R.aspect] = sub.call(sub.f.aspect_code).d0 & 0xFF;
     for (const [o, a, is] of R.tail) { const v = lab.sim.read(a, 1)[0]; rec[o] = is === null ? v : +(v === is); }
-    this.requests.push(['offer', this.offers]);
+    this.requests_n += 1;
     const records = this.records(), e0 = lab.kernel.errors.length;
     this.dml.source = () => records;                                               // S-DML's output, this run
     // with --cpu3 native the engine starts on core 3 after the call returns: the records stay the source until the next
@@ -733,8 +778,9 @@ export class MdetDl {
   // mdet_laf_end, whose wait S-CPU3 serves (laf_wait). No session calls it (test_mdet.mjs does, spec 5.9): with the LAF
   // mode on, take_mov asks a chase cycle of LAF every live-view frame after its EMS1 run, which the lab cannot make
   // (TAKE_MOV's frame events come from the image pipeline's live-view sequencer, which does not run), and LAF started
-  // without them stops taking MDET's subjects (X): a state the camera does not stay in. So in a session the message
-  // stays in TAKE's queue, as it did
+  // without them stops taking MDET's subjects (X): a state the camera does not stay in. So in a session with
+  // --take stand-in the message stays in TAKE's queue; on the native route TAKE_FUNC takes it, with the tracking bits it
+  // hands take_mov cleared unless --lv-frames is on (docs/hle-gaps/4.1.md 4.1.32)
   take_serve() {
     if (this.take_native) { this.take_serve_native(); return; }
     const lab = this.lab(), T = this.f.take;
@@ -823,11 +869,27 @@ export class MdetDl {
     }
     return out;
   }
+  // The distance (m) of the subject the AF is on, for S-SCENE's focus, or null: with the through image's frames that of
+  // the area the AF library chose (aim), else of LAF's candidate (main_depth)
+  focus_depth() { return this.camapp.take?.thr_frames ? this.aim()?.depth_m ?? null : this.main_depth(); }
+  // The subject the AF library aims at, {what, depth_m}, or null where its area is none of MDET's. The AF's start reads
+  // LAF's main subject (0x5082d8aa) and makes its body or part the area where LAF has one (0x508c6718, D; docs/hle-gaps/
+  // 4.4.md 4.4.24); the area's middle, in MDET's 640 x 480 frame, names S-DML's box, the nearest one by its own size
+  // (within one size: the area is that of an earlier frame)
+  aim() {
+    const area = this.camapp.take?.fcs_area() ?? 0, sim = this.lab().sim, what = area ? SUBJECT_AREAS.get(sim.read(area, 1)[0]) : null;
+    if (!what || this.s.opts.mutant === 'subject-noaim') return null;
+    const x = sim.u32(area + AREA_X) >>> 0, y = sim.u32(area + AREA_Y) >>> 0;
+    const off = ([x0, y0, x1, y1]) => Math.max(Math.abs((x0 + x1) / 2 - x) / (x1 - x0), Math.abs((y0 + y1) / 2 - y) / (y1 - y0));
+    const near = this.boxes.map((b, i) => [Math.min(...[b, ...Object.values(this.parts[i] ?? {})].map(off)), this.depths[i]]).sort((a, b) => a[0] - b[0])[0];
+    return near && near[0] < 1 ? { what, depth_m: near[1] } : null;
+  }
   // The distance (m) of the subject LAF has chosen, for S-SCENE's focus at S1, or null without one. LAF marks a subject
   // that reaches into the AF target's area as its main-subject candidate and keeps it in slot 0 (D, spec 5.6, 5.7), and
   // the table's list has slot 0's box first (table_writer's loop, D); S-SCENE's subject is the one whose box holds that
-  // box's middle, the nearest middle of several. That the AF then takes the subject is I: LAF's result does not reach the
-  // AF library in the lab (spec U9), and S1's focus is S-SCENE's own.
+  // box's middle, the nearest middle of several. That the AF then takes the subject is I: without
+  // the through image's frames LAF's main subject stays empty (spec U9), so the AF library sees none, and S1's focus is
+  // S-SCENE's own.
   main_depth() {
     const sub = this.camapp.subject;
     if (!this.installed || this.kind === null || !sub?.live()) return null;
@@ -852,7 +914,7 @@ export class MdetDl {
   }
   status() {
     const d = this.dml;
-    return { kind: this.kind, requests: this.requests.length, offers: this.offers, serves: this.serves, turns: Object.fromEntries(this.turns),
+    return { kind: this.kind, requests: this.requests_n, offers: this.offers, serves: this.serves, turns: Object.fromEntries(this.turns),
       deferred: this.deferred, dml_runs: d ? d.runs : 0, irqs: this.irqs, callbacks: this.callbacks, loads: this.loads.length,
       records: this.boxes.length, parts: this.parts.reduce((n, p) => n + Object.keys(p).length, 0),
       subjects: this.installed ? this.subjects().length : 0, laf: this.installed ? this.laf_status() : null,

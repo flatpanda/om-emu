@@ -39,11 +39,12 @@
 <div class="toolbar" id="optbar">
   <span class="lbl">Start options</span>
   <label class="tb" title="--hdmi on: the HDMI port modelled (E143, E146, E147); the Card, HDMI and session options panel then plugs a sink in and out (S-HDMISINK, A-HDMI-1) and shows the output's picture"><input type="checkbox" id="opt-hdmi"> HDMI port</label>
-  <label class="tb" title="usb=host: a USB host behind the USB cable (E143, E146, E147; S-USBHOST, A-SHIPDPS): Plug in on the Card, HDMI, USB panel then brings up the camera's USB select screen; a row starts the camera's USB controller, and the connection stops there: the lab has no host on the bus"><input type="checkbox" id="opt-usb"> USB host</label>
+  <label class="tb" id="opt-usbbox" title="What Plug in, on the Card, HDMI, USB panel, connects. A computer: the camera shows its USB select screen, and the connection stops there (usb=host; S-USBHOST, A-SHIPDPS). A charger: it powers the camera in the battery's place (usb=charger; S-USBCHARGER)" hidden>USB cable to <select id="opt-usb"><option value="">nothing</option><option value="host">a computer</option><option value="charger">a charger</option></select></label>
+  <label class="tb" id="opt-batterybox" title="With a level the camera checks its battery as it runs: it shows the sign, warns when it is low and switches itself off at 0 (battery=PERCENT; S-BATTERY). The Card, HDMI, USB panel then changes the level. Not set: a full one, checked at the start only, or as it runs with a charger" hidden>Battery <select id="opt-battery"><option value="">not set (full)</option><option value="100">100 %</option><option value="60">60 %</option><option value="20">20 %</option><option value="5">5 %</option><option value="30:10">30 %, running down</option></select></label>
   <label class="tb" title="PER_ROTATE natively (a body with the accelerometer; H-ROTINIT; checked by default, rotate=off in the query when unchecked): the camera's orientation from the accelerometer, and the tilt input all the way round (the GUI lays the level gauge out for portrait)"><input type="checkbox" id="opt-rotate"> Orientation</label>
-  <label class="tb" title="sleep=on: the camera switches itself off as its firmware does, after the time its Sleep setting gives without a key (a minute on a blank camera; E143, E146, E147: H-TTIMER, H-SLEEP); a key or the power button wakes it as a new session. Unchecked, the default, the lab keeps it awake (H-AWAKE)"><input type="checkbox" id="opt-sleep"> Camera sleeps</label>
-  <label class="tb" id="opt-camappbox" title="Each shot goes through the camera's own shooting steps, as on the OM-1. In exchange playback shows No Picture, and HDR1, HDR2, focus bracketing, Live Time, Live Composite, Pro Capture and High Res Shot stop the session (camapp=3)" hidden><input type="checkbox" id="opt-camapp"> Camera's own shooting steps</label>
-  <label class="tb" title="lens=stand-in: S-LENS, the lens record written by the lab, in place of the native lens (the default on E143, E146, E147, E144 and E148: the lens tasks and drivers against S-LENSMCU as the 12-40mm F2.8 PRO, docs/hle-gaps/4.4.md 4.4.2, 4.4.3); the other bodies always have S-LENS"><input type="checkbox" id="opt-lens"> Stand-in lens</label>
+  <label class="tb" title="sleep=on: the camera sleeps as its firmware does, after the time its Sleep setting gives without a key (a minute on a blank camera). It sleeps inside the session, a key wakes it, and it powers itself off after 300 s asleep (H-TTIMER, H-SUSPEND on E143, E146 and E147, S-STANDBY on E144 and E148). Unchecked, the default, the lab keeps it awake (H-AWAKE)"><input type="checkbox" id="opt-sleep"> Camera sleeps</label>
+  <label class="tb" id="opt-camappbox" title="Each shot goes through the camera's own shooting steps, as on the OM-1. In exchange Live Composite and High Res Shot stop the session (camapp=3)" hidden><input type="checkbox" id="opt-camapp"> Camera's own shooting steps</label>
+  <label class="tb" title="lens=stand-in: S-LENS, the lens record written by the lab, in place of the native lens (the default on E143, E146, E147, E144 and E148: the lens tasks and drivers against S-LENSMCU as the 12-40mm F2.8 PRO, docs/hle-gaps/4.4.md 4.4.2, 4.4.3); E139, E134, E137, E142, E140 and E125 have S-LENS unless the query says lens=native; the other bodies always have S-LENS"><input type="checkbox" id="opt-lens"> Stand-in lens</label>
   <label class="tb" title="lens_model: the lens on the mount, natively (S-LENSMCU) or stood in (S-LENS) (src/lab/lenses.mjs): its ID, name, zoom steps and widest aperture at each step reach the lens driver, so the exposure plan opens no wider than the lens at the focal length (a variable-aperture zoom's widest aperture follows the scene's focal length), and the scene's focal length keeps to the lens's range; a body with a built-in lens has none to change. While a session runs, another lens restarts the camera with it: the kept settings and card, the scene and the patch file go with it">Lens <select id="opt-lensmodel" aria-label="lens on the mount"></select></label>
   <label class="tb" title="S-NVRAM (on by default; nvram=0 in the query when off): the camera's settings and clock kept in this browser (OPFS) between sessions, one document per model (patched firmware keeps its own), in place of S-SETSAVE: a camera whose clock was set starts without the date prompt; off, every start is a blank camera"><input type="checkbox" id="opt-nvram"> Keep the settings</label>
   <button class="tb" id="nvclear">Forget the kept settings</button>
@@ -52,6 +53,11 @@
   <button class="tb" id="cardclear">Forget the kept card</button>
   <label class="tb" title="A card saved with the Card panel's Save the card, or made with bin/card.mjs (.omsd): the session starts with it in the slot, and this browser then keeps it as the card of this model. It is checked first; a file that is damaged is refused, and a card this browser already keeps is replaced only when you say so">Card file <input type="file" id="opt-cardfile" accept=".omsd"></label>
   <label class="tb" title="--patch FILE: a JSON patch file (emu/README.md &quot;Patch overlays&quot;) applied in this browser to the stock blocks after they are checked: every patch's old bytes must be the stock block's and no two may overlap (a digest-anchored file, caduceus-om3's patch.json: its before and after digests must be the stock block's and the result's), else the start is refused; what such a file holds that the lab does not apply is listed. The status then shows a patched line with the patched block's sha256. The file is read here, never uploaded or cached">Patch <input type="file" id="opt-patch" accept=".json,application/json" aria-label="patch file"></label>
+  <details class="more" id="opt-more" hidden><summary>More of the camera's own code</summary><div class="opts">
+    <label class="tb" title="The camera's own code takes each frame of the live view all the time. Off: only while subject detection runs, where it follows the subject (lv_frames=auto). Slower (lv_frames=on)"><input type="checkbox" id="opt-lvframes"> Live view frame by frame</label>
+    <label class="tb" title="The camera's own Wi-Fi and Bluetooth code runs behind the wireless menus, and makes the QR code of Device Connection itself. No phone can connect (wifi=native)"><input type="checkbox" id="opt-wifi"> Wireless code</label>
+    <label class="tb" title="At the start the camera loads its program from its flash memory, part by part, as a real one does (loader=native)"><input type="checkbox" id="opt-loader"> Loading from flash</label>
+  </div></details>
   <span class="note" id="optnote">Fixed for the session once it starts; another lens restarts the camera.</span>
 </div>
 
@@ -127,7 +133,7 @@
     <button class="tb hold-btn" id="holdmode" type="button" title="Latch a button down so you can turn a dial at the same time (or Shift+click / right-click any button; Esc releases)">Hold button</button>
     <span class="hold-status" id="holdstatus"></span>
     <div class="note mousenote" style="margin-left:auto">Mouse on the monitor = touch (TFT only). Shift+click or right-click holds a button.</div>
-    <div class="note touchnote">A finger on the monitor = touch (TFT only). Hold button, then a button: it stays down.</div></div>
+    <div class="note touchnote">A finger on the monitor = touch (TFT only). Draw a finger over a dial to turn it. Hold button, then a button: it stays down.</div></div>
 </div>
 
 <div class="status" id="status">
@@ -171,12 +177,12 @@
   start. Pressing the LLPSW firmware key (Firmware keys, 1.1.4 0x121c) detaches it, and REC then records nothing.</p>
   <div class="grid">
     <label><span>Live view</span><select id="sc-lv"><option value="0">off</option><option value="1">on</option></select><output></output></label>
-    <label><span>Scene</span><select id="sc-preset"><option value="static">static (park)</option><option value="moving">moving (rider, ball)</option><option value="chart">test chart</option><option value="race">race (two motorcycles)</option><option value="photo" disabled>your picture</option></select><output></output></label>
+    <label><span>Scene</span><select id="sc-preset"><option value="static">static (park)</option><option value="moving">moving (rider, ball)</option><option value="chart">test chart</option><option value="race">race (two motorcycles)</option><option value="grey">grey card</option><option value="window">bright window</option><option value="photo" disabled>your picture</option></select><output></output></label>
     <label><span>Your picture</span><button type="button" class="tb" id="sc-photo" title="A picture file of your own as the scene: any image this browser shows">Choose a file…</button><output></output></label>
     <input type="file" id="sc-photofile" accept="image/*" hidden>
     <div class="lensinfo" id="sc-photonote" role="status"></div>
     <h4>Add a subject</h4>
-    <label><span>Subject</span><select id="sc-sub"><option value="car">racing car</option><option value="airplane">airliner</option><option value="train">locomotive</option><option value="bird">bird</option><option value="dog" selected>dog</option><option value="cat">cat</option><option value="person">person</option></select><output></output></label>
+    <label title="A person looks at the camera and has a face for it to find: with Face &amp; Eye Priority on the OM-1, with the subject Human on the OM-1 Mark II and the OM-3"><span>Subject</span><select id="sc-sub"><option value="car">racing car</option><option value="airplane">airliner</option><option value="train">locomotive</option><option value="bird">bird</option><option value="dog" selected>dog</option><option value="cat">cat</option><option value="person">person (face)</option></select><output></output></label>
     <label><span>Distance</span><input id="sc-subm" type="range" min="-1" max="100" step="1" value="-1"><output></output></label>
     <label><span>Place across</span><input id="sc-subx" type="range" min="0" max="1" step="0.01" value="0.25"><output></output></label>
     <label><span>Place down</span><input id="sc-suby" type="range" min="0" max="1" step="0.01" value="0.7"><output></output></label>
@@ -201,6 +207,8 @@
     <label><span>ISO</span><select id="sc-iso"></select><output></output></label>
     <label><span>Compensation</span><input id="sc-comp" type="range" min="-3" max="3" step="0.3" value="0"><output></output></label>
     <label title="What the camera's light meter reads: the brightness set above, wherever it points, or the picture in the frame, by the camera's metering mode"><span>Metering</span><select id="sc-meter"><option value="ev">by brightness</option><option value="frame">by the picture</option></select><output></output></label>
+    <label title="The grain of the sensor, stronger at a high ISO. Off: a clean picture, to compare with"><span>Sensor noise</span><select id="sc-noise"><option value="on">on</option><option value="off">off</option></select><output></output></label>
+    <label id="sc-hotbox" title="Pixels of the sensor that shine by themselves in a long exposure, for the camera's Noise Reduction to take out. They are in the pictures, not in the live view" hidden><span>Hot pixels</span><select id="sc-hot"><option value="off">off</option><option value="on">on</option></select><output></output></label>
     <h4>Flash</h4>
     <label><span>On the shoe</span><select id="fl-mode" title="An invented flash on the hot shoe (S-SHOEFLASH; E143, E146, E147), in the mode of its own switch. Its light is in the pictures, not in the live view (A-FLASHLIGHT)"><option value="">none</option><option value="ttl">TTL</option><option value="manual">manual</option><option value="auto">auto</option><option value="fp-ttl">TTL, super FP</option><option value="fp-manual">manual, super FP</option></select><output></output></label>
     <h4>Sound input</h4>
@@ -237,7 +245,7 @@
   <p class="note" id="setnames-line">The setting names are read from the .BIN's block 2 at the start.</p>
   <div class="row"><span class="lbl">HDMI</span>
     <button class="tb" id="hdmi-plug" disabled>Plug in</button><button class="tb" id="hdmi-unplug" disabled>Unplug</button>
-    <select id="hdmi-sink" style="width:auto" aria-label="the display to plug in" title="The display Plug in connects; the camera picks its HDMI output by it" disabled><option value="1080p60">Full HD display, 60 Hz</option><option value="1080p50">Full HD display, 50 Hz</option><option value="720p60">HD display, 720p</option><option value="480p60">Old TV, 480p</option><option value="dvi">DVI monitor, no sound</option></select>
+    <select id="hdmi-sink" style="width:auto" aria-label="the display to plug in" title="The display Plug in connects; the camera picks its HDMI output by it. The interlaced TV needs the scene's live view off. A display the camera cannot read gives no picture: the camera keeps asking it or, on the OM-3, shows No Connection, where MENU switches the camera off" disabled><option value="1080p60">Full HD display, 60 Hz</option><option value="1080p50">Full HD display, 50 Hz</option><option value="720p60">HD display, 720p</option><option value="480p60">Old TV, 480p</option><option value="dvi">DVI monitor, no sound</option><option value="1080i60">Interlaced TV, 1080i (no picture here)</option><option value="noddc">Display the camera cannot read</option></select>
     <span class="note" id="hdmi-state"></span></div>
   <div class="hdmiview" id="hdmi-view" hidden>
     <div class="bar"><button class="tb" id="hdmi-save">Save HDMI picture</button><button class="tb" id="hdmi-full" aria-pressed="false" title="The picture pixel for pixel, to scroll, or fitted to the page">Full size</button>
@@ -248,6 +256,9 @@
   <div class="row"><span class="lbl">USB</span>
     <button class="tb" id="usb-plug" disabled>Plug in</button><button class="tb" id="usb-unplug" disabled>Unplug</button>
     <span class="note" id="usb-state"></span></div>
+  <div class="row" id="battery-row" hidden><span class="lbl">Battery</span>
+    <label class="note" title="The battery's level from now on: the camera finds it at its next check"><input type="range" id="battery-level" min="0" max="100" step="1" value="100" aria-label="battery level" disabled> <output id="battery-percent"></output></label>
+    <span class="note" id="battery-state"></span></div>
   <div class="row"><span class="lbl">Card</span>
     <button class="tb" id="card-remove" disabled>Take out</button><button class="tb" id="card-insert" disabled>Put in</button>
     <button class="tb" id="card-read">Read the card</button>
@@ -315,7 +326,7 @@ if (location.protocol === 'file:') {
 <div class="note" id="version"><!--version--></div>
 <script type="module">
 import { PagePlayer } from './page.mjs';
-import { $, esc, createPlayerUI, saveName, showSources } from './ui.mjs';
+import { $, esc, createPlayerUI, saveName, showSources, memoryText, runMark } from './ui.mjs';
 import { MODEL_LIST, modelDoc } from '../src/fw/modeldoc.mjs';
 import { fetchCommand } from '../src/fw/updater.mjs';
 import { SettingNames } from '../src/fw/setnames.mjs';
@@ -334,6 +345,7 @@ const ui = createPlayerUI({
   canvasOpts: { willReadFrequently: true },
   api: (path, body) => PP.api(path, body),
   ownDrop: () => !started && !MODEL.error,
+  startsLater: true,                                 // (no session before a firmware is chosen: ui.mjs keeps the scene set until then)
   drawFrame(r, { cv, g, seq, dev }) {
     const { w, h, rgba } = r.frame;                  // RGBA from the Worker (web/frame.mjs), drawn as it is
     if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
@@ -349,8 +361,8 @@ const ui = createPlayerUI({
   getModel: () => MODEL,
   settingName: (id) => NAMES?.name(id) ?? null,
   hdmiHow: 'reload the page with the HDMI port start option (?hdmi=on; E143, E146, E147)',
-  usbHow: 'reload the page with the USB host start option (?usb=host; E143, E146, E147) for the USB select screen',
-  sessionHow: 'These are fixed when the session starts: the start options, above the camera until then (the page\'s query: hdmi=on, usb=host, rotate=off, sleep=on, lens=stand-in, camapp=3, lens_model=olympus-12-50-3.5-6.3, nvram=0, card=0, card_size=GiB). Another lens there restarts the camera with it.',
+  usbHow: 'reload the page and choose a computer or a charger behind the cable in the start options (?usb=host, ?usb=charger; E143, E146, E147)',
+  sessionHow: 'These are fixed when the session starts: the start options, above the camera until then (the page\'s query: hdmi=on, usb=host or charger, battery=PERCENT, rotate=off, sleep=on, lens=stand-in, camapp=3, lens_model=olympus-12-50-3.5-6.3, nvram=0, card=0, card_size=GiB). Another lens there restarts the camera with it.',
   cardApi: (p) => PP.api(p),
   async drawCardImage(r, canvas) {
     const w = +r.headers.get('X-Image-Width'), h = +r.headers.get('X-Image-Height'), rgba = await r.bytes();
@@ -363,17 +375,23 @@ const ui = createPlayerUI({
 // ---- firmware and start (the browser player) ------------------------------------------------------------------------
 const Q = new URLSearchParams(location.search);
 const ARGS = {};
-for (const k of ['lang', 'device', 'a15', 'start', 'tab', 'idle', 'touch', 'us_clock', 'compose', 'hdmi', 'usb', 'audio', 'rotate', 'sleep', 'cpu2', 'irq', 'time', 'camapp', 'play_native', 'lens', 'lens_model', 'card_size', 'creative_dial']) if (Q.has(k)) ARGS[k] = Q.get(k);
-for (const k of ['no_bgdraw', 'debug_api']) if (Q.get(k) === '1') ARGS[k] = true;
+for (const k of ['lang', 'device', 'a15', 'start', 'tab', 'idle', 'touch', 'us_clock', 'compose', 'hdmi', 'usb', 'audio', 'rotate', 'sleep', 'cpu2', 'irq', 'time', 'camapp', 'play_native', 'jpeg', 'lv_frames', 'wifi', 'loader', 'battery', 'lens', 'lens_model', 'card_size', 'creative_dial']) if (Q.has(k)) ARGS[k] = Q.get(k);
+// The options that are 0 or 1 in the query; any other text goes on as it is, and the start is refused (web/args.mjs)
+const flag = (k, unset) => { const v = Q.get(k) ?? unset; if (v !== '0') ARGS[k] = v === '1' ? true : v; };
+flag('no_bgdraw', '0'); flag('debug_api', '0');
 // the kept settings (S-NVRAM) are on unless the query says nvram=0, as bin/play.mjs keeps them unless --nvram off
-if (Q.get('nvram') !== '0') ARGS.nvram = true;
+flag('nvram', '1');
 // and so is the kept card (src/lab/cardkeep.mjs), unless the query says card=0
-if (Q.get('card') !== '0') ARGS.card = true;
+flag('card', '1');
 // the start options (HDMI port, PER_ROTATE, the camera's own sleep, the stand-in lens, kept settings): the query's,
 // changed here until the start (the query follows, so a reload keeps them); kept settings: checked by default, nvram=0
 // in the query when unchecked; PER_ROTATE: checked by default (rotate auto, on where the body has it), rotate=off when unchecked
-const START_OPTS = [['opt-hdmi', 'hdmi', 'on'], ['opt-usb', 'usb', 'host'], ['opt-rotate', 'rotate', 'on'], ['opt-sleep', 'sleep', 'on'], ['opt-lens', 'lens', 'stand-in'], ['opt-camapp', 'camapp', '3'], ['opt-nvram', 'nvram', '1']];
+const START_OPTS = [['opt-hdmi', 'hdmi', 'on'], ['opt-rotate', 'rotate', 'on'], ['opt-sleep', 'sleep', 'on'], ['opt-lens', 'lens', 'stand-in'], ['opt-camapp', 'camapp', '3'], ['opt-lvframes', 'lv_frames', 'on'], ['opt-wifi', 'wifi', 'native'], ['opt-loader', 'loader', 'native'], ['opt-nvram', 'nvram', '1']];
 $('opt-camappbox').hidden = !MODEL.own_steps;           // (the bodies it is a choice on: src/fw/modeldoc.mjs)
+// (and those of the OM-1's kind, which these are for; dropped with a switch to another body, as camapp is)
+const POWER_OPTS = ['usb', 'battery', 'lv_frames', 'wifi', 'loader'];
+for (const id of ['opt-usbbox', 'opt-batterybox', 'opt-more']) $(id).hidden = !MODEL.own_power;
+$('opt-more').open = ['lv_frames', 'wifi', 'loader'].some((k) => Q.has(k));
 const START_OFF = { nvram: '0', rotate: 'off' };     // the options checked by default: their query value when unchecked
 for (const [id, k, on] of START_OPTS) {
   const off = START_OFF[k];
@@ -404,14 +422,14 @@ $('opt-patch').onchange = (e) => patchFile(e.target.files[0]);
 for (const el of document.querySelectorAll('#optbar input[type=file]')) for (const type of ['dragover', 'drop']) {
   el.addEventListener(type, (e) => { if (el.disabled) return; e.stopPropagation(); document.body.classList.remove('dropping'); });
 }
-// the card's size: the query's card_size (a size the menu does not offer is added to it; the Worker refuses one the
-// card does not take), changed here until the start
-{
-  const sel = $('opt-card'), q = Q.get('card_size');
-  if (q && ![...sel.options].some((o) => o.value === q)) sel.add(new Option(`${q} GiB`, q));
+// the card's size, what the USB cable leads to and the battery: the query's (a value the menu does not offer is added to
+// it; the Worker refuses one the card, the cable or the battery does not take), changed here until the start
+for (const [id, k, words] of [['opt-card', 'card_size', (q) => `${q} GiB`], ['opt-usb', 'usb', String], ['opt-battery', 'battery', String]]) {
+  const sel = $(id), q = Q.get(k);
+  if (q && ![...sel.options].some((o) => o.value === q)) sel.add(new Option(words(q), q));
   sel.value = q ?? '';
   sel.onchange = () => {
-    if (sel.value) { Q.set('card_size', sel.value); ARGS.card_size = sel.value; } else { Q.delete('card_size'); delete ARGS.card_size; }
+    if (sel.value) { Q.set(k, sel.value); ARGS[k] = sel.value; } else { Q.delete(k); delete ARGS[k]; }
     history.replaceState(null, '', '?' + Q.toString());
   };
 }
@@ -450,25 +468,49 @@ if (BUILTIN) {
 // last saves done, and the page loads again with the lens in its query and starts from the cached firmware. What the
 // query does not hold is kept in sessionStorage under CARRY: the scene ({scene}, null without one; ui.mjs sceneCarry
 // gives the new session its inputs) and the patch file; the pixels of a picture of the user's own go by ui.carryPhoto.
-// Refused where that start could not be the same camera: no firmware in the cache, or a carry the storage does not take
+// Refused where that start could not be the same camera: no firmware in the cache, or a carry the storage does not take.
+// A card in memory only does not come along: the page asks before its files go (loseCard)
 const CARRY = 'om-emu-lens-carry';
 let fwCached = false;                // the firmware is in this browser's cache (the Worker's firmware and cache answers)
 async function changeLens(sel) {
   const label = sel.value ? `the ${sel.selectedOptions[0].textContent}` : 'no lens asked for';
   const refuse = (why) => { sel.value = Q.get('lens_model') ?? ''; $('optnote').textContent = `no change to ${label}: ${why}`; ui.note(`no change to ${label}: ${why}`); };
   if (!fwCached) { refuse('the firmware is not cached in this browser, so the camera cannot restart by itself; reload the page, choose the lens, then the .BIN'); return; }
+  sel.disabled = $('model').disabled = true;
+  if (!(await loseCard('Change the lens'))) { sel.disabled = $('model').disabled = false; refuse('the camera keeps running with its card'); return; }
   const next = new URLSearchParams(Q);
   if (sel.value) next.set('lens_model', sel.value); else next.delete('lens_model');
   try { sessionStorage.setItem(CARRY, JSON.stringify({ query: next.toString(), ...ui.carryScene(), patch: ARGS.patch ?? null })); }
-  catch (e) { refuse(`this browser does not keep the scene and the patch file for the restart (${e.message})`); return; }
-  sel.disabled = true;
-  ui.stop();
+  catch (e) { sel.disabled = $('model').disabled = false; refuse(`this browser does not keep the scene and the patch file for the restart (${e.message})`); return; }
   ui.previewLens(LENSES[sel.value] ?? null);
-  $('ovl').textContent = `changing to ${label}: the camera restarts with it`; $('screen').classList.add('show-ovl');
-  await ui.carryPhoto();
-  PP.worker.postMessage({ type: 'quit' });
-  await PP.waitFor(() => PP.stopped, 30000);     // the last saves of the settings and the card are done
+  await leave(`changing to ${label}: the camera restarts with it`, () => ui.carryPhoto());
   location.replace('?' + next.toString());
+}
+// Before the page goes to another address with a session running: the session stops as a signal stops it, its last saves
+// of the settings and the card done. carry: what else is kept first. The browser's Back may show this page as it was left,
+// its session gone: it is then loaded again
+async function leave(text, carry = null) {
+  addEventListener('pageshow', (e) => { if (e.persisted) location.reload(); });
+  $('model').disabled = $('opt-lensmodel').disabled = true;
+  ui.stop();
+  $('ovl').textContent = text; $('screen').classList.add('show-ovl');
+  await carry?.();
+  if (PP.stopped) return;
+  PP.worker.postMessage({ type: 'quit' });
+  await PP.waitFor(() => PP.stopped, 30000);
+}
+// Whether the session may end with its card: true where this browser keeps the card or there is no file on it, else the
+// answer to a question. A card in memory (card=0, another tab's card, one that is not kept) goes with the Worker
+async function loseCard(yes) {
+  if (!PP.status || PP.stopped) return true;
+  let n = null;                                  // how many files; null: the card could not be read
+  try {
+    if ((await (await PP.api('/api/session')).json()).card) return true;
+    const c = await (await PP.api('/api/card')).json();
+    if (!c.error) n = (c.files ?? []).filter((f) => !f.dir).length;
+  } catch (_) { /* asked about */ }
+  if (n === 0) return true;
+  return (await ask(`This session's card is in memory only: ${n === null ? 'what is on it is' : n === 1 ? 'the file on it is' : `the ${n} files on it are`} gone after this. Save the card, on the Card panel, keeps it as a file.`, [['go', yes], ['no', 'Keep the camera running']])) === 'go';
 }
 // the carry of the lens change that loaded this page, taken once, or null (none, or one for another address)
 const CARRIED = (() => {
@@ -524,8 +566,10 @@ async function replaceCard(m) {
   delete ARGS.card_file; $('opt-cardfile').value = '';
   fwStatus(`${name} is not used, and the kept card is as it was: start again to go on with it`);
 }
-const fwStatus = (t) => { $('fwstatus').textContent = t; };
+let lostRun = null;                  // on a phone: what the browser did to the page before this one (web/ui.mjs runMark)
+const fwStatus = (t) => { $('fwstatus').textContent = !started && lostRun ? `${lostRun} ${t}` : t; };
 const MiB = (n) => (n / 2 ** 20).toFixed(1) + ' MiB';
+let started = false;                 // a start was asked for
 let bootError = null;                // the message of a boot that failed (the file input is offered again)
 let noOpfs = null;                   // why this browser keeps nothing (no OPFS, or one that does not open), from the Worker's cache answer
 // The firmware's setting names (src/fw/setnames.mjs SettingNames), from the Worker's block 2 read (web/setnames.mjs),
@@ -545,7 +589,21 @@ const setnameLookup = async () => {
   } catch (e) { /* the id and name stay */ }
 };
 $('setname-q').onchange = setnameLookup;
+// A phone's page (a finger for a pointer): what its browser did to the last one, and lab time while it is hidden
+const FINGER = matchMedia('(pointer: coarse)').matches, RUN = FINGER ? runMark(sessionStorage) : null;
+lostRun = RUN?.last() ?? null;
+if (RUN) {
+  document.addEventListener('visibilitychange', () => {
+    RUN.hidden(document.hidden);
+    if (document.hidden) ui.letGoAll();
+    if (started) PP.worker.postMessage({ type: 'away', hidden: document.hidden });
+  });
+  addEventListener('pagehide', () => RUN.end());
+  addEventListener('pageshow', (e) => { if (e.persisted && PP.status && !PP.stopped) RUN.start(document.hidden); });
+}
 PP.onEvent = (m) => {
+  if (m.type === 'stopped') RUN?.end();
+  if (m.type === 'boot-failed' || m.type === 'error') { const text = memoryText(m.message); if (text !== null) m = { ...m, message: `${text}\n(${m.message})` }; }
   if (m.type === 'boot-failed') {
     started = false; bootError = m.message;
     $('fwfile').disabled = false; $('fwfile').value = ''; startOpts(true);
@@ -585,12 +643,29 @@ PP.onEvent = (m) => {
   }
   else if (m.type === 'progress' && m.stage === 'nvram-error') $('optnote').textContent = 'S-NVRAM: a save was not kept in this browser: ' + m.message;
 };
-const startOpts = (on) => { for (const id of [...START_OPTS.map(([i]) => i), 'opt-lensmodel', 'opt-card', 'opt-cardfile', 'opt-patch']) $(id).disabled = !on || (id === 'opt-nvram' && !!noOpfs) || (id === 'opt-lensmodel' && !!BUILTIN); };
+// (an option the body does not take is off, unless the address has it: it can then be taken out)
+const untaken = (id) => { const [, k, v] = START_OPTS.find(([i]) => i === id) ?? []; return MODEL.takes?.[k] === false && Q.get(k) !== v; };
+const startOpts = (on) => { for (const id of [...START_OPTS.map(([i]) => i), 'opt-lensmodel', 'opt-card', 'opt-usb', 'opt-battery', 'opt-cardfile', 'opt-patch']) $(id).disabled = !on || (id === 'opt-nvram' && !!noOpfs) || (id === 'opt-lensmodel' && !!BUILTIN) || untaken(id); };
+startOpts(true);
 $('model').innerHTML = (MODEL.error ? '<option value="" disabled>choose a model</option>' : '') +
   MODEL_LIST.map((m) => `<option value="${esc(m.model)}">${esc(m.label)}</option>`).join('');
 $('model').value = MODEL.model ?? '';
-$('model').onchange = (e) => { if (MODEL.own_steps && !modelDoc(e.target.value).own_steps) Q.delete('camapp'); Q.set('model', e.target.value); location.search = Q.toString(); };
-let started = false, firmwareFile = null;     // the start's .BIN (null: the cache), for another try
+// Another model: the page loads again with it, without the start options that body does not take (as host/startopts.mjs
+// overFor). A session that runs is stopped first, as for a lens
+$('model').onchange = async (e) => {
+  const sel = e.target, to = modelDoc(sel.value), next = new URLSearchParams(Q);
+  if (MODEL.own_steps && !to.own_steps) next.delete('camapp');
+  if (MODEL.own_power && !to.own_power) for (const k of POWER_OPTS) next.delete(k);
+  for (const [, k, on] of START_OPTS) if (to.takes[k] === false && next.get(k) === on) next.delete(k);
+  next.set('model', to.model);
+  if (started && PP.status) {
+    sel.disabled = $('opt-lensmodel').disabled = true;
+    if (!(await loseCard('Change the model'))) { sel.value = MODEL.model; sel.disabled = false; $('opt-lensmodel').disabled = !!BUILTIN; return; }
+    await leave(`changing to ${to.label}`);
+  }
+  location.search = next.toString();
+};
+let firmwareFile = null;   // the start's .BIN (null: the cache), for another try
 const go = (file) => { if (started) return; started = true; firmwareFile = file; bootError = null; $('fwfile').disabled = true; $('fwcache').disabled = true; $('fwhelp').open = false; startOpts(false);
   const boot = () => { PP.boot(file, ARGS); init(); };
   if (patchRead) patchRead.then(boot); else boot(); };
@@ -621,7 +696,7 @@ if (MODEL.error) {
   $('fwfile').addEventListener('change', (e) => { if (e.target.files[0]) go(e.target.files[0]); });
   $('fwcache').onclick = () => go(null);
   $('fwclear').onclick = () => PP.worker.postMessage({ type: 'clear-cache' });
-  $('ovl').textContent = 'choose or drop the firmware .BIN (or start from the cache)';
+  $('ovl').textContent = [lostRun, 'choose or drop the firmware .BIN (or start from the cache)'].filter(Boolean).join('\n');
   if (CARRIED || Q.get('cache') === '1') go(null);
 }
 window.__playPage = { get drawn() { return drawn; }, get status() { return ui.getStatus(); }, canvas: () => ui.g.getImageData(0, 0, ui.cv.width, ui.cv.height).data,
@@ -630,13 +705,16 @@ window.__playPage = { get drawn() { return drawn; }, get status() { return ui.ge
 async function init() {
   await PP.waitFor(() => PP.status || PP.bootFailed, 600000);
   if (!PP.status) return;              // the boot failed (the file input is offered again) or never answered
+  RUN?.start(document.hidden);
+  if (RUN && document.hidden) PP.worker.postMessage({ type: 'away', hidden: true });        // (hidden while it started)
   // the session runs: the firmware file and the start options, fixed now, go below the camera, the title beside the zoom
   $('lensbar').before($('model').closest('h1'));
   $('scene').before($('fwbar'), $('fwhelp'), $('optbar'));
   try {
     await ui.start();
     $('opt-lensmodel').disabled = !!BUILTIN;
-    if (CARRIED) ui.restoreScene(CARRIED); else ui.sendEarlyFocal();
+    if (CARRIED) await ui.restoreScene(CARRIED);
+    ui.sendEarlyScene();
   } catch (e) { $('ovl').textContent = 'the Worker did not answer: ' + e.message; $('screen').classList.add('show-ovl'); }
 }
 </script>

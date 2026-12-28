@@ -37,7 +37,8 @@
 //                    the menu, its menu frame the one --loaded off gives; a call from section 1's 0xFF tail to a
 //                    routine past its end stops with the gap named, the default with --patch; the controls: with
 //                    --loaded off it runs, and in the tail it runs; --sec-ready runs with it (test_secready.mjs)
-//   node emu/test/test_sections.mjs [--session]   (OM_EMU_MODEL=E147, E142 or E139 for those bodies)
+//   node emu/test/test_sections.mjs               (the units and sectionsFlash)
+//   node emu/test/test_sections.mjs --session     (the session alone; OM_EMU_MODEL=E147, E142 or E139 for those bodies)
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -470,14 +471,16 @@ export async function sectionsFlashSession() {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const flash = process.env.OM_EMU_MODEL in FLASH_FOUND;            // the units' machine is at E143's run-time base
-  const u = flash ? { checks: 0, bad: [] } : await sectionsUnits();
-  console.log(`section loader units: ${u.checks - u.bad.length}/${u.checks}`);
-  u.bad.forEach((x) => console.log('  ', x));
-  const fl = await sectionsFlash();
-  console.log(`section loader, the flash-copy family's ${fl.bodies} bodies: ${fl.checks - fl.bad.length}/${fl.checks}`);
-  fl.bad.forEach((x) => console.log('  ', x));
-  let fail = u.bad.length + fl.bad.length;
-  if (process.argv.includes('--session')) {
+  let fail = 0;
+  if (!process.argv.includes('--session')) {
+    const u = flash ? { checks: 0, bad: [] } : await sectionsUnits();
+    console.log(`section loader units: ${u.checks - u.bad.length}/${u.checks}`);
+    u.bad.forEach((x) => console.log('  ', x));
+    const fl = await sectionsFlash();
+    console.log(`section loader, the flash-copy family's ${fl.bodies} bodies: ${fl.checks - fl.bad.length}/${fl.checks}`);
+    fl.bad.forEach((x) => console.log('  ', x));
+    fail += u.bad.length + fl.bad.length;
+  } else {
     const s = await (flash ? sectionsFlashSession() : sectionsSession());
     console.log(`section loader on ${(await import('../src/fw/model.mjs')).MODEL}: ${s.checks - s.bad.length}/${s.checks}`);
     s.bad.forEach((x) => console.log('  ', x));

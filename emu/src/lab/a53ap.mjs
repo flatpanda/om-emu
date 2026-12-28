@@ -1,7 +1,7 @@
-// S-A53AP: isc_olnet, the A53's Wi-Fi daemon, with an access point that comes up and that nobody joins (--wifi native;
-// docs/hle-gaps/4.10.md 4.10.18, docs/a53-spec.md 9.2). src/lab/a53isc.mjs has the frame of its requests (port 20) and
-// answers (port 19); this is what the commands say. The camera's module would transmit; here nothing does: no socket
-// is opened, no network of the computer is touched, and no station ever joins.
+// S-A53AP: isc_olnet, the A53's Wi-Fi daemon, with an access point that comes up (--wifi native; docs/hle-gaps/4.10.md
+// 4.10.18, docs/a53-spec.md 9.2). Nobody joins it but the lab's own station, S-WIFIPEER (src/lab/wifipeer.mjs).
+// src/lab/a53isc.mjs has the frame of its requests (port 20) and answers (port 19); this is what the commands say. The
+// camera's module would transmit; here nothing does: no socket is opened, no network of the computer is touched.
 // The answers are those of isc_olnet's own code (D, armhf, E143's binary; E146 and E147 have one program, whose handlers
 // of these commands are the same instructions apart from START, one call more, and GET_MAC, two log lines fewer) where
 // the module's driver loads and gives wlan0:
@@ -14,7 +14,7 @@
 //                  with channel 0, which the camera asks for (X), it has `wl_test ch_sel` choose one first
 //                  (0x13a38..0x13a78); which one is not modelled, and nothing of the camera is told
 //   STOP 5, CLOSE 4   0x140a8, 0x1354c: hostapd and dnsmasq ended, the driver unloaded, 0
-//   STA_ENUM 0x67  0x15f14: 0, the number of stations
+//   STA_ENUM 0x67  0x15f14: 0, the number of stations: 1 while S-WIFIPEER has joined
 //   HEARTBEAT 0x131   0x17a08: the status of `wl ver`, 0 with a driver (WIFI_MNGR_REBOOT asks every 10 s and restarts
 //                  the camera on another answer, MN 0x517f1722, 0x517f173a)
 // Its time is the lab's: each answer goes out at once. Every other command, a start as a station and a command out of
@@ -37,8 +37,10 @@ export class AccessPoint {
   // note(what): a line of the session's log
   constructor(note = () => {}) {
     this.note = note;
-    this.config = null;            // the last CONFIG: { mode, ssid, pass, channel }
+    this.config = null;            // the last CONFIG: { mode, addr (its address, mask, ...), ssid, pass, channel }
     this.open = false; this.up = false;
+    this.stations = 0;             // S-WIFIPEER's
+    this.on_stop = null;           // called at STOP
     this.beats = 0;
     this.mutant = null;            // 'no-wlan': no module, so OPEN finds no wlan0
   }
@@ -54,7 +56,7 @@ export class AccessPoint {
     switch (cmd) {
       case OLNET_CMD.CONFIG:
         need(d.length === OLNET_CONFIG, `with ${d.length} bytes, not ${OLNET_CONFIG}`);
-        this.config = { mode: u32(d, 0), ssid: text(d, SSID, PASS - SSID), pass: text(d, PASS, CHANNEL - PASS), channel: d[CHANNEL] | d[CHANNEL + 1] << 8 };
+        this.config = { mode: u32(d, 0), addr: [...d.subarray(0xc, 0x24)], ssid: text(d, SSID, PASS - SSID), pass: text(d, PASS, CHANNEL - PASS), channel: d[CHANNEL] | d[CHANNEL + 1] << 8 };
         return { result: 0 };
       case OLNET_CMD.OPEN:
         need(this.config && !this.open, 'before a configuration or twice');
@@ -69,12 +71,12 @@ export class AccessPoint {
         const { mode, ssid, channel } = this.config;
         need(mode === MODE_AP, `in mode ${mode}: only an access point (${MODE_AP}) is answered, a station would need a network to join`);
         this.up = true;
-        this.note(`the access point "${ssid}", channel ${channel || 'of its own choice'}: nothing is sent, nobody joins`);
+        this.note(`the access point "${ssid}", channel ${channel || 'of its own choice'}: nothing is sent, and no phone can join it`);
         return { result: 0 };
       }
-      case OLNET_CMD.STOP: need(this.up, 'with no access point up'); this.up = false; return { result: 0 };
+      case OLNET_CMD.STOP: need(this.up, 'with no access point up'); this.up = false; this.stations = 0; this.on_stop?.(); return { result: 0 };
       case OLNET_CMD.CLOSE: need(!this.up, 'with the access point up'); this.open = false; return { result: 0 };
-      case OLNET_CMD.STA_ENUM: return { result: 0, data: new Uint8Array(4) };
+      case OLNET_CMD.STA_ENUM: return { result: 0, data: Uint8Array.of(this.stations, 0, 0, 0) };
       case OLNET_CMD.HEARTBEAT: this.beats += 1; return { result: this.open ? 0 : 1 };
       default: return this.refuse(`the wireless manager sent isc_olnet ${name}, which is not answered`);
     }

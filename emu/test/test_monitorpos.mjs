@@ -48,6 +48,8 @@
 // The Shooting module's monitor word on each body (play.mjs MONITOR_POSITION through the port: E143 0x6035e87c, E146
 // 0x6035d55c, E147 0x60366eb8, 4.7.21), the control that moves the AF target left (E147: the arrows; its UI_IN takes
 // no multi-selector, 4.7.33) and whether the body's code entry takes the multi-selector's codes
+import { partNamed } from './testrun.mjs';
+
 const BODIES = { E143: { left: 'js_left', js: true }, E146: { left: 'js_left', js: true }, E147: { left: 'left', js: false } };
 const JS_DIR = 0x1234, JS_OK = 0x1235, UIIN_INJECT = 0x5014C12E;
 const GETOUTPUT = 0x5104FD44, LEGACY_SCP = 3, TFT = 2;
@@ -135,7 +137,7 @@ async function startAndLefts(mutant) {
       const inp = step.type === 'wait' ? { type: 'token', token: `WAIT:${step.ms}` } : step;
       const seq = pl.submit(inp); pl.tick();
       const res = pl.pop_result(seq);
-      if (res?.error) throw new Error(`${token}: ${JSON.stringify(inp)}: ${res.error}`);
+      if (!res || res.error) throw new Error(`${token}: ${JSON.stringify(inp)}: ${res?.error ?? 'no result after its tick'}`);
     }
   };
   run('wait:2000');
@@ -260,9 +262,9 @@ export async function monitorPosReset() {
 }
 
 // The |o| button (row lvkey, UI_IN 0x2302; docs/hle-gaps/4.7.md 4.7.37). The application's events (the {code, name}
-// table at run-time 0x61311d18): OLY_PRESS / RELEASE_ORIGINAL_CUSTOM_KEY 0x010000cc / cd, OLY_PRESS / RELEASE_INTERNAL_
-// EVFSW_KEY 0x010000c5 / c6; EVENT_LOOKUP the application's event table lookup 0x5107e5ed (d0 the event, a1 the table
-// of {key, 1, 1, handler}, d1 its rows)
+// table from run-time 0x613116f8 on, these at 0x61311d28..0x61311d68, D): OLY_PRESS / RELEASE_ORIGINAL_CUSTOM_KEY
+// 0x010000cc / cd, OLY_PRESS / RELEASE_INTERNAL_EVFSW_KEY 0x010000c5 / c6; EVENT_LOOKUP the application's event table
+// lookup 0x5107e5ed (d0 the event, a1 the table of {key, 1, 1, handler}, d1 its rows)
 const EV_CUSTOM_PRESS = 0x010000CC, EV_CUSTOM_RELEASE = 0x010000CD, EV_EVFSW_PRESS = 0x010000C5, EV_EVFSW_RELEASE = 0x010000C6;
 const EVENT_LOOKUP = 0x5107E5ED, MONITOR_BUTTON = 0x5104F7A0;
 // a session's start, then lvkey and 1.5 s three times: MODE_LV_STATE, getOutputDisplay and the TFT's frame at each,
@@ -283,7 +285,7 @@ async function lvKeyPresses(mutant) {
         const inp = step.type === 'wait' ? { type: 'token', token: `WAIT:${step.ms}` } : step;
         const seq = pl.submit(inp); pl.tick();
         const res = pl.pop_result(seq);
-        if (res?.error) throw new Error(`${MODEL} ${token}: ${JSON.stringify(inp)}: ${res.error}`);
+        if (!res || res.error) throw new Error(`${MODEL} ${token}: ${JSON.stringify(inp)}: ${res?.error ?? 'no result after its tick'}`);
       }
     };
     let width = 0;
@@ -383,7 +385,7 @@ async function modeDialLv(mutant) {
         const inp = step.type === 'wait' ? { type: 'token', token: `WAIT:${step.ms}` } : step;
         const seq = pl.submit(inp); pl.tick();
         const res = pl.pop_result(seq);
-        if (res?.error) throw new Error(`${MODEL} ${token}: ${res.error}`);
+        if (!res || res.error) throw new Error(`${MODEL} ${token}: ${res?.error ?? 'no result after its tick'}`);
       }
     };
     const state = () => ({ lv: lab.get(452), output: lab.call(A(GETOUTPUT), null, null, null, 2000000).d0 >>> 0 });
@@ -432,7 +434,7 @@ async function scpRun(tokens, reads) {
         const inp = step.type === 'wait' ? { type: 'token', token: `WAIT:${step.ms}` } : step;
         const seq = pl.submit(inp); pl.tick();
         const res = pl.pop_result(seq);
-        if (res?.error) throw new Error(`${MODEL} ${token}: ${res.error}`);
+        if (!res || res.error) throw new Error(`${MODEL} ${token}: ${res?.error ?? 'no result after its tick'}`);
         const sw = JSON.stringify(res ?? {});
         if (sw.includes('tp_mask_screen')) notes.push('scp');
         if (sw.includes('tp_mask_race')) notes.push('race');
@@ -472,6 +474,7 @@ export async function monitorPosScpSwitch() {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const which = process.argv[2] ?? 'all';
+  partNamed(which, ['all', 'units', 'session', 'reset', 'lvkey', 'modedial', 'scpswitch']);
   let failed = 0;
   for (const [name, fn] of [['units', monitorPosUnits], ['session', monitorPosSession], ['reset', monitorPosReset], ['lvkey', monitorPosLvKey], ['modedial', monitorPosModeDial], ['scpswitch', monitorPosScpSwitch]]) {
     if (which !== 'all' && which !== name) continue;

@@ -4,12 +4,13 @@
 // alone and imported only after the first lab exists (the load-order assertion of group 1: a check-side flag, since
 // the module is loaded with import() there). Pixels are decoded with refs/osdfmt.mjs; composites are compared with
 // check_display's reference(). Groups 0..11 with their report lines; every pass/fail comparison (the exit code and the --mutants verdicts included) goes through
-// checks/lib/eq.mjs. --mutants runs this file again under each MUTANTS entry (OM_TEXT_MUTANT) in a node child.
+// checks/lib/eq.mjs. --mutants runs this file again under each MUTANTS entry (OM_TEXT_MUTANT) in a node child, with
+// the --seed and --kernel given.
 //   node emu/checks/check_text.mjs [--seed N] [--write-notes] [--mutants] [--kernel native|none]
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { FIXTURES, labEnv, loadImage, loadBlock, runMain, SystemExit } from './lib/env.mjs';
 import { parseArgs } from './lib/args.mjs';
 import { newRandom } from './lib/rngtape.mjs';
@@ -25,6 +26,7 @@ import { FirmwareError, LabError } from '../src/lab/errors.mjs';
 import { deepEqual } from '../src/util/equal.mjs';
 import { show } from '../src/util/show.mjs';
 import { unpackFrom } from '../src/util/bytes.mjs';
+import { mainUrl } from '../host/ismain.mjs';
 
 const NOTES_FILE = path.join(FIXTURES, 'check_text_notes.txt');
 const FIXED_IDS = [0, 1, 737, 1020, 1117, 2872, 4404, 4414, 4701];
@@ -191,10 +193,10 @@ function apply_mutant(name) {
 }
 
 // Each mutant must fail with reported problems: exit 1, a FAILED summary, no uncaught error.
-function run_mutants() {
+function run_mutants(args) {
   let bad = 0;
   for (const [name, what] of MUTANTS) {
-    const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url)], { encoding: 'utf8', env: { ...process.env, OM_TEXT_MUTANT: name, OM_RNG_TAPE: '', OM_CHECK_RESULTS: '' }, maxBuffer: 1 << 26 });
+    const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), ...args], { encoding: 'utf8', env: { ...process.env, OM_TEXT_MUTANT: name, OM_RNG_TAPE: '', OM_CHECK_RESULTS: '' }, maxBuffer: 1 << 26 });
     const out = (r.stdout + r.stderr).trim().split(/\r\n|\r|\n/).filter((_, i, a) => a.length > 1 || a[0] !== '');
     const fails = out.filter((line) => line.startsWith('[FAIL]'));
     const ok = eq(!!(r.status === 1 && !hasStack(out) && out.length && out.at(-1).startsWith('FAILED') && (fails.length || out.at(-1).startsWith('FAILED:'))), true);
@@ -540,7 +542,8 @@ export async function main(argv) {
   ]);
   OSD_DEFAULTS.kernel = a.kernel ?? 'native';
   if (a.write_notes && OSD_DEFAULTS.kernel !== 'native') a.error('--write-notes pins the default (K-native) lab');
-  if (a.mutants) run_mutants();
+  if (a.write_notes && a.mutants) a.error('--write-notes pins the default run: not with --mutants');
+  if (a.mutants) run_mutants([...(a.seed !== undefined ? ['--seed', String(a.seed)] : []), ...(a.kernel !== undefined ? ['--kernel', a.kernel] : [])]);
   if (a.write_notes && !process.env.OM_NOTES_DIR) a.error('--write-notes: needs OM_NOTES_DIR (the directory to write check_text_notes.txt in)');
   let failures, notes, want, elapsed;
   try { [failures, notes, want, elapsed] = await check(a.seed ?? 1); } catch (e) {
@@ -562,4 +565,4 @@ export async function main(argv) {
   return passed ? 0 : 1;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) runMain('check_text.mjs', main);
+if (import.meta.url === mainUrl()) runMain('check_text.mjs', main);

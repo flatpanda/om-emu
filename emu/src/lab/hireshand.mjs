@@ -27,17 +27,19 @@
 //   A-HANDCOMP-1 (I) what the four compute together, which was not read: the merged frame is the mean of the frames,
 //               rounded to the nearest value, on their black level and scale; its 8160 x 6120 are the frames' developed
 //               5184 x 3888 with the nearest group of four sites for each. The camera's frames are shifted by the hand
-//               and add detail; the lab's have no shift, so its file has the size of the camera's, not its detail. The
-//               sums are kept in the lab alone and the planes of the jobs 11 to 13 are not written: their readers are
+//               and by the sensor's own eleven steps (known, facts-system.mjs handShifts, and not drawn), and add
+//               detail; the lab's have no shift, so its file has the size of the camera's, not its detail. The sums
+//               are kept in the lab alone and the planes of the jobs 11 to 13 are not written: their readers are
 //               the jobs 12 to 14
 // E146 and E147 have REC run one more pass of the image library over the merged frame before it develops it, as over
-// the tripod mode's composed one: a copy (A-HIRESCOMP-2, rec.mjs composed_pass)
+// the tripod mode's composed one: the noise reduction (src/dev/rawnr.mjs S-RAWNR; rec.mjs composed_pass)
 import { FirmwareError } from './errors.mjs';
-import { packRow, unpackRow } from '../dev/imgraw.mjs';
+import { packing, rowBytes } from '../dev/ciccodec.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 
-export const FRAME = { stride: 5360, width: 5208, height: 3912, crop: [5184, 3888] };
+export const FRAME = { stride: 5360, width: 5208, height: 3912, crop: [5184, 3888], bits: 12 };
 export const MERGED = { stride: 8240, width: 8172, height: 6132, crop: [8160, 6120], bits: 12 };
+export const MERGED14 = { ...MERGED, stride: 8280, bits: 14 };   // (E146 and E147, MODE_PIXSHIFT_SR_RAW_BITS 1; 4.3.118)
 export const LUMA = { width: 1296, height: 972 };
 // the fine planes of the jobs 11 to 14: the pitch of a sum's and a count's row in values, the size, the developed part
 const FINE = { pitch: 10432, count_pitch: 10496, width: 10384, height: 7792 };
@@ -45,8 +47,7 @@ const COLOURS = 4, FILLS = COLOURS;
 // EMS1's result of a channel: a head of 64 bytes, then a record of 64 a block (0x501a894f), at its area word +0x284
 const VEC = { word: 0x284, page: 0x400, bytes: 64 + 352 * 64, luma: [0x260, 0x264], size: 0xc0 };
 const REPLY = { bytes: 112, status: 0 };
-const rowBytes = (stride) => stride / 10 * 16;
-export const MERGED_BYTES = rowBytes(MERGED.stride) * MERGED.height;
+export const mergedBytes = (G) => rowBytes(G) * G.height, MERGED_BYTES = mergedBytes(MERGED);
 
 // The jobs' records at a (u32 the memory's word), each {.., skip: why} where it is not the one read (X, D
 // 0x504a2731..0x504a2844, 0x504a28bd, 0x504a296c, 0x504a2f21):
@@ -72,10 +73,11 @@ export function record13(u32, a, wide = false) {
   return check(J, [FINE.pitch, 10412, 7820, wide ? 10432 : 10400], [...J.planes, ...J.to]);
 }
 //   14  +8..+16 R, G and B, +20 the merged frame, +24..+40 their pitch, size and developed part, +44..+60 the merged
-//       frame's: 8240, 8172 x 6132, 8160 x 6120
+//       frame's: 8240, 8172 x 6132, 8160 x 6120; wide, at 14 bits: 8280 for 8240. frame: its form
 export function record14(u32, a, wide = false) {
   const { word } = reader(u32, a), J = { from: [8, 12, 16].map(word), to: word(20), form: Array.from({ length: 10 }, (_, k) => word(24 + 4 * k)) };
-  return check(J, [wide ? 10432 : 10400, FINE.width, FINE.height, 10368, 7776, MERGED.stride, MERGED.width, MERGED.height, ...MERGED.crop], [...J.from, J.to]);
+  const frame = J.frame = wide && word(44) === MERGED14.stride ? MERGED14 : MERGED;
+  return check(J, [wide ? 10432 : 10400, FINE.width, FINE.height, 10368, 7776, frame.stride, MERGED.width, MERGED.height, ...MERGED.crop], [...J.from, J.to]);
 }
 const RECORDS = { 11: record11, 12: record12, 13: record13, 14: record14 };
 function reader(u32, a) {
@@ -93,22 +95,23 @@ export class FrameSum {
   // line(y): the packed row y of the frame
   add(line) {
     if (this.n === 16) throw new RangeError('S-HANDCOMP: more than 16 frames');
-    const row = new Uint16Array(FRAME.stride);
+    const row = new Uint16Array(FRAME.stride), { unpack } = packing(FRAME.bits);
     for (let y = 0, at = 0; y < FRAME.height; y++) {
-      unpackRow(line(y), row);
+      unpack(line(y), row);
       for (let x = 0; x < FRAME.width; x++) this.sum[at++] += row[x];
     }
     this.n += 1;
   }
-  // A-HANDCOMP-1: the merged frame's rows, packed, put(y, row) for each
-  merged(put) {
-    const { n, sum } = this, half = n >> 1, dst = new Uint16Array(MERGED.stride), out = new Uint8Array(rowBytes(MERGED.stride));
+  // A-HANDCOMP-1: the merged frame's rows, packed, put(y, row) for each. frame: its form; at 14 bits the mean of four times
+  // the frames' values, as the camera's files have it (hirescomp.mjs compose)
+  merged(put, frame = MERGED) {
+    const { n, sum } = this, half = n >> 1, up = 1 << frame.bits - FRAME.bits, dst = new Uint16Array(frame.stride), out = new Uint8Array(rowBytes(frame)), { pack } = packing(frame.bits);
     if (!n) throw new RangeError('S-HANDCOMP: no frame to merge');
     const at = Uint16Array.from({ length: MERGED.width }, (_, x) => source(x, 0));
     for (let y = 0; y < MERGED.height; y++) {
       const from = source(y, 1) * FRAME.width;
-      for (let x = 0; x < MERGED.width; x++) dst[x] = Math.floor((sum[from + at[x]] + half) / n);
-      packRow(dst, out);
+      for (let x = 0; x < MERGED.width; x++) dst[x] = Math.floor((up * sum[from + at[x]] + half) / n);
+      pack(dst, out);
       put(y, out);
     }
   }
@@ -137,8 +140,11 @@ export class HandMerge {
     this.jobs = { 11: [], 12: [], 13: [], 14: [] };   // the records, with the channels that ended
     this.sum = null;
     this.merged = null;                // the merged frame's bus address, written
+    this.made = null;                  // the same, for the pass (rec.mjs composed_pass)
+    this.form = null;                  // its form, MERGED or MERGED14
     this.frame = null;                 // where the frame REC develops lies: there, or the pass's output (composed_pass)
     this.pass = null;                  // the pass's record (E146, E147)
+    this.single = null;                // its record over the .ORI's frame (4.3.118)
     this.count = 0;                    // the frames in it
   }
   no(what) { return new FirmwareError(`S-HANDCOMP: the handheld High Res Shot of the shot ${this.id}: ${what} (docs/hle-gaps/4.3.md 4.3.104)`); }
@@ -180,7 +186,7 @@ export class HandMerge {
     const why = J.skip ?? (n === 11 ? (J.from !== this.frames[this.asks.at(-1) - 1]?.address ? `the frame at ${h8(J.from)}, not the frame ${this.asks.at(-1)}'s` : (J.first === 1) !== (K[11].length === 0) ? `the word ${J.first} at +48 of the job ${K[11].length + 1}` : null)
       : n === 12 ? (!last || !last.sums.includes(J.sum) || last.counts[last.sums.indexOf(J.sum)] !== J.count || K[12].length === FILLS ? `the sums at ${h8(J.sum)} are not job 11's, or a fifth` : null)
         : n === 13 ? (K[12].length !== FILLS || K[13].length ? `after ${K[12].length} jobs 12` : null)
-          : K[13].length !== 1 || K[14].length || J.from.join() !== K[13][0].to.join() ? 'its planes are not job 13\'s' : this.at.bus.span(J.to, MERGED_BYTES) ? null : `the merged frame at ${h8(J.to)} lies outside the lab's memory`);
+          : K[13].length !== 1 || K[14].length || J.from.join() !== K[13][0].to.join() ? 'its planes are not job 13\'s' : this.at.bus.span(J.to, mergedBytes(J.frame)) ? null : `the merged frame at ${h8(J.to)} lies outside the lab's memory`);
     if (why !== null) throw this.no(`DSP job ${n} with the record ${h8(a)}: ${why}`);
     K[n].push({ ...J, channels: [] });
     this.at.ran('job');
@@ -190,14 +196,15 @@ export class HandMerge {
     const J = this.jobs[n].at(-1), { bus } = this.at;
     if (J.channels.push(channel) > 1) return null;
     if (n === 11) {
-      const bytes = rowBytes(FRAME.stride), b = new Uint8Array(bytes);
+      const bytes = rowBytes(FRAME), b = new Uint8Array(bytes);
       this.sum ??= new FrameSum();
       this.sum.add((y) => { bus.read((J.from + y * bytes) >>> 0, b); return b; });
     } else if (n === 14) {
-      this.sum.merged((y, row) => bus.write((J.to + y * row.length) >>> 0, row));
+      this.sum.merged((y, row) => bus.write((J.to + y * row.length) >>> 0, row), J.frame);
+      this.form = J.frame;
       this.count = this.sum.n;
       this.sum = null;
-      this.merged = this.frame = J.to;
+      this.merged = this.made = this.frame = J.to;
     }
     return null;
   }

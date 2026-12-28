@@ -19,10 +19,11 @@
 //   node emu/test/test_soundic.mjs [--units]       (OM_EMU_MODEL=E146 or E147 for the others)
 import { fileURLToPath } from 'node:url';
 import { A, MODEL } from '../src/fw/model.mjs';
-import { SOUND_IC_REGS, soundIcReset, soundIcResetValues } from '../src/fw/facts-audio.mjs';
+import { SOUND_IC_REGS, jackStage, soundIcReset, soundIcResetValues } from '../src/fw/facts-audio.mjs';
 import { Wm8946, Wm8946Error } from '../src/lab/wm8946.mjs';
 import { OutputStage, digitalDb, inputGain, inputPgaDb, micGain, outputGain, outputPgaDb } from '../src/lab/codecgain.mjs';
 import { SoundIn } from '../src/lab/soundin.mjs';
+import { Unported } from '../src/core/mem.mjs';
 
 export const SOUNDIC_BODIES = ['E143', 'E146', 'E147'];
 // the driver's register read (d0 the register, a0 where its value goes; it takes the driver's semaphore), D
@@ -53,6 +54,19 @@ export function soundIcUnits() {
     for (let r = 0; r < SOUND_IC_REGS; r++) dv.setUint16(0x400 + 2 * r, 0x100 + r, true);
     return img;
   };
+  // the jack's stage (jackStage): a made image with the driver's two pieces of code
+  const JACK = 0x1000, jack = (n, end = true) => {
+    const img = new Uint8Array(0x2000), dv = new DataView(img.buffer);
+    for (let k = 0; k < n; k++) {
+      const o = JACK + 0x200 * k;
+      img.set([0x2c, 0x81, 0x1c, 0x90, 0, 0xdd, 1, 2, 3, 4, 0xc0, 0x0c, 0xfc, 0x82, 0, 0, 0, 0, 0xfc, 0xa4, 0, 0, 0, 0, 0xac, 0xc0, 0x2c], o);
+      dv.setUint32(o + 14, 0xa3000009, true); dv.setUint32(o + 20, 0xa3000004, true);
+      if (end) { img.set([0x80, 1, 0xfc, 0x82, 0, 0, 0, 0, 0xfc, 0x8d, 0, 0, 0, 0], o + 0x45); dv.setUint32(o + 0x49, 0xa3000008, true); dv.setUint32(o + 0x4f, 0xa3000004, true); }
+    }
+    return img;
+  };
+  ok(JSON.stringify(jackStage(jack(1))) === JSON.stringify({ level: 0xa3000009, pending: 0xa3000008, last: 0xa3000004 }) && jackStage(jack(0)) === null, `the jack's stage: the driver's bytes by rule: ${JSON.stringify(jackStage(jack(1)))}`);
+  ok(throwsAs(() => jackStage(jack(2)), Error, /2 places/) && throwsAs(() => jackStage(jack(1, false)), Error, /0 places behind/), 'two places, or one without its end, are refused');
   const f = soundIcReset(image(1)), got = soundIcResetValues(image(1), f);
   ok(f.table === BASE + 0x400 && f.shadow === 0xa3000000 && got.length === SOUND_IC_REGS && got.every((v, r) => v === 0x100 + r), `the rule finds the table and the shadow: ${JSON.stringify(f)}`);
   ok(soundIcReset(image(0)) === null, 'an image without the copy has no table');
@@ -91,6 +105,118 @@ export function soundIcUnits() {
   const plain = new Wm8946();
   ok(throwsAs(() => plain.transfer(Uint8Array.of(0x80, 5), 2), Wm8946Error, /not written/) && throwsAs(() => new Wm8946({ reset: table.slice(1) }), Wm8946Error), 'without a table a register not written is refused, and so is a table of another length');
   return { bad, checks };
+}
+
+// The speaker's equaliser (src/lab/codecfx.mjs; docs/hle-gaps/4.5.md 4.5.10): the words of made bands, by the design
+// below, in a chip whose speaker plays: the level of a tone behind it. What is known of each band without its filter: a
+// peak has its gain at its centre and none at 0 and at half the rate, a shelf its gain at its end, half of it at its
+// corner (as a factor, a quarter turn apart), none at the other end; bands together add their dB
+function equaliserUnits({ ok, near, make, SPEAKER, HEADPHONE, slot }) {
+  const q = (v, n) => Math.round(v * 2 ** n) & 0xffff, tan = (hz, rate) => Math.tan(Math.PI * hz / rate);
+  // a band's words: {hz, wide} (a peak) or {hz}, the product N shared out over its two words as the driver's are not
+  const shelf = (hz, rate, high) => { const t = tan(hz, rate), a = (1 - t) / (1 + t), n = high ? (1 + a) / 2 : (1 - a) / 2; return [q(a, 12), 0x500, q(n / 1.25, 15)]; };
+  const peak = (hz, wide, rate) => { const t = tan(wide, rate), k = (1 - t) / (1 + t); return [q(Math.cos(2 * Math.PI * hz / rate) * (1 + k), 12), q(-k, 12), 0x800, q((1 - k) / 4, 15)]; };
+  const bands = (rate) => [...shelf(200, rate, false), ...peak(6000, 3000, rate), ...peak(900, 300, rate), ...peak(2500, 700, rate), ...shelf(9000, rate, true)];
+  const words = (rate, [a, b, c, d, e]) => [(a + 12) << 11 | (b + 12) << 6 | (c + 12) << 1, (d + 12) << 11 | (e + 12) << 6, ...bands(rate)];
+  const put = (x, on, w, from = 336) => { x.wr([335, on], ...w.map((v, i) => [from + i, v])); return x; };
+  const play = (rate, w, on = 1, list = [...SPEAKER, [49, 0xc4]]) => { const x = put(make(), on, w); x.wr([10, 0xc0], [11, 0x1c0], [40, 0x79], [41, 0x179], [71, 0x1ff], ...list, [5, 0x10]); x.clock.t = 1e9; x.stage.forget(1e9); x.rate = rate; return x; };
+  // the level behind the path of a tone 6 dB under full scale, in dB against it, once it has settled
+  const level = (x, hz, sides = 1) => {
+    const n = x.rate / 2, b = new Uint8Array(4 * n), v = new Int16Array(b.buffer);
+    for (let i = 0; i < n; i++) v[2 * i] = v[2 * i + 1] = Math.round(16000 * Math.sin(2 * Math.PI * hz * i / x.rate));
+    x.stage.end = null;
+    const out = x.stage.apply({ t_ns: x.clock.t, rate: x.rate, channels: 2, width: 2, bytes: b });
+    let s = 0, c = 0;
+    const from = n / 2, m = n / 2;
+    for (let i = 0; i < m; i++) { const w = 2 * Math.PI * hz * i / x.rate, y = out[2 * (from + i) + sides - 1]; s += y * Math.sin(w); c += y * Math.cos(w); }
+    return 20 * Math.log10(Math.hypot(s, c) * 2 / m / 16000);
+  };
+  for (const rate of [48000, 96000]) {
+    const one = (k, db) => play(rate, words(rate, [0, 0, 0, 0, 0].map((v, i) => (i === k ? db : v)))), half = (db) => 20 * Math.log10(Math.hypot((1 + 10 ** (db / 20)) / 2, (10 ** (db / 20) - 1) / 2));
+    // the low shelf's gain at hz, a first-order one: (g + jr) / (1 + jr) with r the frequency over the corner's, both
+    // warped
+    const low = (db, hz, r = tan(hz, rate) / tan(200, rate)) => 20 * Math.log10(Math.hypot(10 ** (db / 20), r) / Math.hypot(1, r));
+    for (const [k, db, points] of [[0, -12, [[20, low(-12, 20), 0.1], [200, half(-12), 0.1], [12000, 0, 0.05]]], [1, -8, [[6000, -8, 0.05], [100, 0, 0.05]]], [2, 6, [[900, 6, 0.05], [20000, 0, 0.05]]], [3, -3, [[2500, -3, 0.05], [100, 0, 0.05]]],
+      [4, -5, [[100, 0, 0.05], [9000, half(-5), 0.1], [rate / 2 - 1000, -5, rate === 48000 ? 0.05 : 0.2]]]]) {
+      const x = one(k, db), got = points.map(([hz]) => level(x, hz));
+      ok(got.every((v, i) => near(v, points[i][1], points[i][2])), `the equaliser at ${rate / 1000} kHz, band ${k + 1} at ${db} dB: ${points.map(([hz, want], i) => `${hz} Hz ${got[i].toFixed(3)} (${want.toFixed(3)})`).join(', ')}`);
+    }
+    const all = [-12, -8, 6, -3, -5], x = play(rate, words(rate, all)), hz = [50, 1000, 1600, 6300, 15000], got = hz.map((f) => level(x, f)), sum = hz.map((f) => all.reduce((a, db, k) => a + level(one(k, db), f), 0));
+    ok(got.every((v, i) => near(v, sum[i], 0.05)), `the five together add up at ${hz} Hz: ${got.map((v) => v.toFixed(2))} (${sum.map((v) => v.toFixed(2))})`);
+  }
+  // what leaves the sound as it is, sample for sample: R335 bit 0 off, every gain 0 dB, the headphone
+  const w = words(48000, [-12, -8, 6, -3, -5]), t = (x) => { const s = slot(1e9, 9000, -20000); for (let i = 0; i < s.bytes.length; i++) s.bytes[i] = (i * 73 + 11) & 255; return x.stage.apply(s); };
+  const same = (a, b) => a.every((v, i) => v === b[i]), plain = t(play(48000, w, 0));
+  ok(!same(t(play(48000, w)), plain) && same(t(play(48000, words(48000, [0, 0, 0, 0, 0]))), plain), 'with every gain at 0 dB the samples are those without it; the control, with the gains, are not');
+  const phones = [...HEADPHONE, [57, 0]];
+  ok(same(t(play(48000, w, 1, phones)), t(play(48000, w, 0, phones))), 'the headphone\'s are the same with it');
+  // the state runs on over slots and over a volume's change, and a gap starts it anew
+  const cut = (x, at, gap = 0) => { const s = t0(), a = x.stage.apply({ ...s, bytes: s.bytes.slice(0, 4 * at) }), b = x.stage.apply({ ...s, t_ns: s.t_ns + at * 1e9 / 48000 + gap, bytes: s.bytes.slice(4 * at) }); return Int16Array.of(...a, ...b); };
+  const t0 = () => { const s = slot(1e9, 0, 0); for (let i = 0; i < s.bytes.length; i++) s.bytes[i] = (i * 73 + 11) & 255; return s; };
+  ok(same(cut(play(48000, w), 100), t(play(48000, w))) && !same(cut(play(48000, w), 100, 1e8), t(play(48000, w))), 'two slots in a row are one sound to it, two with a gap are not');
+  // R335 bits 2 and 1: the right DAC with the left one's bands, or its own
+  const right = play(48000, w, 1, [[51, 0x04], [57, 0], [26, 0x19b], [49, 0xc4]]);
+  const own = level(right, 6300, 2); put(right, 5, [w[0], w[1]], 356); const shared = level(right, 6300, 2);
+  ok(near(own, 0, 0.01) && near(shared, level(right, 6300, 1), 0.01) && shared < -5, `the right DAC has its own words, and the left one's bands with R335 bit 2: ${own}, ${shared}`);
+  const odd = play(48000, [25 << 11 | 12 << 6 | 12 << 1, ...w.slice(1)]);
+  let said = null; try { t(odd); } catch (e) { said = e.message; }
+  ok(/band 1 has the gain code 25/.test(said ?? ''), `a gain code the data sheet reserves is refused: ${said}`);
+  // the public part's reset values (the data sheet's register map, R338 on): N is what the forms need, A and B give the
+  // frequencies of its Table 52
+  const RESET = [[0x0fca, 0x0400, 0x00d8, 100], [0x1eb5, 0xf145, 0x0b75, 0x01c5, 300], [0x1c58, 0xf373, 0x0a54, 0x0558, 875], [0x168e, 0xf829, 0x07ad, 0x1103, 2400], [0x0564, 0x0559, 0x4000, 6900]];
+  const f = RESET.map((r, i) => {
+    const a = r[0] / 4096, n = r.at(-3) / 1024 * r.at(-2) / 32768, k = i % 4 ? -(r[1] << 16 >> 16) / 4096 : a;
+    return { hz: (i % 4 ? Math.acos(a / (1 + k)) : 2 * Math.atan((1 - a) / (1 + a))) * 24000 / Math.PI, n: n / (i === 4 ? (1 + a) / 2 : (1 - k) / 2) };
+  });
+  ok(f.every(({ hz, n }, i) => Math.abs(hz / RESET[i].at(-1) - 1) < 0.06 && Math.abs(n - 1) < 0.02), `the data sheet's own words fit the forms: ${f.map(({ hz, n }) => `${hz.toFixed(0)} Hz N ${n.toFixed(4)}`).join(', ')}`);
+}
+
+// The speaker's DRC (--speaker-drc on; src/lab/codecfx.mjs, A-WM8946-4) on words made here: the knee at -30 dB in and
+// -6 dB out, half the slope above it, attack 2.9 ms and decay 46.5 ms for 6 dB
+function drcUnits({ ok, near, make, SPEAKER, HEADPHONE }) {
+  const words = ({ on = 3, above = 1, below = 0, top = 3, low = 3, up = 5, down = 5, from = 40, to = 8 } = {}) => [on, down << 9 | up << 5 | low << 2 | top, above << 3 | below, from << 5 | to, 0];
+  // a chip whose speaker plays at 0 dB, its stage with the DRC (drc) or as it is by default
+  const play = (w, drc = true, list = [...SPEAKER, [49, 0xc4]]) => {
+    const x = make();
+    x.wr([10, 0xc0], [11, 0x1c0], [40, 0x79], [41, 0x179], [71, 0x1ff], ...list, [5, 0x10], ...w.slice(1).map((v, i) => [277 + i, v]), [276, w[0]]);
+    x.stage = new OutputStage(x.c, () => x.clock.t, () => 48000, drc);
+    return x;
+  };
+  // tones of [seconds, dB below full scale] one behind the other through the stage: their samples per piece
+  const run = (x, ...tones) => tones.map(([s, db], k) => {
+    const n = s * 48000, b = new Uint8Array(4 * n), v = new Int16Array(b.buffer), t0 = tones.slice(0, k).reduce((a, [q]) => a + q, 0);
+    for (let i = 0; i < n; i++) v[2 * i] = v[2 * i + 1] = Math.round(32767 * 10 ** (db / 20) * Math.sin(2 * Math.PI * i / 48));
+    const out = x.stage.apply({ t_ns: 1e9 * (1 + t0), rate: 48000, channels: 2, width: 2, bytes: b });
+    return Float64Array.from({ length: n }, (_, i) => out[2 * i]);
+  });
+  // the peak of the period of 1 ms that ends at ms (from the end with a negative one), in dB below full scale
+  const at = (y, ms) => { const e = ms < 0 ? y.length : ms * 48; return 20 * Math.log10(Math.max(...y.subarray(e - 48, e).map(Math.abs)) / 32768); };
+  // the curve: 24 dB more below the knee, half the slope above it, at most the largest gain, at least the smallest
+  for (const [what, w, db, want] of [['below the knee', words(), -40, -16], ['above it', words(), -26, -4], ['with the largest gain at 12 dB', words({ top: 0 }), -40, -28],
+    ['with no slope above the knee', words({ above: 5 }), -10, -6], ['with the smallest gain at -12 dB', words({ above: 5, to: 28, low: 1 }), 0, -12], ['with half the slope below the knee', words({ below: 1 }), -50, -16]]) {
+    const y = at(run(play(w), [0.6, db])[0], -1);
+    ok(near(y, want, 0.1), `the DRC ${what}: a tone at ${db} dB comes out at ${y.toFixed(2)} (${want})`);
+  }
+  // its time: from -40 to -10 dB and back with no slope above the knee, the gain goes from +24 to +4 dB and up again
+  const x = play(words({ above: 5 })), [, loud, quiet] = run(x, [0.5, -40], [0.5, -10], [0.5, -40]);
+  // 20 dB up at 46.5 ms for 6 dB are 155 ms, begun once the level has fallen
+  const mid = [80, 130].map((ms) => at(quiet, ms) + 40), rate = (mid[1] - mid[0]) / 50 * 46.5;
+  ok(near(at(loud, -1), -6, 0.1) && near(rate, 6, 0.1) && near(at(quiet, -1), -16, 0.1), `the gain comes back 6 dB in 46.5 ms: ${rate.toFixed(3)} dB (at 80 and 130 ms ${mid.map((v) => v.toFixed(2))}), to ${at(quiet, -1).toFixed(2)}`);
+  // down, with the knee at -21 dB out: from +9 dB to -11, by code 9 (46.4 ms for 6 dB) and by code 1 (181 us)
+  const [slow, fast] = [9, 1].map((down) => run(play(words({ above: 5, to: 28, down })), [0.5, -40], [0.5, -10])[1]), fall = (at(slow, 20) - at(slow, 60)) / 40 * 46.4;
+  ok(near(fall, 6, 0.1) && near(at(fast, 20), -20.4, 0.3) && [slow, fast].every((y) => near(at(y, -1), -21, 0.1)), `the attack's code sets how fast it goes down: ${fall.toFixed(3)} dB in 46.4 ms, with code 1 at ${at(fast, 20).toFixed(2)} after 20 ms`);
+  // where it does nothing: off by default, R276's enable clear, a recording's (bit 1 clear), the headphone
+  const plain = run(play([0, 0, 0, 0, 0]), [0.1, -40])[0], same = (y) => y.every((v, i) => v === plain[i]);
+  ok(near(at(plain, -1), -40, 0.1), 'control, a chip with the DRC off gives the tone as it is');
+  for (const [what, z] of [['without --speaker-drc on', play(words(), false)], ['with R276 bit 0 clear', play(words({ on: 2 }))], ['of a recording (R276 bit 1 clear, bits 3 and 5 on)', play(words({ on: 0x29 }))]]) {
+    ok(same(run(z, [0.1, -40])[0]) && z.stage.speaker.leveled === 0, `the DRC ${what} changes nothing`);
+  }
+  const phones = [...HEADPHONE, [57, 0]], h = [words(), [0, 0, 0, 0, 0]].map((w) => run(play(w, true, phones), [0.1, -40])[0]);
+  ok(h[0].every((v, i) => v === h[1][i]) && h[0].some((v) => v !== 0), 'nor the headphone');
+  for (const [what, w, want] of [['anti-clip', words({ on: 7 }), /anti-clip is on/], ['quick release', words({ on: 11 }), /quick release is on/], ['the second knee', words({ on: 0x13 }), /second knee is on/], ['the detector', words({ on: 0x23 }), /signal detector is on/],
+    ['the noise gate', words({ on: 0x83 }), /noise gate is on/], ['a slope', words({ above: 6 }), /slope above the knee has the code 6/], ['the attack 0', words({ down: 0 }), /attack has the code 0/], ['a knee', words({ from: 61 }), /knee has the codes 61/]]) {
+    ok(throwsAs(() => run(play(w), [0.01, -40]), Unported, want), `the DRC with ${what} is refused by name`);
+  }
 }
 
 export function soundGainUnits() {
@@ -161,6 +287,8 @@ export function soundGainUnits() {
   ok(hard.every((v) => v === 32767) && run(h, 5.1e9, 10).every((v) => v === 0), 'without the ramps\' bits the mute is at once, both ways');
   h.stage.forget(6e9);
   ok(h.stage.changes.length === 1, 'changes no slot needs are dropped');
+  equaliserUnits({ ok, near, make, SPEAKER, HEADPHONE, slot });
+  drcUnits({ ok, near, make, SPEAKER, HEADPHONE });
   // the input: the built-in microphone's recording list at the levels -10, 0 and +10
   const REC = (code) => [[37, 0x14], [38, 0x14], [32, 0x145], [33, 0x145], [0, code], [1, 0x100 | code], [31, 3], [21, 0x1cd], [22, 0x1cd], [25, 0xfe]];
   const rec = (code, ...more) => { const x = make(); x.wr(...REC(code), ...more); return x.c; };
@@ -172,7 +300,19 @@ export function soundGainUnits() {
     const g = micGain(rec(0x35, ...w, [1, 0x135], [22, 0x1cd]));
     ok(g[0] === null && near(g[1], 0), `${what}: that side is silent: ${g}`);
   }
-  ok(micGain(rec(0x35, [37, 0x12], [38, 0x12])) === null && micGain(rec(0x35, [37, 0], [38, 0])) === null, 'on another input the gain is not known');
+  // the jack's list (IN3, no boost, the ADC at 0 dB) at the levels -10, -1, 0 and +10: the PGA's code and the pin
+  // (A-SOUNDIN-1)
+  const JACK = [[37, 0x12], [38, 0x12], [21, 0x1c0], [22, 0x1c0]], jack = (code, ...more) => rec(code, ...JACK, ...more);
+  const levels = [[19, 1, -30], [55, 1, -3], [39, 0, 0], [49, 0, 7.5]];
+  for (const [code, pin, db] of levels) {
+    const g = micGain(jack(code), pin);
+    ok(g?.every((v) => near(v, db)), `the jack at ${hx(code)}, its pin ${pin}: ${db} dB from its level 0: ${g}`);
+  }
+  const flat = levels.map(([code]) => micGain(jack(code), 0)[0]);
+  ok(flat[1] > flat[2], `control, with the pin left out level -1 would be louder than level 0: ${flat}`);
+  ok(micGain(jack(39)) === null && near(micGain(jack(39, [0, 0xa7], [1, 0x127]), 0)[1], 0) && micGain(jack(39, [0, 0xa7], [1, 0x127]), 0)[0] === null, 'the jack with its pin not known has no gain; a muted side is silent there too');
+  ok(micGain(rec(0x35, [37, 0], [38, 0]), 1) === null && micGain(rec(0x35, [37, 0x12]), 1) === null, 'on another input, or pins that differ by side, the gain is not known');
+  ok(micGain(rec(0x35), 1).every((v) => near(v, 0)), "the jack's pin changes nothing on the built-in microphone");
   const recorded = (gain, level, chip) => {
     const b = new Uint8Array(4 * 4800), src = new SoundIn({ tone: 1000, level }, () => gain);
     src.fill(b, 0, { rate: 48000, channels: 2, bytes: 2 }, chip);

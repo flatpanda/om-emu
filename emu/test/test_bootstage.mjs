@@ -38,6 +38,7 @@
 //   node emu/test/test_bootstage.mjs [--session | --stage0]   (OM_EMU_MODEL=E146 or E147 for those bodies)
 import { callAt, bootState, sectionLoader, headCopies, ctorTables } from '../src/fw/facts.mjs';
 import { bootLoads } from '../src/fw/sections.mjs';
+import { notRun } from './testrun.mjs';
 
 const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 const u32 = (b, o) => (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) >>> 0;
@@ -203,14 +204,14 @@ async function mainBlock(model) {
   return f ? new Uint8Array(fs.readFileSync(path.join(dir, f))) : null;
 }
 export async function stageZeroImage() {
-  const bad = [];
+  const bad = [], not_run = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   const { stageZeroCalls, queueBindInit, adDriver } = await import('../src/fw/facts.mjs');
   const { MODELS } = await import('../src/fw/models.mjs');
   const { PORTS } = await import('../src/fw/ports.mjs');
   const e143 = await mainBlock('E143');
-  if (!e143) { ok(false, 'E143\'s main block is not unpacked'); return { checks, bad }; }
+  if (!e143) { ok(false, 'E143\'s main block is not unpacked'); return { checks, bad, not_run }; }
   const r = stageZeroCalls(e143), J = (x) => JSON.stringify(x);
   const sites = r && Object.fromEntries(Object.entries(r.steps).map(([m, cs]) => [m, cs.map((c) => [h8(c.at), h8(c.to), c.d0])]));
   ok(r && J(sites) === J({ '0_3': [['0x50023eeb', '0x50038e7a', null]], '0_5': [['0x50023eff', '0x50025003', null]], '0_7': [['0x50023f11', '0x50047287', null]],
@@ -227,7 +228,7 @@ export async function stageZeroImage() {
   for (const m of Object.keys(MODELS)) {
     if (m === 'E143') continue;
     const img = await mainBlock(m);
-    if (!img) continue;
+    if (!img) { notRun(`the boot stage's rule on ${m}`, 'its main block is not unpacked'); continue; }
     let q;
     try { q = stageZeroCalls(img); } catch (e) { ok(false, `${m}: ${e.message}`); continue; }
     if (m !== 'E146' && m !== 'E147') { ok(q === undefined, `${m}: the rule reads a stage (${J(q)}), want none`); continue; }
@@ -246,7 +247,7 @@ export async function stageZeroImage() {
   const noMark = new Uint8Array(e143), at = Buffer.from(e143).indexOf(Buffer.from('\0' + '0_l\0')) + 1;
   noMark[at] = 0x58;
   ok(stageZeroCalls(noMark) === undefined, 'control: with the mark "0_l" changed the rule reads no stage');
-  return { checks, bad };
+  return { checks, bad, not_run };
 }
 
 async function stageZeroStart(mutant) {
@@ -285,11 +286,14 @@ export async function stageZeroSession() {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
+  (await import('./testrun.mjs')).partNamed(process.argv.slice(2), ['--session', '--stage0']);
   const { MODEL } = await import('../src/fw/model.mjs');
   if (process.argv.includes('--stage0')) {
     let fail = 0;
-    for (const [what, fn] of [['the stage 0_3..0_l\'s calls by the marks', stageZeroImage], [`H-STAGE0 in a ${MODEL} session`, stageZeroSession]]) {
+    // the rule's part reads every body whatever OM_EMU_MODEL is: once is enough, with E143's
+    for (const [what, fn] of [...(MODEL === 'E143' ? [['the stage 0_3..0_l\'s calls by the marks', stageZeroImage]] : []), [`H-STAGE0 in a ${MODEL} session`, stageZeroSession]]) {
       const r = await fn();
+      r.not_run?.forEach(([name, why]) => notRun(name, why));
       console.log(`${what}: ${r.checks - r.bad.length}/${r.checks}`);
       r.bad.forEach((x) => console.log('  ', x));
       fail += r.bad.length;

@@ -20,6 +20,8 @@ import { SOURCES, pictureSource } from '../src/lab/sources.mjs';
 // the shot record's file type on each body (read by hand at the four stores of TAKE's fill)
 const RECORD_AT = { E144: 28596, E148: 28604, E139: 25956, E134: 25956, E137: 24816, E142: 23920, E140: 23912, E125: 24072, E145: 24932, E130: 22796,
   E133: 22824, E129: 22204, E132: 30424, E122: 18492, E118: 18428, E120: 18372 };
+// and how far behind it TAKE's fill puts its copy: 4 with the second card's type between them, 2 on the E118 family
+const COPY_BEHIND = { E118: 2, E120: 2, E122: 2 };
 const FORM_BYTES = 0x100, QUALITY = 10, HQ = 1, RAW = 4;
 
 const tester = () => { const bad = []; let checks = 0; return { bad, ok: (c, what) => { checks++; if (!c) bad.push(what); }, get checks() { return checks; } }; };
@@ -28,7 +30,7 @@ export async function typeForm() {
   const t = tester(), { ok } = t;
   const { loadImage } = await import('../checks/lib/env.mjs');
   const img = Uint8Array.from(loadImage()), T = typeFill(img);
-  ok(!T.skip && T.at === RECORD_AT[MODEL] && T.quality.id === 33089 && T.raw.id === 33329, `${MODEL}: the file type at the record's +${T.at} (want +${RECORD_AT[MODEL]}) ${T.skip ?? ''}`);
+  ok(!T.skip && T.at === RECORD_AT[MODEL] && T.copy === T.at + (COPY_BEHIND[MODEL] ?? 4) && T.quality.id === 33089 && T.raw.id === 33329, `${MODEL}: the file type at the record's +${T.at} (want +${RECORD_AT[MODEL]}), its copy +${T.copy} ${T.skip ?? ''}`);
   if (T.skip) return t;
   // quality 4 RAW, 3 TIFF, another 5 with MODE_RAW 1, else 0
   const got = [[4, 1], [4, 0], [3, 0], [3, 1], [1, 1], [2, 1], [1, 0], [0, 0]].map(([q, m]) => T.type(q, m)).join();
@@ -44,6 +46,10 @@ export async function typeForm() {
   img[two] = 0x07;
   ok(at > 0 && /^0 makings of the shot's file type /.test(typeFill(img).skip ?? ''), `(control) RAW's type made 7: ${JSON.stringify(typeFill(img))}`);
   img[two] = 0x02;
+  let copy = at; while (img[copy] !== 0xfa || img[copy + 2] !== (T.copy & 0xFF) || img[copy + 3] !== T.copy >> 8) copy += 1;
+  img[copy] = 0xfb;
+  ok(/^0 copies of the shot's file type /.test(typeFill(img).skip ?? ''), `(control) without the copy's store: ${JSON.stringify(typeFill(img))}`);
+  img[copy] = 0xfa;
   img.set(form, 0x100);
   ok(/^2 makings of the shot's file type /.test(typeFill(img).skip ?? ''), `(control) a second copy: ${JSON.stringify(typeFill(img))}`);
   return t;
@@ -68,7 +74,7 @@ export async function rawSession() {
     const types = [];
     lab.observe(R.jpeg.exec, (l, r) => { const b = sim.read((sim.u32((r.a0 >>> 0) + R.packet.fields.pExifParam) >>> 0) + RECORD_AT[MODEL], 2); types.push(b[0] | b[1] << 8); }, 'test: rec_jpeg_exec');
     const shoot = () => { key('s1', 'down'); idle(600); key('s2', 'down'); idle(700); key('s2', 'up'); key('s1', 'up'); idle(1200); };
-    // (on the E118 family TAKE's own fills write it, but for the file type: rec.mjs take_fills_old)
+    // (TAKE's own fills write it, but for the file type: rec.mjs take_fills_old)
     const from = SOURCES.picture[rec.old_fills() ? 'fills' : 'exifprm'];
     ok(!rec.fills, `${MODEL}: TAKE's own fill does not write the file type in the shot's record here`);
     idle(1500);

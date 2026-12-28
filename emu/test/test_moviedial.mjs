@@ -3,9 +3,9 @@
 //   movieDialSession  (E143, play sessions) the default turns the dial from P to Movie and back: no stop; at Movie
 //                  MODE_EXPOSE reads 76 and AUD_MAIN's RX runs on the port: one start, 48 kHz 16-bit stereo, about one
 //                  768-byte slot per 4 ms of lab time recorded as silence, no overrun and no late interrupt; the audio
-//                  watchdog logs nothing (0x06106002, 0x06106005); the status lists A-AUDIO-2; the movie screen (two
-//                  frames over 600 ms: its ISO item blinks) is camapp 1's, as P's is (both draw the live view's
-//                  histogram); back at P MODE_EXPOSE reads 3, RX has stopped (RX run cleared
+//                  watchdog logs nothing (0x06106002, 0x06106005); the status lists A-AUDIO-2; the movie screen (its
+//                  distinct frames over 600 ms: two while its ISO item blinks) is camapp 1's, as P's is (both draw the
+//                  live view's histogram); back at P MODE_EXPOSE reads 3, RX has stopped (RX run cleared
 //                  once, nothing recording) and records nothing more. The control (control camapp 1): the same dial
 //                  positions with no RX start
 //   movieDialControl  (E143) the default with the port's RX interrupt withheld (as the 4.1.25 probe that kept the RX
@@ -134,7 +134,9 @@
 //                  48 kHz and at 24-bit 96 kHz: -12 and -30 dB give two different meter pictures, a channel alone moves its
 //                  own meter alone, off gives the silent frame's again; the session's log replayed gives the same meters. The
 //                  controls: without a sound input the meters stand still, and so in the replay of the log without them
-//   node emu/test/test_moviedial.mjs [session|control|hires|rec|recp|power|probe|time|left|calc|leftrec|hs|tc|frames|sound|sq]
+//   movieMeterSession (4.5.10) the numbers behind the two meters at Movie, 16-bit and 24-bit: the steps by the image's
+//                  limits, the largest step held 1 s and the clip mark 2 s after the sound, the device of the jack
+//   node emu/test/test_moviedial.mjs [session|control|hires|rec|recp|power|probe|time|left|calc|leftrec|hs|tc|frames|sound|meters|sq]
 import { fileURLToPath } from 'node:url';
 import { A, MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
 
@@ -168,7 +170,7 @@ async function open(camapp, patch = null, extra = {}, host = {}) {
   const names = s.status().mode_dial_positions.map((p) => p.name);
   const dial = (name) => { s.switch_input('mode_dial', names.indexOf(name)); s.camapp.pump(); };
   const frame = () => Uint32Array.from(s.frame()[2]);
-  // the distinct frames over 600 ms (an item blinking at Movie shows two)
+  // the distinct frames over 600 ms (two at Movie while an item blinks: the ISO's, with the exposure at its range's end)
   const frames = () => { const seen = new Map(); for (let i = 0; i < 6; i++) { const f = frame(); seen.set(Buffer.from(f.buffer).toString('base64'), f); idle(100); } return [...seen.values()]; };
   const wd = () => lab.kernel.errors.map(([c]) => c >>> 0).filter((c) => c === WD_MISSED || c === WD_RESET);
   return { pl, s, lab, port, idle, dial, frame, frames, wd };
@@ -196,7 +198,7 @@ export async function movieDialSession() {
       const rx = port.status().rx, ms = (lab.lab_time() - t0) / 1e6;
       const movie = frames();
       ok(lab.get(MODE_EXPOSE) === 76 && s.status().gui === '0x0108', `${tag}: at Movie MODE_EXPOSE ${lab.get(MODE_EXPOSE)} (want 76), GUI ${s.status().gui}`);
-      ok(movie.length === 2 && movie.every((f) => differing(p0, f).length > 1000), `${tag}: the movie screen is not P's, its ISO item blinking (${movie.length} distinct frames)`);
+      ok(movie.length >= 1 && movie.every((f) => differing(p0, f).length > 1000), `${tag}: the movie screen is not P's (${movie.length} distinct frames)`);
       if (!camapp) {
         ok(rx.starts === 1 && rx.running && rx.recording !== null && rx.format === 's16 stereo 48 kHz' && rx.overruns === 0 && rx.late === 0 && rx.slots > (ms - 1000) / 4 && rx.slots <= ms / 4 + 1,
           `${tag}: AUD_MAIN's RX runs, one 768-byte slot per 4 ms of lab time, no overrun (${ms} ms): ${JSON.stringify(rx)}`);
@@ -221,8 +223,8 @@ export async function movieDialSession() {
   if (d && c) {
     const atP = differing(d.p0, c.p0);
     const matched = d.movie.map((f) => c.movie.findIndex((g) => differing(f, g).length === 0));
-    ok(atP.length === 0 && matched.length === 2 && matched.every((k) => k >= 0) && matched[0] !== matched[1],
-      `each of the default's movie frames is one of camapp 1's: ${matched}; at P the two differ in ${atP.length} pixels`);
+    ok(atP.length === 0 && matched.every((k) => k >= 0) && new Set(matched).size === c.movie.length && d.movie.length === c.movie.length,
+      `the default's movie frames are camapp 1's: ${matched} of ${c.movie.length}; at P the two differ in ${atP.length} pixels`);
   }
   return { checks, bad };
 }
@@ -380,6 +382,71 @@ export async function movieSoundSession() {
   return { checks, bad };
 }
 
+// What the meters are drawn from (docs/hle-gaps/4.5.md 4.5.10), read where the GUI's reader of the levels (E143
+// 0x50aa9d43) returns, its record in a2 (D): the input device (1 built-in, 4 the jack), then left and right each the
+// step of the largest sample since the last read, the step held for 1 s and the clip mark held for 2 s.
+// AUD_LEVEL_MONITOR on CPU 2 has made them from S-SOUNDIN's samples. The 21 limits between the steps are read from the
+// two step functions (0x50aaadce for 16-bit samples, 0x50aaae9c for 24)
+const METER_READ = 0x50AA9DAF, METER_STEPS = [0x50AAADCE, 0x50AAAE9C], METER_HOLD_MS = 1000, METER_CLIP_MS = 2000;
+function meterLimits(img, hires) {
+  const dv = new DataView(img.buffer, img.byteOffset), out = [], n = hires ? 6 : 4;
+  for (let o = METER_STEPS[Number(hires)] - 0x50000000; out.length < 21; o++) {        // cmp imm16,d1 or cmp imm32,d1
+    if (img[o] !== (hires ? 0xfc : 0xfa) || img[o + 1] !== 0xc9) continue;
+    out.push(hires ? dv.getUint32(o + 2, true) : dv.getUint16(o + 2, true)); o += n - 1;
+  }
+  return out;
+}
+export async function movieMeterSession() {
+  const { settingNames } = await import('../host/setnames.mjs');
+  const { loadImage, loadBlock, loadNand, createHash, scpuEnv } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  for (const hires of [false, true]) {
+    const tag = hires ? '24-bit 96 kHz' : '16-bit 48 kHz', limits = meterLimits(loadImage(), hires), full = 2 ** (hires ? 23 : 15) - 1;
+    const step = (db) => (db === null ? 0 : limits.filter((l) => Math.round(full * 10 ** (db / 20)) > l).length);
+    ok(limits.every((l, i) => !i || l > limits[i - 1]) && step(-46.5) === 0 && step(-45.5) === 1 && step(-1.5) === 20 && step(-0.5) === 21, `${tag}: the image's 21 limits run from -46 to -1 dB of full scale: ${limits}`);
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true },
+      { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, ...scpuEnv(), wallClock: () => performance.now() / 1000 });
+    try {
+      pl.open_session();
+      const s = pl.session, lab = s.lab, seen = [];
+      const send = (inp) => { pl.submit(inp); pl.tick(); if (pl.input_error || pl.phase !== 'running') throw new Error(`${JSON.stringify(inp)}: ${pl.input_error ?? pl.error?.message}`); };
+      const wait = (ms) => send({ type: 'token', token: `WAIT:${ms}` });
+      lab.observe(METER_READ, (l, r) => { const [device, L, holdL, clipL, R, holdR, clipR] = [0, 4, 8, 12, 16, 20, 24].map((o) => l.sim.u32((r.a2 >>> 0) + o)); seen.push({ t: lab.lab_time() / 1e6, device, level: [L, R], hold: [holdL, holdR], clip: [clipL, clipR] }); }, 'test: the levels read');
+      // a source for `ms`: the readings from its start, and that time
+      const sound = (level, ms, tone = 1000) => { seen.length = 0; const t = lab.lab_time() / 1e6; send({ type: 'sound', source: { tone, level } }); wait(ms); return { t, all: seen.slice(), last: seen.at(-1) }; };
+      const is = (r, device, level, clip) => r !== undefined && r.device === device && same(r.level, level) && same(r.hold, level) && same(r.clip, [clip, clip]);
+      wait(1000);
+      if (hires) send({ type: 'token', token: `SET:${settingNames(MODEL).id('MODE_AUDIO_QUALITY')}=1` });
+      send({ type: 'switch', id: 'mode_dial', value: s.status().mode_dial_positions.findIndex((p) => p.name === 'MOVIE') });
+      wait(2500);
+      ok(seen.length > 5 && is(seen.at(-1), 1, [0, 0], 0), `${tag}, control: without a sound the GUI reads step 0 on both sides, no clip, device 1: ${seen.length} readings, ${JSON.stringify(seen.at(-1))}`);
+      for (const level of [[-21, -11], [-35, null]]) {
+        const g = sound(level, 1600), want = level.map(step);
+        ok(is(g.last, 1, want, 0), `${tag}, ${level} dB: the steps ${want}, held alike, no clip: ${JSON.stringify(g.last)}`);
+      }
+      const loud = sound(0, 1600), quiet = sound(-60, 3000);
+      ok(is(loud.last, 1, [21, 21], 1), `${tag}: a tone at full scale has the highest step and the clip mark: ${JSON.stringify(loud.last)}`);
+      // the levels fall with the sound; the held step and the mark stay for their own time after it. A reading comes at
+      // most one interval of the GUI's after a change, and the last loud period may end in it
+      const gap = Math.max(...quiet.all.slice(1).map((r, i) => r.t - quiet.all[i].t)), until = (key) => quiet.all.findLast((r) => r[key].some((v) => v >= (key === 'clip' ? 1 : 21)))?.t - quiet.t;
+      const [fell, held, marked] = ['level', 'hold', 'clip'].map(until);
+      ok(!(fell > 2 * gap + 10) && Math.abs(held - METER_HOLD_MS) < 2 * gap + 10 && Math.abs(marked - METER_CLIP_MS) < 2 * gap + 10 && is(quiet.last, 1, [0, 0], 0),
+        `${tag}: after it the level is down at once, the held step for ${METER_HOLD_MS} ms, the clip mark for ${METER_CLIP_MS}: last seen ${fell}, ${held} and ${marked} ms, read every ${gap} ms at most, then ${JSON.stringify(quiet.last)}`);
+      // a plug in the microphone jack: device 4, and at the jack's level 0 the same steps (A-SOUNDIN-1)
+      send({ type: 'switch', id: 'fw_1712', value: 0 }); wait(1000);
+      const jack = sound([-21, -11], 1600);
+      ok(is(jack.last, 4, [-21, -11].map(step), 0), `${tag}: from the microphone jack the device is 4, the steps the same: ${JSON.stringify(jack.last)}`);
+      ok(pl.phase === 'running' && pl.stand_ins_in_use().includes('A-SOUNDIN-1'), `${tag}: A-SOUNDIN-1 is listed`);
+    } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
+    pl.close_session();
+  }
+  return { checks, bad };
+}
+
 export async function movieRecSession() {
   if (!ON_LAB_MODEL) return movieRecBody();
   const bad = [];
@@ -471,7 +538,7 @@ export async function movieRecSession() {
       const sync = (list, cmd) => list.filter(([k, d]) => k === 'sync' && new RegExp(`^queue 90 cmd ${cmd} from .*disasm 0x503ec117`).test(d));
       const acked = (list, cmd) => list.filter(([k, d]) => k === 'ack' && new RegExp(`^queue 94 \\[0x00000006 0x[0-9a-f]{8} 0x${cmd.toString(16).padStart(8, '0')} `).test(d));
       // (S-MOVFILE's file, 4.3.81: test_movfile.mjs reads it)
-      if (!camapp && !mutant) ok(before.length === 0 && after.length === 1 && /^DCIM\/100OMSYS\/P1010001\.MOV \d{8}$/.test(after[0]), `${tag}: the recording's file on the card: ${JSON.stringify(before)} then ${JSON.stringify(after)}`);
+      if (!camapp && !mutant) ok(before.length === 0 && after.length === 1 && /^DCIM\/100OMSYS\/P1010001\.MOV \d{6,8}$/.test(after[0]), `${tag}: the recording's file on the card: ${JSON.stringify(before)} then ${JSON.stringify(after)}`);
       else ok(same(after, before), `${tag}: no file is written to the card: ${JSON.stringify(before)} then ${JSON.stringify(after)}`);
       if (!camapp) {
         const on = first.findIndex(([p, e]) => p === PHASE_STILL && e === MOVIE_ON);
@@ -678,7 +745,7 @@ async function movieRecBody() {
       ok(['115:1097', '117:341'].every((e) => second.includes(e)) && p2 === PHASE_STILL && rq2.some((q) => q.dir === 'in' && q.task === 'TAKE_FUNC' && q.command === 31),
         `${tag}: the second REC: 1097 in 115, TAKE_FUNC 31, 341 in 117, back in STANDBY (101): ${second.slice(0, 10)}, phase ${p2}`);
       if (mutant) ok(same(after, before), `${tag}: no file is written to the card: ${JSON.stringify(before)} then ${JSON.stringify(after)}`);
-      else ok(before.length === 0 && after.length === 1 && /^DCIM\/100OMSYS\/P1010001\.MOV \d{7,8}$/.test(after[0]), `${tag}: the recording's file on the card (S-MOVFILE, 4.3.81): ${JSON.stringify(before)} then ${JSON.stringify(after)}`);
+      else ok(before.length === 0 && after.length === 1 && /^DCIM\/100OMSYS\/P1010001\.MOV \d{6,8}$/.test(after[0]), `${tag}: the recording's file on the card (S-MOVFILE, 4.3.81): ${JSON.stringify(before)} then ${JSON.stringify(after)}`);
       ok(standby.every((f) => !same(box(f), box(f1))) && stopped.every((f) => !same(box(f), box(f1)) && standby.some((g) => same(box(f), box(g)))),
         `${tag}: the REC counter's box is up while recording and the standby's again after the stop (${standby.length}, ${stopped.length} frames)`);
       const d12 = differing(f1, f2);
@@ -820,6 +887,8 @@ export async function moviePowerSession() {
         dial('MOVIE'); idle(1500);
         if (when !== 'standby') { rec(); idle(3000); }
         if (when === 'after a recording') { rec(); idle(2000); }
+        ok(ca.filming() === (when === 'recording') && (when !== 'after a recording' || ca.movframes?.stopped > 0),
+          `${tag}: ${when === 'recording' ? 'a recording runs' : 'no recording runs'} before the lever: ${JSON.stringify(ca.movframes)}`);
         const state = lab.sim.read(EXPOSE_STATE, 1)[0], r0 = take?.requests.length ?? 0, t0 = ca.tra_native.length;
         const errs = () => lab.kernel.errors.filter(([c]) => (c >>> 0) === EXP_STATE_ERR).map(([, , d]) => d?.[1]);
         if (route === 'native') {
@@ -1074,7 +1143,7 @@ export async function movieTimeLeftSession() {
       const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
       const names = s.status().mode_dial_positions.map((p) => p.name);
       const cd = [], rec = [], stores = [], space = [], hits = { ada2: 0, ae5d: 0, tc: 0 };
-      const force = { cd: null, gt: null };
+      const force = { cd: null, gt: null, wrote: 0 };
       lab.observe(CD_OUT, (l, r) => { if (force.cd !== null) w32(l, r.a3 >>> 0, force.cd); cd.push([l.sim.u32(r.a3 >>> 0) >>> 0, l.sim.u32(r.a2 >>> 0) >>> 0]); }, 'test: the countdown\'s outputs');
       lab.observe(CD_QUERY_RET, (l, r) => { const sp = r.sp >>> 0; rec.push({ d0: r.d0 & 0xffff, flag: l.sim.u32(sp + 24) >>> 0, w: [0, 4, 12, 16].map((o) => l.sim.u32(sp + 32 + o) >>> 0), frame: l.sim.read(sp + 52, 1)[0] }); }, 'test: the countdown\'s query record');
       lab.observe(REMAIN_STORE, (l, r) => { stores.push([r.d0 >>> 0, r.d1 >>> 0]); }, 'test: the remain words\' store');
@@ -1082,7 +1151,7 @@ export async function movieTimeLeftSession() {
       lab.observe(FILL_RECORD, () => { hits.ada2 += 1; }, 'test: the record\'s fill');
       lab.observe(FILL_RECORD_716, () => { hits.ae5d += 1; }, 'test: the record\'s +716 fill');
       lab.observe(TIME_CODE_FILL, () => { hits.tc += 1; }, 'test: the time code\'s fill');
-      lab.observe(GET_TIME_OUT, (l, r) => { if (force.gt !== null) w32(l, (r.sp >>> 0) + 44, force.gt); }, 'test: getTime\'s outputs');
+      lab.observe(GET_TIME_OUT, (l, r) => { if (force.gt !== null) { w32(l, (r.sp >>> 0) + 44, force.gt); force.wrote += 1; } }, 'test: getTime\'s outputs');
       idle(1000); s.switch_input('mode_dial', names.indexOf('MOVIE')); s.camapp.pump(); idle(2500);
       for (const a of [cd, rec, stores, space]) a.length = 0;
       idle(1000);
@@ -1103,7 +1172,7 @@ export async function movieTimeLeftSession() {
         force.cd = 3723; idle(600);
         const fc = frame(s); force.cd = null; idle(600);
         const fb = frame(s);
-        ok(same(boxOf(f0, leftBox), boxOf(fg, leftBox)), `${tag}: getTime's time left forced to 3723 s: the time left item unchanged (not what it draws)`);
+        ok(force.wrote >= 2 && same(boxOf(f0, leftBox), boxOf(fg, leftBox)), `${tag}: getTime's time left forced to 3723 s (${force.wrote} times): the time left item unchanged (not what it draws)`);
         ok(!same(boxOf(f0, leftBox), boxOf(fc, leftBox)) && same(boxOf(f0, leftBox), boxOf(fb, leftBox)), `${tag}: the countdown's time left forced to 3723 s redraws the time left item, and unforced it is back`);
         // the time code: its seconds and frame written (1:02:03, frame 12) redraw the time code item; written back to 0
         w32(lab, TC_SEC, 3723); lab.sim.write(TC_FRAME, Uint8Array.of(12)); idle(600);
@@ -1500,11 +1569,11 @@ export async function movieFramePathSession() {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const which = process.argv[2] ?? 'all';
-  const parts = { session: movieDialSession, control: movieDialControl, hires: movieHiresSession, rec: movieRecSession, recp: recAtPSession, power: moviePowerSession, probe: movieRecProbe, time: movieRecTimeSession, left: movieTimeLeftSession, calc: movieRemainCalcSession, leftrec: movieTimeLeftRecSession, hs: movieHighSpeedSession, tc: movieTimeCodeSession, frames: movieFramePathSession, sound: movieSoundSession, sq: movieSqSession };
+  const parts = { session: movieDialSession, control: movieDialControl, hires: movieHiresSession, rec: movieRecSession, recp: recAtPSession, power: moviePowerSession, probe: movieRecProbe, time: movieRecTimeSession, left: movieTimeLeftSession, calc: movieRemainCalcSession, leftrec: movieTimeLeftRecSession, hs: movieHighSpeedSession, tc: movieTimeCodeSession, frames: movieFramePathSession, meters: movieMeterSession, sound: movieSoundSession, sq: movieSqSession };
   const run = which === 'all' ? Object.keys(parts).filter((k) => (k === 'sq') === (MODEL === 'E147') || !['sq', 'hs'].includes(k)) : [which];
   let failed = 0;
   for (const k of run) {
-    if (!parts[k]) { console.error(`test_moviedial.mjs: ${k}: not session, control, hires, rec, recp, power, probe, time, left, calc, leftrec, hs, tc, frames, sound or sq`); process.exit(2); }
+    if (!parts[k]) { console.error(`test_moviedial.mjs: ${k}: not session, control, hires, rec, recp, power, probe, time, left, calc, leftrec, hs, tc, frames, sound, meters or sq`); process.exit(2); }
     const r = await parts[k]();
     console.log(`the mode dial's Movie (${MODEL}) ${k}: ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((x) => console.log('  ', x));

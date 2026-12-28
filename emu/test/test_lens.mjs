@@ -10,14 +10,16 @@
 //                with the check byte of the classes 0x8x and 0xcx; the characteristics block's fields; the state's
 //                zoom step and aperture; the zoom ring's nearest step; an unknown frame or state parameter refused,
 //                named)
-//   lensSession  (firmware: E143, or E144 / E146 / E147 / E148 with OM_EMU_MODEL) a play session with the native lens (env.lens
-//                'native'): its stand-ins listed and S-LENS not, the lens's start
+//   lensSession  (firmware: E143, or E144 / E146 / E147 / E148 / E139 / E134 / E125 / E137 / E140 / E142 with
+//                OM_EMU_MODEL) a play session with the native lens (env.lens 'native'): its stand-ins listed and S-LENS not, the lens's start
 //                (the frames in the driver's order, then the state poll), IRQ 14 attached at level 3 by the lens open,
 //                the driver's record filled from the replies (ID, name, zoom steps, wide and tele, the zoom entries,
 //                the status word, the zoom step S-SCENE's default focal length gives, the aperture), the driver's
 //                35 mm focal lengths derived natively from it (24, 80, 50 mm; E146's and E147's starts end on the
 //                shooting screen too since 2026-11-14, src/lab/play.mjs H-CHAINREST: until then their lens stayed at
-//                its first step, 12 mm), the zoom ring at 40 mm (the state's last step, 80 mm), no error log; a touch
+//                its first step, 12 mm), the zoom ring at 40 mm (the state's last step, 80 mm), the body's focus
+//                scale at both ends of the range (11 and 91; the control, LAF_DIS_M[1] moved out: 1 at infinity), no
+//                error log; a touch
 //                on the shooting screen forwarded to the GUI by the application
 //                itself (from the body's port of E143's forward), the GUI's two answers taken natively and no lab post
 //                (S-TOUCHMAP not in use; under control camapp 3, E143's default, the touch is a touch
@@ -60,6 +62,10 @@ function deviceTests(ok) {
   ok(seen.length === 1 && seen[0].cls === 0xc0 && seen[0].code === 0xf6 && seen[0].tx.length === 0 && !seen[0].dma, `the frame's header and no data for mode 1057: ${JSON.stringify(seen[0])}`);
   ok(rd(0x40) === 5 && [0, 1, 2, 3, 4].every((i) => rd(0xe4 + i, 1) === i + 1), 'the reply in the receive FIFO, its count at +0x40');
   ok(rd(0x08) === 0x880 && intc.line[irq] === 1, `status bits 7 and 11, IRQ ${irq} high: ${rd(0x08).toString(16)}`);
+  wr(0x0c, 0);
+  ok(rd(0x08) === 0x880 && intc.line[irq] === 0, `the enable 0: the status kept, IRQ ${irq} low`);
+  wr(0x0c, 959);
+  ok(intc.line[irq] === 1, `the enable back with the status set: IRQ ${irq} high`);
   wr(0x08, 0x880);
   ok(rd(0x08) === 0 && intc.line[irq] === 0, 'a write of 1s clears the status and the IRQ drops');
   // a data frame (mode 9761) and its data
@@ -124,7 +130,7 @@ function mcuTests(ok) {
   ok(JSON.stringify(Array.from({ length: n }, (_, i) => u16(ch, 66 + 2 * i))) === JSON.stringify(LENS_1240.zoom) && u16(ch, 66 + 2 * n) === AP_1240[0], 'id 64: the zoom entries\' focal lengths, then their apertures');
   // the size the driver's check wants (0x502b0a2c): 66 + 16n + 72 + 4n + 4 + 720 + 44 (k = 0) + 72, plus the +1840 column's n bytes as u16, the check byte
   ok(ch.length === 66 + 16 * n + 72 + 5 * n + 4 + 720 + 44 + 72 + 1, `id 64: the block's length ${ch.length}`);
-  ok(f(0xc1, 0xfe).length === n + 1 && f(0x81, 0xe4).length === 2 * n + 1 && f(0xc2, 0xf3).length === 34 * n + 1, 'ids 71, 76, 7: per zoom step');
+  ok(f(0xc1, 0xfe).length === 16 * n + 1 && ch[44] === 16 && f(0x81, 0xe4).length === 2 * n + 1 && f(0xc2, 0xf3).length === 34 * n + 1, 'ids 71 (16 focus steps, A-LENSMCU-3), 76, 7: per zoom step');
   ok(J5(f(0x81, 0x10)) && throwsAs(() => f(0x81, 0x10, 1), LensError), 'id 83 (a Panasonic or Leica lens): two bytes, a u16 of flags, 0, and the check byte; another parameter is refused');
   ok(f(0x60, 0xf0, 0, 0, new Uint8Array(5), 9761, false) === null, 'type 3 command 101: no reply');
   // (docs/hle-gaps/4.1.md 4.1.8: the type-1 request 0x502b7e8a, data count 0)
@@ -133,6 +139,13 @@ function mcuTests(ok) {
   ok(mcu.setFocal(25) && mcu.focal() === 25 && !mcu.setFocal(26), 'the zoom ring takes the nearest step, and a change only once');
   const st = f(0xc1, 0x80, 0, 6);
   ok(st.length === 31 && (st[0] | st[1] << 8 | st[2] << 16) === 0x8000 && st[4] === 4 && u16(st, 8) === AP_1240[0], `id 69: the status, the zoom step 4, the aperture: ${[...st.subarray(0, 12)]}`);
+  // with the camera front end's frames (docs/hle-gaps/4.2.md 4.2.27)
+  const s4 = f(0xc1, 0x80, 4, 6), bit7 = () => (f(0xc1, 0x80, 0, 6)[0] & 0x80) !== 0, was = bit7();
+  ok(s4.length === 37 && u16(s4, 28) === u16(s4, 30) && u16(s4, 28) === u16(s4, 34) && u16(s4, 28) === u16(st, 28), `id 69 for 4 positions: 3 more u16, all where the group stands (${s4.length} bytes)`);
+  ok(f(0xb1, 0x88, 3, 2, undefined, 33, false) === null && f(0xb1, 0x89, 0, 0x80, undefined, 33, false) === null, 'ids 73 and 74, the sync and its end: no reply');
+  const sync = f(0x60, 0x80, 0x26, 0xfe, new Uint8Array(7), 9761, false), on = bit7(), end = f(0x60, 0x80, 0xff, 0xfe, new Uint8Array(10), 9761, false);
+  ok(sync === null && end === null && !was && on && !bit7() && throwsAs(() => f(0x60, 0x80, 0x25, 0xfe, new Uint8Array(7), 9761, false), LensError),
+    'command 96: operation 6 sets the status\'s bit 0x80, 0xff clears it; another operation is refused');
   ok(throwsAs(() => f(0xc1, 0x80, 1, 6), LensError) && throwsAs(() => f(0xc1, 0x77), LensError), 'another state parameter and an unknown frame are refused');
   let msg = '';
   try { f(0xc1, 0x77, 2, 3); } catch (e) { msg = e.message; }
@@ -169,10 +182,18 @@ export function lensUnits() {
 // 0x50129ccc; E147 0x50133bb0, 0x50133bba, 0x50133af1), which the port does not place (no lab literal)
 const RECORD_PTR = 0xA32CAA8C;
 const FOCAL = { E143: [0xA32D4BB0, 0xA32D4BB4, 0xA32D4BB8], E146: [0xA32D4BB0, 0xA32D4BB4, 0xA32D4BB8], E147: [0xA32D3D48, 0xA32D3D4C, 0xA32D3D50],
-  E144: [0xA268C5F8, 0xA268C5FC, 0xA268C600], E148: [0xA26D98D0, 0xA26D98D4, 0xA26D98D8] };        // (X: the words that hold 24, 80 and 50, then 80 at the ring's end)
-// the record's fields from the lens's ID on, before E143's places by body (E144 and E148, X: the ID, the name, the steps
+  E144: [0xA268C5F8, 0xA268C5FC, 0xA268C600], E148: [0xA26D98D0, 0xA26D98D4, 0xA26D98D8],        // (X: the words that hold 24, 80 and 50, then 80 at the ring's end)
+  E139: [0xA26CE098, 0xA26CE09C, 0xA26CE0A0], E134: [0xA28B5080, 0xA28B5084, 0xA28B507C], E125: [0xA275F4E8, 0xA275F4EC, 0xA275F4E4],
+  E142: [0xA2726B74, 0xA2726B78, 0xA2726B7C], E140: [0xA2726BC8, 0xA2726BCC, 0xA2726BD0], E137: [0xA264DDA0, 0xA264DDA4, 0xA264DD9C],
+};
+// the focus position as 1..100, the driver's function that the GUI's focus scale reads (one code on the seven bodies; the
+// other four with a native lens have not this code)
+const FOCUS_SCALE = { E143: 0x5012930F, E134: 0x501EF9B7, E139: 0x500EEB74, E144: 0x500EDE95, E146: 0x50129640, E147: 0x50133465, E148: 0x500EDEB8 };
+// the record's fields from the lens's ID on, before E143's places by body (the E144 family, X: the ID, the name, the steps
 // and the zoom entries each 8 bytes earlier, its fact lens_record.zoom_table 1156 to E143's 1164)
-const RECORD_SHIFT = { E144: 8, E148: 8 };
+const RECORD_SHIFT = { E144: 8, E148: 8, E139: 8, E134: 8, E125: 8, E142: 8, E140: 8, E137: 8 };
+// the event with which the application forwards a touch to the GUI, by body (X)
+const TOUCH_EVENT = { E144: 33, E139: 32, E142: 32, E140: 32, E134: 31, E125: 30, E137: 30 };
 // the two info logs of TAKE's native route (below) by body: the palette set's return after its logger call (E143
 // 0x501dc7a7) and TAKE_FOCUS's DBGINFO's (0x506ea79c); each body's site has E143's instructions around it with the
 // logger's displacement moved (D), and the port does not place them (no lab literal)
@@ -188,7 +209,7 @@ export async function lensSession() {
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { HANDLER_TABLE } = await import('../src/lab/irq.mjs');
   const { EXPECTED_ERRLOG } = await import('../src/lab/display.mjs');
-  const { A, MODEL } = await import('../src/fw/model.mjs');
+  const { A, MODEL } = await import('../src/fw/model.mjs'), MODEL_FACTS = (await import('../src/fw/ports.mjs')).FACTS[MODEL];
   const focal = FOCAL[MODEL], back = RECORD_SHIFT[MODEL] ?? 0;
   if (!focal) return { checks: 1, bad: [`${MODEL}: no native lens here (the bodies with one: ${Object.keys(FOCAL)})`] };
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, lens: 'native' };
@@ -197,6 +218,10 @@ export async function lensSession() {
   const s = pl.session, lab = s.lab, L = s.lens, used = pl.stand_ins_in_use();
   ok(L !== null && ['H-DPCINIT', 'H-LENSINIT', 'S-LENSNAND', 'H-LENSON', 'S-LENSMCU'].every((x) => used.includes(x)) && !used.includes('S-LENS'), `the stand-ins name the native lens, not S-LENS: ${used.filter((x) => /LENS|DPC/.test(x))}`);
   // (E144, E148: the power IC beside PER_SIO's other devices, on the controller index the IO expander's channel has too)
+  // (the bodies with rail_control, docs/model-survey.md finding 220: one IC on the channel the fact names, or the sub-CPU's)
+  const rails = MODEL_FACTS?.rail_control;
+  if (rails?.channel === null) ok(used.includes('H-RAILSTART') && !used.includes('S-PWRIC') && lab.scpu_dev.railIc === 'start' && lab.scpu_dev.log.some((l) => /^power IC: register/.test(l)), `the sub-CPU's power IC started and written: ${lab.scpu_dev.railIc}, ${lab.scpu_dev.log}`);
+  else if (rails) ok(used.includes('S-PWRIC') && s.sio.channels(s.sio.indices[rails.channel]).includes(rails.channel), `the power IC on channel ${rails.channel}: ${JSON.stringify(s.sio.indices)}`);
   if (['E144', 'E148'].includes(MODEL)) ok(['S-PWRIC', 'S-PORTEXP', 'S-SMBCHARGER'].every((x) => used.includes(x)) && s.sio.channels(s.sio.indices[11]).length === 2, `the power IC and the IO expander on one controller: ${JSON.stringify(s.sio.indices)}`);
   const names = L.mcu.frames.map(([n]) => n.slice(0, 5));
   ok(JSON.stringify(names.slice(0, START.length)) === JSON.stringify(START), `the lens's start, in the driver's order: ${JSON.stringify(names.slice(0, 16))}`);
@@ -237,8 +262,11 @@ export async function lensSession() {
   const nativeInfo = s.opts.take === 'native' ? [[0x3700140C, paletteSet], [0x0F803003, dbgInfo]] : [];
   // the E144 family's logs with either lens (X: the same ones a session with S-LENS): UI_IN's forward of the start's key
   // codes (0x28001412) and a display wait (0x37005207), E148's PER_SIO open (0x19001004), E144's movie bit rate, which
-  // its table has none for (docs/hle-gaps/4.8.md 4.8.5: 0x3a040001, 0x39000105)
-  const either = { E144: [0x28001412, 0x37005207, 0x3A040001, 0x39000105], E148: [0x28001412, 0x19001004, 0x37005207] }[MODEL] ?? [];
+  // its table has none for (docs/hle-gaps/4.8.md 4.8.5: 0x3a040001, 0x39000105), and E139's, E134's, E125's and E137's
+  const rate = [0x3A040001, 0x39000105];
+  const either = { E144: [0x28001412, 0x37005207, ...rate], E148: [0x28001412, 0x19001004, 0x37005207], E139: [0x28001412, 0x37005207, ...rate],
+    E134: [0x28001412, ...rate], E125: [0x28001412, ...rate], E137: [0x28001412, 0x19001004, ...rate],
+    E140: [0x28001412, 0x19001004, 0x37005207], E142: [0x28001412, 0x19001004, 0x37005207] }[MODEL] ?? [];
   const info = (c, w) => either.includes(c) || nativeInfo.some(([k, at]) => k === c && String(w).includes(at));
   const unexpected = (from) => lab.kernel.errors.slice(from).filter(([c, , , w]) => !EXPECTED_ERRLOG.has(c) && !(from === 0 && bringUp(c)) && !info(c, w)).map(([c, , , w]) => `0x${c.toString(16)} at ${w}`);
   ok(unexpected(0).length === 0, `no error log: ${unexpected(0)}`);
@@ -249,14 +277,30 @@ export async function lensSession() {
   ok(rd(8, 1)[0] === LENS_1240.zoom.length - 1 && lab.sim.u32(focal[2]) === 80, `the zoom ring at 40 mm: step ${rd(8, 1)}, ${lab.sim.u32(focal[2])} mm (35 mm)`);
   s.camapp.lens_zoom(25);
   s.idle_slice(lab.lab_time() + 500e6);
+  // the body's focus scale of 1..100 (E143 0x5012930f; A-LENSMCU-4): its first 10 are the way from LAF_DIS_M[0] to [1],
+  // and its last 10 that from [6] to [7], neither of which this lens has, so it reads 11 at infinity and 91 at the near
+  // end. The control: [1] put a seventh of the range out, as evenly spaced places have it, and infinity reads 1
+  const stood = L.mcu.position, scale = () => lab.call(FOCUS_SCALE[MODEL], {}, null, null, 200000).d0 & 0xFF;
+  const stand = (at) => { L.mcu.position = at; s.idle_slice(lab.lab_time() + 500e6); return [u16(40), scale()]; };
+  if (FOCUS_SCALE[MODEL] !== undefined) {
+    const ends = [];
+    ends.push(...stand(0));
+    const second = lab.sim.read(rec + 24, 2), even = Math.round(L.mcu.near() / 7);
+    lab.sim.write(rec + 24, Uint8Array.of(even & 0xFF, even >> 8));
+    ends.push(scale());
+    lab.sim.write(rec + 24, second);
+    ends.push(...stand(L.mcu.near()));
+    ok(ends.join() === [0, 11, 1, L.mcu.near(), 91].join(), `the focus scale: at infinity ${ends[1]} (position ${ends[0]}), with the second place moved out ${ends[2]}, at the near end ${ends[4]} (position ${ends[3]})`);
+    stand(stood);
+  }
   const polls = L.mcu.counts.get('c1 80');
   ok(polls >= 10, `the state poll runs on (about every 100 ms): ${polls} polls`);
   // a touch on the shooting screen: the application forwards it to the GUI itself and takes the GUI's answers (event
-  // 35, E144's 33, from PostEventToCA, natively), the lab posts none (no S-TOUCHMAP); OK then opens the Super Control
+  // 35, or TOUCH_EVENT's, from PostEventToCA, natively), the lab posts none (no S-TOUCHMAP); OK then opens the Super Control
   // Panel, as with S-LENS. The forward's call site is the body's port of E143's 0x5124f6ae (PostEventToCA)
   ok(unexpected(e0).length === 0, `no error log at the zoom ring: ${unexpected(e0)}`);
   ok(s.touch_on, 'the touch panel runs in the session');
-  touchChecks(ok, pl, s, lab, used, `0x${A(0x5124f6ae).toString(16)}`, MODEL === 'E144' ? 33 : 35);
+  touchChecks(ok, pl, s, lab, used, MODEL, `0x${A(0x5124f6ae).toString(16)}`, TOUCH_EVENT[MODEL] ?? 35);
   // (from here: the touch release's shot under control camapp 3 logs what an S1 and S2 shot there logs, 0xd090002 and
   // the 0x1e0... codes, X, which are not the lens's)
   e0 = lab.kernel.errors.length;
@@ -274,7 +318,7 @@ export async function lensSession() {
   pl.close_session();
   return { checks, bad };
 }
-function touchChecks(ok, pl, s, lab, used, caller, event) {
+function touchChecks(ok, pl, s, lab, used, MODEL, caller, event) {
   ok(s.app_touch && !used.includes('S-TOUCHMAP'), `the application forwards the touches: ${used.filter((x) => /TOUCH/.test(x))}`);
   let seq = 10;
   const input = (inp) => { const q = seq++; pl.apply({ ...inp, t_wall: pl.wall(), seq: q }); return pl.box.pop(q); };
@@ -304,9 +348,15 @@ function touchChecks(ok, pl, s, lab, used, caller, event) {
     ok(!s.camapp.recview_native, 'the touch release\'s rec view ends within 5 s');
     idle(300);
   }
+  else if (MODEL === 'E125') {                             // (its touch release's picture comes later than the 300 ms, X)
+    for (let i = 0; i < 60 && s.camapp.images.length === n0; i++) s.idle_slice(lab.lab_time() + 50e6);
+    ok(s.camapp.images.length === n0 + 1, `the touch release takes a picture: ${s.camapp.images.length - n0}`);
+    for (let i = 0; i < 10; i++) s.idle_slice(lab.lab_time() + 50e6);
+  }
   input({ type: 'key', id: 'ok', action: 'down' });
   input({ type: 'key', id: 'ok', action: 'up' });
-  ok(gui() === 0x0403, `after the touch OK opens the Super Control Panel: 0x${gui().toString(16)}`);
+  // (E140's is 0x402, with S-LENS too, X)
+  ok(gui() === (MODEL === 'E140' ? 0x0402 : 0x0403), `after the touch OK opens the Super Control Panel: 0x${gui().toString(16)}`);
   input({ type: 'key', id: 's1', action: 'down' });
   input({ type: 'key', id: 's1', action: 'up' });
   s.idle_slice(lab.lab_time() + 300e6);

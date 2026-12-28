@@ -7,7 +7,8 @@
 //                  and lab time of the same start with OM_POWER_LATER=off (no H-PWRLATER there); in the next second the
 //                  sub-CPU answers 0x11 through the poll with its 57-byte message (no pack: result 1) and the MN sends
 //                  0x14 {0, 1, 0, 1, 0}; then with S-SCPUDEV (4.7.19) and a pack that does not answer the same frames, its
-//                  start with the inits ends on the frame boundary after the control's
+//                  start with the inits ends on the control's own frame boundary (a frame later before the eye
+//                  sensor's driver ran at the start, 4.7.70)
 //   batterySession   (firmware; the body of OM_EMU_MODEL: E143, E146 or E147) the level the application reads (E143
 //                  0x5041fe53) after the start, and after a voltage check (event 7 to the power manager): the default
 //                  full pack 111; 5 percent 101, which the voltage check keeps; the controls: a silent pack 0, then 100
@@ -28,6 +29,21 @@ const BAT_ANSWER = '3b11' + '000000013301' + '00'.repeat(51), RECOMMEND_14 = '00
 // each body's battery level getter and the power manager's event function (E143 0x5041fe53, 0x50043f55; notation), and the
 // event of the voltage check
 const BATTERY_AT = { E143: [0x5041FE53, 0x50043F55], E146: [0x5041B680, 0x50044B5C], E147: [0x504297D5, 0x50044ADB] }, VOLTAGE_CHECK = 7;
+
+// the two options read from the environment: a value that is not theirs is refused
+export async function optionUnits() {
+  const { powerLater, noStorage } = await import('../src/lab/play.mjs'), { ValueError } = await import('../src/lab/errors.mjs');
+  const rows = [[() => powerLater({}, { power_later: 'on' }), 'on'], [() => powerLater({}, { power_later: 'off' }), 'off'], [() => powerLater({ power_later: 'off' }, { power_later: 'on' }), 'off'],
+    [() => powerLater({}, { power_later: null }), null], ...['0', 'OFF', 'no', ''].map((v) => [() => powerLater({}, { power_later: v }), ValueError]),
+    ...['1', 'on', true].map((v) => [() => noStorage({ no_storage: v }), true]), ...['0', 'off', '', false, null].map((v) => [() => noStorage({ no_storage: v }), false]), [() => noStorage({ no_storage: 'no' }), ValueError]];
+  const bad = [];
+  for (const [f, want] of rows) {
+    let got;
+    try { got = f(); } catch (e) { got = e instanceof ValueError ? ValueError : e.message; }
+    if (got !== want) bad.push(`${f}: ${got?.name ?? got}, want ${want?.name ?? want}`);
+  }
+  return { checks: rows.length, bad, skipped: [] };
+}
 
 export async function sleepRuleUnits() {
   const { MenuLab } = await import('../src/lab/menu.mjs');
@@ -196,7 +212,7 @@ export async function batterySession() {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   let failed = 0;
-  for (const [name, f] of [['the sleeps in a lab call', sleepRuleUnits], ['the power manager\'s later inits', pwrLaterSession], ['the battery', batterySession]].slice(process.argv[2] === 'battery' ? 2 : 0)) {
+  for (const [name, f] of [['the sleeps in a lab call', sleepRuleUnits], ['the options', optionUnits], ['the power manager\'s later inits', pwrLaterSession], ['the battery', batterySession]].slice(process.argv[2] === 'battery' ? 3 : 0)) {
     const { checks, bad, skipped } = await f();
     for (const b of bad) console.log(`   FAIL ${b}`);
     for (const x of skipped) console.log(`SKIPPED ${x}`);

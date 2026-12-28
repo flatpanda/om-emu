@@ -47,6 +47,7 @@
 import { Clock } from '../src/dev/timer.mjs';
 import { Adc, SAMPLE_NS } from '../src/dev/adc.mjs';
 import { BUS } from '../src/core/mem.mjs';
+import { partNamed } from './testrun.mjs';
 
 const IRQ = 319, P_E143 = 8, DIAL_CONV = 7, TEMP_CONV = 1;
 const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
@@ -80,17 +81,24 @@ export function adcUnits() {
     ok(x.r(0x14) === 0 && !x.line(), `before a sample: status ${x.r(0x14)}, line ${x.line()}`);
     x.clock.advance(SAMPLE_NS, false);
     ok(x.r(0x14) === 1 && x.line() && x.r(0x58) === 0xab5, `the first sample: status ${x.r(0x14)}, line ${x.line()}, +0x58 ${h8(x.r(0x58))}`);
+    x.w(0x10, 0);
+    ok(!x.line() && x.r(0x14) === 1, `the enable off: line ${x.line()}, the status ${x.r(0x14)} kept (A-ADC-3)`);
+    x.w(0x10, 1);
+    ok(x.line(), 'the enable on again with the status set: the line is high');
     // the handler: +0x34, +0x1c read 0, +0x14 set; +0x10 0, +0x14 1, the data word, then +0x14 1, +0x10 1 (one owed)
     const isr = [x.r(0x34), x.r(0x1c), x.r(0x14), x.w(0x10, 0), x.w(0x14, 1)];
     ok(isr.join(' ') === '0 0 1 ok ok' && !x.line() && x.r(0x14) === 0, `the handler's reads and writes: ${isr.join(' ')}, line ${x.line()}`);
     x.w(0x14, 1); x.w(0x10, 1);
     x.clock.advance(2 * SAMPLE_NS, false);
     ok(x.a.samples[DIAL_CONV] === 2 && x.line(), `the second sample: ${x.a.samples[DIAL_CONV]} samples, line ${x.line()}`);
+    x.w(0x14, 1); x.w(0x10, 0);
+    x.clock.advance(3 * SAMPLE_NS, false);
+    ok(x.r(0x14) === 1 && x.a.samples[DIAL_CONV] === 3 && !x.line(), `a sample with the enable off: status ${x.r(0x14)}, ${x.a.samples[DIAL_CONV]} samples, line ${x.line()}`);
     // the last: +0x10 0, +0x14 1, then the stop 0x5004cfc0: +0x04 bit 0 cleared and read back 0, +0x10 0, +0x14 1, +0x00 0
     x.w(0x10, 0); x.w(0x14, 1);
     const stop = [x.r(0x28), x.r(0x04), x.w(0x04, 0), x.r(0x04), x.w(0x10, 0), x.w(0x14, 1), x.w(0x00, 0)];
     x.clock.advance(10 * SAMPLE_NS, false);
-    ok(stop.join(' ') === '0 1 ok 0 ok ok ok' && x.a.channel === null && x.a.samples[DIAL_CONV] === 2 && !x.line(), `the stop: ${stop.join(' ')}; ${x.a.samples[DIAL_CONV]} samples after it`);
+    ok(stop.join(' ') === '0 1 ok 0 ok ok ok' && x.a.channel === null && x.a.samples[DIAL_CONV] === 3 && !x.line(), `the stop: ${stop.join(' ')}; ${x.a.samples[DIAL_CONV]} samples after it`);
     ok(x.a.errors.length === 0 && x.errs.length === 0, `no UNKNOWN on the driver's path: ${x.errs.join('; ')}`);
   }
   {
@@ -109,15 +117,15 @@ export function adcUnits() {
     x.w(0x10, 0); x.w(0x14, 1); x.w(0x04, 0); x.w(0x00, 0);
     ok(start9.join(' ') === 'ok ok ok ok' && d9 === 0x9b6 && x.a.data[9] === 0x9b6 && x.a.samples[9] === 1 && x.a.errors.length === 0,
       `channel 9 (+0x74): start ${start9.join(' ')}, +0x74 ${h8(d9)}, data[9] ${h8(x.a.data[9])}, samples[9] ${x.a.samples[9]}, errors ${x.a.errors.length}`);
-    const gap = [0x5c, 0x60, 0x64, 0x68, 0x6c].map((off) => [off, x.r(off)]);
+    const gap = [0x5c, 0x60, 0x64, 0x68].map((off) => [off, x.r(off)]);
     const ch10 = (x.w(0x00, 0xa102), x.w(0x04, 1));
-    ok(gap.every(([, s]) => s === 'BUS') && ch10 === 'BUS' && x.a.errors.length === gap.length + 1,
-      `gap 0x5c..0x6c and channel 10 refused: ${gap.map(([o, s]) => `+0x${o.toString(16)} ${s}`).join(', ')}, ch10 ${ch10}, errors ${x.a.errors.length}`);
+    ok(gap.every(([, s]) => s === 'BUS') && x.r(0x6c) === 0 && ch10 === 'BUS' && x.a.errors.length === gap.length + 1,
+      `gap 0x5c..0x68 (+0x6c, the scan's matches, 0) and channel 10 refused: ${gap.map(([o, s]) => `+0x${o.toString(16)} ${s}`).join(', ')}, ch10 ${ch10}, errors ${x.a.errors.length}`);
   }
   {
     const x = rig(0x8F110000, (k) => (k === DIAL_CONV ? 0xab5 : null)), e0 = x.a.errors.length;
     const refused = [['a mode-0 start', (x.w(0x00, 0x7100), x.w(0x04, 1))], ['a channel with no value', (x.w(0x00, 0x1102), x.w(0x04, 1))],
-      ['channel 10', (x.w(0x00, 0xa102), x.w(0x04, 1))], ['+0x00 read', x.r(0x00)], ['+0x08 read', x.r(0x08)], ['+0x60 written', x.w(0x60, 0)],
+      ['channel 10', (x.w(0x00, 0xa102), x.w(0x04, 1))], ['+0x00 read', x.r(0x00)], ['+0x08 read', x.r(0x08)], ['+0x60 written without its enable bit', x.w(0x60, 1)],
       ['+0x2c read', x.r(0x2c)], ['a halfword', x.r(0x14, 2)], ['a debugger read', x.r(0x38, 4, true)], ['+0x14 written 2', x.w(0x14, 2)]];
     x.w(0x00, 0x7102); x.w(0x04, 1);
     refused.push(['a control word while converting', x.w(0x00, 0x1102)]);
@@ -218,7 +226,9 @@ export async function adcSessionE147() {
   ok(n.adc.samples.every((x, k) => x === (conv.includes(k) ? 2 : 0)) && n.adc.channel === null && n.adc.errors === 0 && n.errlog === 0,
     `UI_IN's four channels through the converter: samples ${JSON.stringify(n.adc.samples)}, ${n.adc.errors} UNKNOWN, ${n.errlog} x 0x28001511`);
   ok(JSON.stringify(n.uiin4) === JSON.stringify(want), `the four completions' images ${JSON.stringify(n.uiin4)}, want ${JSON.stringify(want)}`);
-  ok(o.ad === null && o.count === 0 && o.adc.samples.every((x) => x === 0) && o.uiin4.every((x) => x === 0) && o.errlog === 4,
+  // (the completions run without a sample too since the eye sensor's poll brings the deferred calls up: the value 0,
+  // whose place in each group is the first)
+  ok(o.ad === null && o.count === 0 && o.adc.samples.every((x) => x === 0) && o.uiin4.every((x) => x === 1) && o.errlog === 4,
     `control (no-adinit): ${o.count} channels, ${o.adc.samples.reduce((a, b) => a + b)} samples, images ${JSON.stringify(o.uiin4)}, ${o.errlog} x 0x28001511`);
   ok(JSON.stringify(n.at) === JSON.stringify(o.at) && n.at.frame !== null, `the same start: ${JSON.stringify(n.at)} with, ${JSON.stringify(o.at)} without`);
   const adc = ['H-ADINIT', 'A-ADC-1', 'A-ADC-2', 'A-ADC-3', 'A-ADC-4', 'A-ADC-5'];
@@ -342,9 +352,11 @@ export async function adcReferenceE147() {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const which = process.argv[2] ?? 'all';
+  const parts = [['units', adcUnits], ['facts', adcFacts], ['session', adcSession], ['e147', adcSessionE147],
+    ['e147power', adcPowerE147], ['e147ref', adcReferenceE147]];
+  partNamed(which.split(','), ['all', ...parts.map(([name]) => name)]);
   let failed = 0;
-  for (const [name, fn] of [['units', adcUnits], ['facts', adcFacts], ['session', adcSession], ['e147', adcSessionE147],
-    ['e147power', adcPowerE147], ['e147ref', adcReferenceE147]]) {
+  for (const [name, fn] of parts) {
     if (which !== 'all' && !which.split(',').includes(name)) continue;
     const r = await fn();
     console.log(`the A/D converter, ${name}: ${r.checks - r.bad.length}/${r.checks}`);

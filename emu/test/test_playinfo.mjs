@@ -43,8 +43,11 @@
 //                    exposures. On each the response's four series are the ones counted here from the card's file (read
 //                    by refs/volume.mjs, decoded by refs/jpeg.mjs) at the size it has in the request's box, no two
 //                    pictures' the same; on HIST_PANELS' bodies each column of the four panels has the height of its
-//                    bin. Negative control: the mutant hist-unfilled, the empty answer as it was, has no column
-//   playHistUnits    (firmware-free) the size in the box, the count, the request's form (src/lab/playhist.mjs)
+//                    bin. Negative control: the mutant hist-unfilled, the empty answer as it was, has no column.
+//                    The record the GUI gets for the two of the scene has its file's exposure time, not the scene's
+//                    own (the scene panel's here, which the camera does not know)
+//   playHistUnits    (firmware-free) the size in the box, the count, the request's form (src/lab/playhist.mjs); an exposure time as a
+//                    fraction
 //   node emu/test/test_playinfo.mjs [--hist | --units]   (with OM_EMU_MODEL=E122 etc.; exit 1 on a failure)
 import { createHash } from 'node:crypto';
 import zlib from 'node:zlib';
@@ -224,8 +227,11 @@ export async function playInfoSession() {
     }
   }
   if (WIZARD_C3.has(MODEL)) {
-    const c3 = await wizardSession(Player, PLAYER_PARSER, env, MODEL);
-    checks += c3.checks; bad.push(...c3.bad);
+    // (E146, E147: with CPU 3's work stood in too, where the face detection's request reaches the lab, S-PLAYFACE)
+    for (const cpu3 of MODEL === 'E143' ? [null] : [null, 'stand-in']) {
+      const c3 = await wizardSession(Player, PLAYER_PARSER, env, MODEL, cpu3);
+      checks += c3.checks; bad.push(...c3.bad.map((x) => (cpu3 ? `CPU 3 stood in: ${x}` : x)));
+    }
   }
   if (INFO_C3.has(MODEL)) {
     const c3 = await infoSession3(Player, PLAYER_PARSER, env, MODEL);
@@ -395,13 +401,13 @@ const FULL_PITCH = 2 * 1664, WIZARD_VIEW = 0x9A43E000, VIEW_PITCH = 2 * 5568;
 const BANKS = { E143: [0xC620F400, 0xCFBD5400], E146: [0xC917E480, 0xD2B44480], E147: [0xC917E480, 0xD2B44480] };
 // the face detection's picture (E146, E147; X): the format 3079's luma and chroma planes, the size, pitch and taps
 const FACE = { dst: 0xBC866A00, dst2: 0xBC8B1A00, size: [640, 426], pitch: 640, taps: [50, 33, 6] };
-async function wizardSession(Player, PLAYER_PARSER, env, MODEL) {
+async function wizardSession(Player, PLAYER_PARSER, env, MODEL, cpu3 = null) {
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   const { expectedView, framesAt1620 } = await import('./test_imgpipe.mjs');
   const { decodeJpeg: refDecode } = await import('../refs/jpeg.mjs');
-  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, device: 'tft', camapp: '3' }, env);
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, device: 'tft', camapp: '3', ...(cpu3 && { cpu3 }) }, env);
   pl.open_session();
   const s = pl.session, lab = s.lab, pipe = lab.sim.m.devices.imgpipe, bus = lab.sim.m.devices.bus;
   framesAt1620(s);                                                                  // H-TESTFRAME
@@ -490,6 +496,9 @@ export async function playHistUnits() {
   const { encodeJpeg, picture } = await import('./test_imgpipe.mjs');
   ok(J([fit(1600, 1200, [474, 338]), fit(1620, 1080, [474, 338]), fit(1080, 1620, [344, 258]), fit(9000, 10, [344, 258])]) === '[[450,338],[474,316],[172,258],[344,1]]',
     `the sizes in the box: 450 x 338 and 474 x 316 are E143's own (X): ${J([fit(1600, 1200, [474, 338]), fit(1620, 1080, [474, 338]), fit(1080, 1620, [344, 258])])}`);
+  // the still information's exposure time where the picture's file has none: a time with no 1/n near it in tenths of a second
+  const { exposureTime } = await import('../src/lab/camapp.mjs'), times = [0.794, 0.63, 0.5, 0.397, 1 / 3, 0.25, 1 / 128, 1, 2.52].map(exposureTime);
+  ok(J(times) === '[[8,10],[6,10],[1,2],[4,10],[1,3],[1,4],[1,128],[10,10],[25,10]]', `the exposure times as fractions: ${J(times)}`);
   // three samplings, against this file's count
   const ask = { box: [344, 258], bins: 32, luminance: false };
   for (const s of [[2, 1], [2, 2], [1, 1]]) {
@@ -536,7 +545,8 @@ export async function playHistSession() {
   const { loadImage, loadBlock, loadNand } = await import('../bin/run.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
-  const { A, MODEL } = await import('../src/fw/model.mjs');
+  const { A, MODEL, fact } = await import('../src/fw/model.mjs');
+  const { STILL_E143 } = await import('../src/fw/facts.mjs'), still = fact('play.still', STILL_E143);
   const { formatCard } = await import('../host/card.mjs');
   const { cameraPhoto } = await import('../web/photo.mjs');
   const { cardPut } = await import('../src/lab/cardfs.mjs');
@@ -556,6 +566,12 @@ export async function playHistSession() {
       { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, card: { open: () => card, save() {} } });
     pl.open_session();
     const s = pl.session, lab = s.lab, cam = s.camapp, name = () => lab.state_names.get(lab.state());
+    // the exposure time of the GUI's record as the converter leaves it
+    let time = null;
+    lab.observe(still.convert, (l, r) => {
+      const rec = r.a1 >>> 0, ret = r.mdr >>> 0;
+      lab.hook_rt(ret, (h, rr) => { lab.hooks.delete(ret); time = [0, 4].map((o) => lab.sim.u32(rec + GUI.exp + o) >>> 0); lab.passthrough(rr); }, 'test still converter return');
+    }, 'test still converter');
     // (through the Player, which keeps the scene of a release for the picture)
     const press = (id) => { for (const [action, ms] of [['down', 150], ['up', 1200]]) { pl.run_input({ type: 'key', id, action }); s.idle_slice(lab.lab_time() + ms * 1e6); } };
     const scene = (change) => { pl.run_input({ type: 'scene', change }); s.idle_slice(lab.lab_time() + 500e6); };
@@ -573,6 +589,9 @@ export async function playHistSession() {
         ok(name() === DETAIL && got.flags.every((x) => x === (mutant ? 0 : 1)) && JSON.stringify(got.series) === JSON.stringify(want),
           `${who}: ${path}, ${name()}: flags ${got.flags}, series ${JSON.stringify(got.series)}, counted ${JSON.stringify(want)}`);
         if (!mutant) seen.set(JSON.stringify(got.series), path);
+        // (the pictures of the scene are the third and the fourth; the newest is shown first)
+        const taken = readExif(vol.data(vol.find(path))).exif.get(EXIF.exp);
+        if (k < 2) ok(taken?.[0] > 0 && time?.join() === taken.join(), `${who}: ${path}: the record's exposure time ${time?.join('/')}, the file's ${taken?.join('/')}`);
         if (!HIST_PANELS.bodies.has(MODEL)) continue;
         const [W, , px] = s.frame('boundary');
         const off = HIST_PANELS.at.flatMap(([x0, y0], p) => want[p].flatMap((v, i) => {

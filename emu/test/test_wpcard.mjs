@@ -14,7 +14,9 @@
 //                    writes nothing
 //                  - two slots (E143, E146): the second slot's card locked, the save slot there: S2 writes nothing; Dual
 //                    Same with the arrow up writes on the first card alone; the lock of a slot with no card refused
-//                  - H-IOEXPTASK (E143, E146): the pin is the expander chip's, read into the shadow by the driver itself
+//                  - E143, E146: the pin is the expander chip's, which the driver reads into the shadow itself
+//                    (H-IOEXPTASK, the default); with ioexp_task off the lab sets the shadow's bit: locked at the
+//                    start, then unlocked, the same
 //   wpcardScript   (firmware) host/session.mjs: --card-locked with a card file, whose bytes stay; the refusal without
 //                  one; the logs' card_locked and a --replay that starts with the card locked
 //   wpcardRefused  (no session starts) on a body whose write-protect pin the rule does not read (bin/test.mjs: E144):
@@ -100,6 +102,9 @@ export async function wpcardSession() {
   const input = (pl, action, slot) => { pl.run_input({ type: 'card', action, ...(slot && { slot }) }); idle(pl.session, action === 'insert' ? 1500 : 800); };
   const refused = (pl, action, slot) => thrown(() => pl.run_input({ type: 'card', action, ...(slot && { slot }) }))?.message ?? 'not refused';
   const bit = (s, slot = 0) => s.storage.status_word(slot) & PROTECTED_BIT;
+  // the first slot's write-protect pin: the expander chip's (H-IOEXPTASK), and its bit in the driver's input shadow
+  const { expander } = STORAGE.protect, chipPin = (s) => s.ioexp_task?.chip.pins.get(expander[0]) ?? null;
+  const shadowPin = (s) => { const [word, k] = STORAGE.protect.pins[0]; return (s.lab.sim.u32(word) >>> k) & 1; };
 
   // ---- one card, locked and unlocked while the camera runs; then a start with it locked
   const card = new SdCard(), holder = { open: () => card, save() {} };
@@ -119,6 +124,7 @@ export async function wpcardSession() {
     const at = mark(s), before = sha(card), writes = card.writes;
     input(pl, 'insert');
     ok(card.locked && status(s) === PROTECT && bit(s) !== 0 && s.storage.mounted, `${MODEL}: locked and put in: mounted, the media status ${hx(status(s))} (want ${hx(PROTECT)}), the drive status ${hx(s.storage.status_word())} (want bit 1)`);
+    if (expander) ok(chipPin(s) === 1 && shadowPin(s) === 1, `${MODEL} H-IOEXPTASK: locked: the chip's pin ${expander[0]} ${chipPin(s)}, the driver's shadow of it ${shadowPin(s)}`);
     const put = () => thrown(() => pl.run_input({ type: 'cardput', files: [{ path: 'DCIM/NOTE.TXT', base64: 'aGk=' }] }))?.message ?? 'not refused', inSlot = put();
     input(pl, 'remove');
     const out = put();
@@ -149,6 +155,7 @@ export async function wpcardSession() {
     input(pl, 'unlock');
     input(pl, 'insert');
     ok(!card.locked && status(s) === OK && bit(s) === 0, `${MODEL}: unlocked and put in: the media status ${hx(status(s))}, the drive status ${hx(s.storage.status_word())}`);
+    if (expander) ok(chipPin(s) === 0 && shadowPin(s) === 0, `${MODEL} H-IOEXPTASK: unlocked: the chip's pin ${expander[0]} ${chipPin(s)}, the driver's shadow of it ${shadowPin(s)}`);
     press(s, 's1'); press(s, 's2');
     ok(files(card).length === 2 && sha(card) !== before, `${MODEL}: unlocked, S2 writes again: ${J(files(card))}`);
     // locked, taken over a power cycle by the holder
@@ -218,23 +225,23 @@ export async function wpcardSession() {
     try { pl.close_session(); } catch { /* closed */ }
   }
 
-  // ---- H-IOEXPTASK: the expander's driver reads the chip's pins itself, at its init and at the card switch's push
-  if (STORAGE.protect.expander) {
+  // ---- ioexp_task off: no chip, the lab sets the bit of the driver's input shadow itself (storage.mjs protect_pins)
+  if (expander) {
     const was = process.env.OM_IOEXP_TASK;
-    process.env.OM_IOEXP_TASK = 'native';
+    process.env.OM_IOEXP_TASK = 'off';
     IDLE_CARD(card); card.locked = false;
     pl = T.player({ card: { open: () => card, save() {}, locked: true } });
     try {
       pl.open_session();
-      const s = pl.session, chip = s.ioexp_task.chip, [pin] = STORAGE.protect.expander, x = sha(card), n = files(card).length;
+      const s = pl.session, x = sha(card), n = files(card).length;
       idle(s, 1500); press(s, 's1');
-      ok(chip.pins.get(pin) === 1 && status(s) === PROTECT, `${MODEL} H-IOEXPTASK: locked at the start: the chip's pin ${pin} ${chip.pins.get(pin)}, the media status ${hx(status(s))}`);
+      ok(s.ioexp_task === null && shadowPin(s) === 1 && status(s) === PROTECT, `${MODEL} ioexp_task off: locked at the start: ${s.ioexp_task === null ? 'no' : 'a'} chip, the shadow's bit ${shadowPin(s)}, the media status ${hx(status(s))}`);
       press(s, 's2');
-      ok(sha(card) === x, `${MODEL} H-IOEXPTASK: S2 with the card locked writes nothing`);
+      ok(sha(card) === x, `${MODEL} ioexp_task off: S2 with the card locked writes nothing`);
       input(pl, 'remove'); input(pl, 'unlock'); input(pl, 'insert');
       press(s, 's1'); press(s, 's2');
-      ok(chip.pins.get(pin) === 0 && status(s) === OK && files(card).length === n + 1, `${MODEL} H-IOEXPTASK: unlocked and back in: the pin ${chip.pins.get(pin)}, the media status ${hx(status(s))}, S2 writes: ${files(card).length} files`);
-    } catch (e) { bad.push(`${MODEL}: H-IOEXPTASK: ${e.message.slice(0, 500)}`); }
+      ok(shadowPin(s) === 0 && status(s) === OK && files(card).length === n + 1, `${MODEL} ioexp_task off: unlocked and back in: the shadow's bit ${shadowPin(s)}, the media status ${hx(status(s))}, S2 writes: ${files(card).length} files`);
+    } catch (e) { bad.push(`${MODEL}: ioexp_task off: ${e.message.slice(0, 500)}`); }
     try { pl.close_session(); } catch { /* closed */ }
     if (was === undefined) delete process.env.OM_IOEXP_TASK; else process.env.OM_IOEXP_TASK = was;
   }
@@ -278,7 +285,7 @@ export async function wpcardScript() {
     // --replay of session 2: the slot empty and the card in the holder's hand locked
     const { Player } = await import('../src/lab/player.mjs');
     const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
-    const p = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, replay: path.join(tmp, 'session-2.json') },
+    const p = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, lv_frames: 'auto', replay: path.join(tmp, 'session-2.json') },
       { ...T.env, readReplay: (f) => fs.readFileSync(path.isAbsolute(f) ? f : path.join(tmp, f), 'utf8') });
     let got = null;
     const close = p.close_session.bind(p);

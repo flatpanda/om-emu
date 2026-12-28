@@ -21,6 +21,7 @@
 //                  the sequence no release keys, and S1 left the phase at 101 (X: the session before 2026-11-13)
 //   node emu/test/test_c3take.mjs [all|units|session]  (OM_EMU_MODEL=E146 / E147 for the other bodies)
 import { fileURLToPath } from 'node:url';
+import { partNamed } from './testrun.mjs';
 
 const GUI_SHOOTING = '0x0108', GUI_MENU = '0x0b02';
 const STANDBY = 101, READY = 102, READY_DONE = 103, TAKE_PICTURE = 106;
@@ -199,7 +200,8 @@ export async function stillSession() {
       `${MODEL}: a full shot goes to ${TAKE_PICTURE}: after S2 ${p3}, after the releases ${p4}; events ${ca.takerdy_events}, take-picture requests taken ${ca.takerdy_takes.length}; MENU sets ${rec.events.length} GUI events ${JSON.stringify(rec.events)} (${s.status().gui}); S-RELSEQ's picture ${ca.card_images()}, shot_started ${ca.native_shot_started}`);
     ok(shotNat.includes(CBS.START_SHOOTING_PICTURE) && shotNat.includes(CBS.START_EXPOSE)
       && dupStartPic === 0 && dupExpose === 0 && skipStartPic === 1 && skipExpose === 1
-      && (natFocus === 0 || (dupFocus === 0 && skipFocus === natFocus)),
+      // three half presses and the shot, one START_FOCUS of the sequence's each (X: E143, E146 and E147)
+      && natFocus === 4 && dupFocus === 0 && skipFocus === 4,
       `${MODEL}: native sequence callbacks deduplicated in S-RELSEQ: shot native ${JSON.stringify(shotNat)}, dup [pic=${dupStartPic}, exp=${dupExpose}, foc=${dupFocus}], skipped [pic=${skipStartPic}, exp=${skipExpose}, foc=${skipFocus}/${natFocus}]`);
     const used = pl.stand_ins_in_use(), f29 = logged(/^TAKE_FUNC \(\d+\) cmd 29 .*: taken as TAKE_FUNC would take it/);
     ok(used.includes('S-TAKERDY') && used.includes('S-MODPOST') && f29 === 1 && left().length === 0,
@@ -228,6 +230,7 @@ export async function stillSession() {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { MODEL } = await import('../src/fw/model.mjs');
   const which = process.argv[2] ?? 'all';
+  partNamed(which, ['all', 'units', 'session']);
   const r = which === 'units' ? await c3takeUnits() : await stillSession();
   const label = which === 'units' ? 'camapp 3 units' : `a still under control camapp 3 (${MODEL})`;
   console.log(`${label}: ${r.checks - r.bad.length}/${r.checks}`);

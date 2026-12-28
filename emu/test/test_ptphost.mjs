@@ -172,20 +172,27 @@ export async function ptpHostSession() {
 }
 
 export async function ptpNoCamcSession() {
-  const t = tester(), { ok } = t, { pl, lab, host, idle, control, states, MODEL } = await open({ camc: false }), posts = [];
+  const t = tester(), { ok } = t, { pl, lab, host, idle, control, get, states, MODEL } = await open({ camc: false }), posts = [];
   lab.observe(POST, (l, r) => posts.push(r.d0 >>> 0), 'test: the application\'s posts');
-  host.transact(0x1002, [1]);
-  let end = null;
-  try { end = h(control(1)); idle(1500); } catch (e) { end = e.message.split('\n')[0]; }
-  ok(!posts.includes(0x041b0022) && !states().length && !pl.stand_ins_in_use().includes('H-CAMCSTART'), `without TPC_CAMC (${MODEL}): D052 = 1 (${end}) starts nothing: ${posts.map(h)}`);
+  // the host reaches the camera: the session opens, and D052, TPC_CAMC's, is refused as not supported (X; the session
+  // above reads 2 there)
+  const opened = host.transact(0x1002, [1]).response, before = get(0xd052), refused = `${h(NOT_SUPPORTED)}:`;
+  ok(opened === OK && posts.includes(0x040d00b2) && before === refused, `without TPC_CAMC (${MODEL}): OpenSession ${h(opened)}, D052 ${before}, ${posts.map(h)}`);
+  // (the set is answered with the response code 0, X)
+  const end = control(1);
+  idle(1500);
+  ok(end === 0 && !posts.includes(0x041b0022) && !states().length && !pl.stand_ins_in_use().includes('H-CAMCSTART'), `without TPC_CAMC (${MODEL}): D052 = 1 (${h(end)}) starts nothing: ${posts.map(h)}`);
   pl.close_session();
   return t;
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const which = process.argv.slice(2);
+  const parts = [['units', ptpHostUnits], ['session', ptpHostSession], ['nocamc', ptpNoCamcSession]];
+  const { partNamed } = await import('./testrun.mjs');
+  partNamed(which, parts.map(([name]) => name));
   let checks = 0, bad = [];
-  for (const [name, fn] of [['units', ptpHostUnits], ['session', ptpHostSession], ['nocamc', ptpNoCamcSession]]) {
+  for (const [name, fn] of parts) {
     if (which.length && !which.includes(name)) continue;
     const r = await fn();
     console.log(`${name}: ${r.checks - r.bad.length}/${r.checks}`);

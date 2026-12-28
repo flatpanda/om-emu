@@ -79,6 +79,10 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
 
 ## What the survey shows
 
+The counts are those of the 32 bodies of 2026-10-19. E148, served since 2026-10-28 (finding 65), makes 33: it has the
+same container and reset head, E144's MMIO bases (30 bodies with them), the base 0x60021020, two olycompress sections
+in its main block and an olycompress resource block (X).
+
 1. **One container and one CPU across 2012-2025.** All 32 `.BIN`s walk to their end and every block's checksum is 0;
    every main block starts with the same AM33 reset head (`fafcfff0 cbcb f8fefc fcff..`: `and 0xf0ff,psw; nop; nop;
    add -4,sp; calls ...`), the first 32 bytes equal up to the call displacements (X). `src/fw/olyfw.mjs` walked them
@@ -92,8 +96,8 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    E-M1X, E-M5 III, E-M1 III, TG-7 and the OM bodies; 0x60020020 for the E-M10 IV and E-P7; 0x60400020 for the TG-5s,
    E-M10 III and E-PL9; one of 0x6daf1020, 0x6e465020, 0x6e485020, 0x7d971020, 0x7d991020, 0x7e0e1020, 0x7e101020,
    0x7e421020 for each of the other 14 (X). The lab once wrote 0x60021020 in about 13 places; it now reads each model's
-   `image_base` (checked against the reset head's jump, `src/fw/facts.mjs` `imageBase`), and `src/fw/xmap.mjs` names
-   E143's `COPY_BASE`.
+   `image_base` (checked against the reset head's jump, `src/fw/facts.mjs` `imageBase`), and `src/fw/xmap.mjs` takes
+   each build's base as an argument (`baseA`, `baseB`).
 4. **Compressed sections only on E139 and E144.** Their main blocks hold two olycompress sections each (about 11.5 MB
    raw in all) that `src/fw/expand.mjs` expands; every other body's image is stored as it runs (X).
 5. **Resources: one index, two forms.** Every resource block starts with the same index of {address, size} pairs whose
@@ -170,7 +174,9 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    the DISPLAY loop, with word 0 at 0. The power-up's 40 ms wait for the touch panel's interrupt times out
    ("TP_DRV_INT_WAIT TIME_OUT"); before the play bring-up sets the lab microsecond clock it takes 40,001 lab sleeps of
    2 ms, as E137's inline copy of it does at its starts (150,001 on the TFT, X; why the counter advances one per read
-   then is not read). The camera application's own synchronous requests to the touch task (E143's cmd 8 through its API
+   then is not read). (Since finding 64 the us clock runs on lab time from the reset, and since findings 74 and 75, in a
+   session with touch, the touch init runs before the open and S-TPINTWAIT answers the wait.) The camera application's
+   own synchronous requests to the touch task (E143's cmd 8 through its API
    sender `0x503ec110`) stay S-MODACK's: run through the touch task too, they changed 26 golden sessions (X).
 12. **The shooting callbacks' ids are per build** (2026-10-23). E142's PLAY after S2 stayed in shooting because its
    still state stayed in `0x5101` after a release, where E143's returns to `0x5100` at END_SHOOTING_PICTURE, so the
@@ -432,15 +438,17 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    `test_scpu.mjs --session`).
 
 27. **The property store's own init on every body** (2026-10-30, `docs/om1-settings-spec.md` section 2.2). E143's
-   mode changes committed 0 into most settings because the store's module init, the fifth of the settings init chain
-   the lab does not run, had not set the mode store's three pointer words. One rule reads that init on every build
-   (`src/fw/facts.mjs` propStore, fact `prop_store`): three back-to-back `mov imm32,d0; call; mov a0,(abs32)` stores to
-   consecutive words, then `mov imm16,d0; mov 0,a0; clr d1` (the cache switch's read of kind 3505 on every build), its
-   entry 0x92 bytes before the run on all 18 unpacked bodies (X, a byte scan; E143 `0x503ee2d6`, E122 `0x502cf141`).
-   The lab runs it at every body's store init (H-STOREINIT), and its three words are non-zero after it on each body
-   `bin/modelcheck.mjs` starts. modelcheck is unchanged: 14 bodies ok, and at 64 GiB all ok but E144's known SDXC xfail.
-   On E146 a play session stepping its dial (E143's ten positions) changes mode exactly as E143 does (the same
-   settings change at each position, P marked C1 at C1; X); the other bodies' mode changes are not measured.
+   mode changes committed 0 into most settings because the store's module init, the sixth call of the settings init
+   chain, which the lab did not run then, had not set the mode store's three pointer words. One rule reads that init on
+   every build (`src/fw/facts.mjs` propStore, fact `prop_store`): three back-to-back
+   `mov imm32,d0; call; mov a0,(abs32)` stores to consecutive words, then `mov imm16,d0; mov 0,a0; clr d1` (the cache
+   switch's read of kind 3505 on every build), its entry 0x92 bytes before the run on all 18 unpacked bodies (X, a byte
+   scan; E143 `0x503ee2d6`, E122 `0x502cf141`). The lab ran it at every body's store init (H-STOREINIT; since 2026-11-23
+   the whole chain runs in its place on E143, E146, E147, E144, E148 and E139, hle-gaps/4.6.md 4.6.9), and its three
+   words are non-zero after it on each body `bin/modelcheck.mjs` starts. modelcheck is unchanged: 14 bodies ok, and at
+   64 GiB all ok but E144's known SDXC xfail. On E146 a play session stepping its dial (E143's ten positions) changes
+   mode exactly as E143 does (the same settings change at each position, P marked C1 at C1; X); the other bodies' mode
+   changes are not measured.
 
 28. **The E118 family's board** (2026-10-30). The family's board facts were read from E122's code and checked on E118
    and E120 by the census of `fc xx imm32` loads (X; `src/fw/board.mjs` FAMILIES.E118 has every address):
@@ -542,7 +550,7 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
 31. **E122 (PEN-F) to its shooting screen state** (2026-10-30). Past UI_IN (finding 29) the start met, in order, each
    read where it lies (X: the stop, D: the code): the shared H-G4SET stand-in (`g4set` as the other ported bodies');
    the touch start, whose panel open and HFW callbacks the port does not place (`touch: false`); the VSC's CTRL3 OR
-   (`0x501e04b7`, the A15 brackets), which the kind-3 VSC's build lacks (no observer, no brackets); the inter-CPU
+   (E143's `0x501e04b7`, the A15 brackets), which the kind-3 VSC's build lacks (no observer, no brackets); the inter-CPU
    doorbell init, which the map had put on a trace function (`0x50002de5`): E122's is `0x5004ae84`, which calls the
    place of E143's first callee and attaches IRQ 120 for cores 0..2 with the handler at E143's IPI_HANDLER0's place
    (override); no display sync request, no RecView trace, no play component getter (sync and recview null, no play
@@ -561,7 +569,9 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    movie time, `api_movie_CalculateMediaTime_Record_Movie` (`0x502d1710` -> `0x50565f13`), divides by a word of the
    movie module's object, whose pointer (`0x618c0ff0`) is 0 (`0x5056f5c6`, Fault 6): E143 creates the object in its
    file system's init (`0x5088fc8d`, its call at `0x5088fcb6` -> `0x50888c4a` -> `0x50880db8`, X: run in its session),
-   E122 in `0x5056900d` (its call of `0x5056ef9c` stores it, D), reached from `0x50577796` (called at `0x5057f1b6`),
+   E122 in `0x5056900d` (its call of `0x5056ef9c` stores it, D), reached from `0x50577796` (called at `0x5057f1b6`;
+   corrected by finding 41: that is a flag test off this path, the caller is the file system's bring-up `0x5057799c`,
+   called at `0x501867d3`, and the object is the file system's volume object, not the movie module's),
    which the lab does not run; that this is E122's file system init is I (its card is not native: `fileSystem` reads
    no SD layer of its form). With that API answered by hand (exploration only, not in the lab) S1, S2, PLAY and INFO ran
    to SS_PLAY_SINGLE/ID_ST_DISP_SIMPLE and ID_ST_DISP_DETAIL and the GUI drew the shooting screen (P, 1250, ISO-A 200,
@@ -651,7 +661,8 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    plane q's palette by id 2 - q and the bit `0x10`; the TFT composite then shows the clock warning (an orange clock
    and Y/M/D on the dimmed background, 8 values, X) in the firmware's own palette, the geometry of the false-colour
    dump of layer 2's records. `test/test_vsc3.mjs` (21 checks) drives the three layers as the clock warning leaves
-   them. Which of OSD1 and OSD2 the chip draws on top is not read (the compositor keeps kind 2's order, OSD3 last; I).
+   them. Which of OSD1 and OSD2 the chip draws on top is not read (the compositor kept kind 2's order, OSD3 last; I;
+   since finding 96 it draws them by the GUI's order code, for E122's 3 OSD1, OSD3, OSD2 from the top, I).
 39. **E122's display sync** (2026-10-30, `src/fw/facts.mjs` displaySync, `src/lab/camapp.mjs` S-DISPSYNC). The
    one-value composite at E122's shooting screen state (finding 37) was no compositor question: after the open's two
    commits of empty planes (`0x50309dc5`, X) the commit was not called again, DMA12..DMA14 stayed unwritten, and the
@@ -787,8 +798,8 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    TFT_EXEC `0x6e`, `0x68`; LENS_COMMAND `0x34`, `0x31`; FCS_EXEC `0x1e`, none; PWR_EXEC `0x86`, `0x80` on E118 and
    E122, none on E120; X). Up to the stops below the applications post to one module queue, 104, which S-MODACK
    answers (X), and to none of these. The two readings differ on 13 of the 15 other bodies as well (E146's XTC_APP_EXEC
-   `0x77` by name, `0x76` read, X); that the name table's id is the queue's holds on E143 (X) and is I elsewhere. Next:
-   the module queues read from each build's API target table by a rule.
+   `0x77` by name, `0x76` read, X); that the name table's id is the queue's holds on E143 (X) and is I elsewhere. Next
+   (done, finding 99): the module queues read from each build's API target table by a rule.
 
 44. **E118's EVF waits for its serial transmitter** (2026-10-30). The trap 7 at `0x5006e002` was the display run's
    budget running out in the serial driver's polled send (`0x5006dfc3`): after its byte loop (`0x5006e24b`, which
@@ -938,7 +949,8 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    handlers `0x50547042` and `0x50547f09`, D), which the lab does not run: E143's own query finds the same rate 0 and
    logs `0x39000903` from its rate conversion, which E118 holds too (`0x50534891`, D). `src/fw/facts.mjs` movieRate
    reads the unchecked division (fact `card.movie_rate`: E118 `{fn 0x50535bf4, rate 0xa1c2fad8, error 0x9d05}`, null
-   on the other 17, X), and S-MOVRATE (`src/lab/camapp.mjs`) returns the function's own error for no struct (`0x9d05`)
+   on the other 17, X), and S-MOVRATE (`src/lab/camapp.mjs`; narrowed to the divide by finding 59 and retired on
+   2026-12-14 for A-CPU-DIV0) returns the function's own error for no struct (`0x9d05`)
    while the rate is 0, without the division; the query then answers its error, as E143's does. E118 then runs
    `bin/modelcheck.mjs`'s path on both panels (X): on the TFT start, S1, S2, PLAY `0x0608` SS_PLAY_SINGLE/ID_ST_DISP_SIMPLE,
    INFO `0x060b` ID_ST_DISP_DETAIL and PLAY back to `0x0108`, on the EVF start, S1 and S2 (and, in a play session,
@@ -1028,11 +1040,11 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    modelcheck's checked set, the three in PROBE_XFAIL with that one reason (E118's had been its one-value composite).
 
 57. **The family's INFO still information** (2026-10-31, `src/lab/camapp.mjs` S-PLAYSEQ, `src/fw/facts.mjs`
-   stillFields and realTimeGetter, `test/test_playinfo.mjs`; addresses E122's). INFO's `0x0`, `0mm` and
-   `0001.00.00 00:00` (finding 52) were no Exif read: api_play_Get_StillInfo_ExifData (`0x502e16b2`) is not called on
-   the lab's path (X: an observer, 0 calls). The family's OlyHfwOpePlyCom::getStillInfo (`0x506aae51`) is E143's
-   second branch alone, as its getNumber (finding 52): it sends the play module the synchronous request 3 (`mov
-   3,d0` `0x506aae93`; E143 with its mode word at 3, `0x50ace3d4`; the ids follow PlyCom's name table, 0
+   stillFields and realTimeGetter (the latter retired by finding 80), `test/test_playinfo.mjs`; addresses E122's).
+   INFO's `0x0`, `0mm` and `0001.00.00 00:00` (finding 52) were no Exif read: api_play_Get_StillInfo_ExifData
+   (`0x502e16b2`) is not called on the lab's path (X: an observer, 0 calls). The family's OlyHfwOpePlyCom::getStillInfo
+   (`0x506aae51`) is E143's second branch alone, as its getNumber (finding 52): it sends the play module the synchronous
+   request 3 (`mov 3,d0` `0x506aae93`; E143 with its mode word at 3, `0x50ace3d4`; the ids follow PlyCom's name table, 0
    startPlayService .. 3 getStillInfo .. 5 getNumber, D) and hands the response block to the converter E143's
    component branch uses (`0x506a9cc9`, E143's `0x50acc981`, paired by the port), which S-PLAYSEQ left unanswered:
    the converter read what getNumber's answer left in the shared block (+8 the file number 1, drawn as the year
@@ -1047,27 +1059,27 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    S-RECFILE's JPEG of the lab's frame (`src/lab/jpeg.mjs`, JFIF only; since finding 104 after the firmware's Exif
    header, S-RECHDR). Not native, then: S-PLAYSEQ answers request
    3 from the picture's own record, kept at its END_SHOOTING_PICTURE: the date the camera's clock gives (its getter
-   api_sctime_GET_REAL_TIME `0x502ee369` called natively, fact `clock.real_time`, read by the name its trace loads on
-   the family alone: E118 `0x502cb0db`, E120 `0x502be4d7`, X), the size of the JPEG on the card, the release's
-   exposure (S-PLAYCOMP's) and the focal length of the lens at the capture (S-LENS's zoom step, in tenths of a mm).
-   The layout is the converter's (D, E143's and E122's side by side): the date at +8 (u16 year, then month, day,
-   hour, minute, second bytes), the size at +16, the exposure time, f-number and bias rationals at +48, +56 and +72 on
-   both, but the focal length E143's u32 +148, E122's u32 +136, the ISO E143's u32 +100, E122's u16 +90; the rule
-   (fact `play.still`) reads the copies to the GUI record's +56 (focalLength, by the dump `0x50acd02d`) and +88 at the
-   port's place of the converter, or the first call after the getStillInfo wrapper's one call (X, the 18: E143,
-   E146, E147 148/100; the E118 family, E137, E142, E140, E145, E133, E130, E129 136/90; E144, E139, E125 144/98; E134
-   and E132 another form, null). An exploration with test values gave the units (X: the GUI drew 25 as `2.5mm`, ISO
-   200 at +90). The family's clock is not set in the lab: its getter answers its default with the status 10501, E122
-   2016-01-01 00:00:00, E118 and E120 2015-01-01 (X, at the start, S2 and INFO; which date the camera's recording
-   writes with that status is ?). INFO on the TFT then shows (X, the composite): E122 `2016.01.01 00:00`, `125`,
-   `25mm`, `1620x1080`, `100-0001`; E118 and E120 the same with `2015.01.01` (the size the lab's frame, 1620 x 1080;
-   25 mm S-EXPOSE's zoom step for the default scene); E118's EVF the same (X). E122's and E120's EVF PLAY stops at
-   the key's UI_IN group 5 with more than 300,000 stand-in calls (memset, OlyTaSS), with these answers and without
-   them (X), not read (finding 70 reads it). `test/test_playinfo.mjs` reads the GUI's record at the
-   converter's return on E122, E118 and E120 against the card's JPEG (decoded by `refs/jpeg.mjs`), the clock and the
-   lens (9 checks each), and on E143 that S-PLAYCOMP's answer is unchanged (5184 x 3888, no date, no focal length;
-   the picture's record since finding 80). The struct is cleared before each answer, so nothing of the answer before
-   stays in it (hle-gaps/4.8.md 4.8.47).
+   api_sctime_GET_REAL_TIME `0x502ee369` called natively, fact `clock.real_time` (retired by finding 80, which reads the
+   clock on every body), read by the name its trace loads on the family alone: E118 `0x502cb0db`, E120 `0x502be4d7`, X),
+   the size of the JPEG on the card, the release's exposure (S-PLAYCOMP's) and the focal length of the lens at the
+   capture (S-LENS's zoom step, in tenths of a mm). The layout is the converter's (D, E143's and E122's side by side):
+   the date at +8 (u16 year, then month, day, hour, minute, second bytes), the size at +16, the exposure time, f-number
+   and bias rationals at +48, +56 and +72 on both, but the focal length E143's u32 +148, E122's u32 +136, the ISO E143's
+   u32 +100, E122's u16 +90; the rule (fact `play.still`) reads the copies to the GUI record's +56 (focalLength, by the
+   dump `0x50acd02d`) and +88 at the port's place of the converter, or the first call after the getStillInfo wrapper's
+   one call (X, the 18: E143, E146, E147 148/100; the E118 family, E137, E142, E140, E145, E133, E130, E129 136/90;
+   E144, E139, E125 144/98; E134 and E132 another form, null here, read since finding 81). An exploration with test
+   values gave the units (X: the GUI drew 25 as `2.5mm`, ISO 200 at +90). The family's clock is not set in the lab: its
+   getter answers its default with the status 10501, E122 2016-01-01 00:00:00, E118 and E120 2015-01-01 (X, at the
+   start, S2 and INFO; which date the camera's recording writes with that status is ?). INFO on the TFT then shows (X,
+   the composite): E122 `2016.01.01 00:00`, `125`, `25mm`, `1620x1080`, `100-0001`; E118 and E120 the same with
+   `2015.01.01` (the size the lab's frame, 1620 x 1080; 25 mm S-EXPOSE's zoom step for the default scene); E118's EVF
+   the same (X). E122's and E120's EVF PLAY stops at the key's UI_IN group 5 with more than 300,000 stand-in calls
+   (memset, OlyTaSS), with these answers and without them (X), not read (finding 70 reads it). `test/test_playinfo.mjs`
+   reads the GUI's record at the converter's return on E122, E118 and E120 against the card's JPEG (decoded by
+   `refs/jpeg.mjs`), the clock and the lens (9 checks each), and on E143 that S-PLAYCOMP's answer is unchanged (5184 x
+   3888, no date, no focal length; the picture's record since finding 80). The struct is cleared before each answer, so
+   nothing of the answer before stays in it (hle-gaps/4.8.md 4.8.47).
 58. **The playback histogram and S-PLAYCOMP's ISO** (2026-10-31). INFO's histogram drew a bar on the family (X, before
    finding 57): getHistogram sends request 7 (E122 `0x506aaaa0`, E143's always) and copies the response's flag byte
    at +4 and the bins from +8 (and three more pairs at +1032/+1036, +2060/+2064, +3088/+3092; E143
@@ -1077,9 +1089,9 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    (X). (Since 2026-12-24 the answer is the shown file's own bins: hle-gaps/4.2.md 4.2.15.) E143's INFO sends request 7
    too (X), its block 0 there but for canMoveCurrent's +8 with two pictures. S-PLAYCOMP wrote the ISO of an S-SCENE
    capture at E143's u32 +100 on every body with component wrappers, where ten of them (the E144 family but E134 and
-   E132) read it at u16 +90 or +98 and E134's and E132's converters are of a form the rule does not read (finding 57):
-   it now writes it where the build's converter reads it, and none on E134 and E132 (logged). E143's, E146's and E147's
-   are unchanged (+100).
+   E132) read it at u16 +90 or +98 and E134's and E132's converters are of a form the rule does not read (finding 57;
+   read since finding 81): it now writes it where the build's converter reads it, and none on E134 and E132 (logged;
+   there too since finding 81). E143's, E146's and E147's are unchanged (+100).
 
 59. **The E118 family's movie recorder set-up runs at a movie take** (2026-10-31, `src/fw/facts.mjs` movieRate,
    `src/lab/camapp.mjs` S-MOVRATE; corrects finding 51, which took the set-up for one the lab skips). E118's frame rate
@@ -1192,13 +1204,13 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
      sleeps (`0x50030a0b(2)`) until the word `0x620c662c` is 1 or the d1 ms have passed on the us clock (E144
      `0x5018a924..0x5018a987`, D), called with 150 ms by the open (`0x50181ef8`), whose timeout logs `0x37005206`
      through `0x50041d51` (`0x50181f05..0x50181f18`, D); E120's touch INT wait's form (finding 54), the touch
-     controller's INT by that form and the 150 ms (I; its pin and callback on E144 are not read, ?). One read per
-     sleep: 150,001 reads and 300 s of lab time on the TFT of E144, E139, E134, E137, E142, E140, E125, E133 and
-     E130 (callers E144 `0x5018a969`, E139 `0x5018b521`, E142 `0x5016c71a`, E140 `0x5016c5e9`, E134 `0x5021827a`,
-     E137 `0x501771cb`, E125 `0x5022d50b`, E133 `0x501f8abc`, E130 `0x50207ce6`), and on the EVF a second wait of 40
-     ms after the first (E144: 190,002 reads, 380 s; E125 250,002 reads, 500 s). The E118 family's touch INT wait
-     was this kind before S-TPINTWAIT (finding 54). The E144 family's starts thus reached the play bring-up at 300.1
-     to 300.4 s of lab time on the TFT and 380.3 to 500.3 s on the EVF; modelcheck passed them so.
+     controller's INT by that form and the 150 ms (I; its pin, 120, and its callback on E144 are read in finding 74).
+     One read per sleep: 150,001 reads and 300 s of lab time on the TFT of E144, E139, E134, E137, E142, E140, E125,
+     E133 and E130 (callers E144 `0x5018a969`, E139 `0x5018b521`, E142 `0x5016c71a`, E140 `0x5016c5e9`, E134
+     `0x5021827a`, E137 `0x501771cb`, E125 `0x5022d50b`, E133 `0x501f8abc`, E130 `0x50207ce6`), and on the EVF a second
+     wait of 40 ms after the first (E144: 190,002 reads, 380 s; E125 250,002 reads, 500 s). The E118 family's touch INT
+     wait was this kind before S-TPINTWAIT (finding 54). The E144 family's starts thus reached the play bring-up at
+     300.1 to 300.4 s of lab time on the TFT and 380.3 to 500.3 s on the EVF; modelcheck passed them so.
    - *A busy wait inside one lab instant*, which takes as many reads either way: 25 us at the start's timer steps on
      every body (26 reads; E143 `0x50003a7e`, E144 `0x50003198`, E118 `0x50002e4d`), 210 us on the TG-5s' TFT
      (E129 `0x50051cb2` / `0x50051cba`), and E118's EVF serial loop at 32 ms (`0x5006f318` / `0x5006f320`, 147
@@ -1227,8 +1239,8 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    register and memory digests differ from 206.19 ms of lab time on, the first reads after the play bring-up, where
    A-USLAB had added the 69 reads made since the reset and every later one. playperf's digest is unchanged; check_irq
    I9 checks the new rule (mutant 30 still caught) and check_perf's P6 and P10b register digests change with the
-   same instruction counts. Next: the E144 family's wait could be read by its form for S-TPINTWAIT, as finding 54's
-   rule reads E120's and E122's.
+   same instruction counts. Next (done, finding 74): the E144 family's wait could be read by its form for S-TPINTWAIT,
+   as finding 54's rule reads E120's and E122's.
 65. **The OM-5 II (E148) and modelcheck's path** (2026-11-01). The updater's reply for E148 is not the PEN the probe
    expected: `model_name` "OM-5 Mark II", `file_name` `OLY_E_148_1100_0000_0000.BIN`, `up_date` 2026/10/28, 90,832,896
    bytes (D: `fw/E148_reply.xml`). Its main block is 23.7 MiB with two olycompress sections at 0x60021020 (7.5%), its
@@ -1239,17 +1251,17 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    117 overrides over (47 of them nulls) with 19 failing, 6 nulls gated by a fact and 2 addresses filled from E144's map
    (X: `emu/out/port/E148/port.json`). Its GUI is not E144's: the image holds `Menu_ListMenu_Tab_Menu_` and
    `Menu_Viewer` (D, a string read), and its ListMenu open reads the settings object's getter at vtable slot 8, not 12,
-   for the tab and the page memories 1909 and 1910 (0x50e77adb, 0x50e77afb, D), E147's ids. `src/fw/facts.mjs`
+   for the tab and the page memories 1909 and 1910 (0x50e56abb, 0x50e56adb, D), E147's ids. `src/fw/facts.mjs`
    menuMemory now tries the slot at 12 and at 8, the tab and the page at the same one; E143, E146 and E147 find their
    pairs as before and no other body finds one (X). The port translates 900 addresses, leaves 49 unmapped and 7
    collisions (X). `bin/modelcheck.mjs E148` passes on the TFT and the EVF (start 0x0108, S1, S2, PLAY, INFO, PLAY; the
    count at 186,3,228,29 on the TFT and 282,5,350,48 on the EVF) and its card is native: an 8 GiB SDHC card, FAT32
    "OM SYSTEM" at sector 8192 in 32 KiB clusters, formatted, 826 shots counted and one file read back (X). The menu does
-   not come up: nav's bring-up reads an address the map cannot place (0x62b3e364, a text module's data, `src/lab/text.mjs`
-   check_init) and 18 of the lab's menu addresses are unmapped, the bar the E144 family's own menu trials stop at (X:
-   `bin/nav.mjs --model E144` stops at its GUI buffer tables), so E148 is at the family's: the shooting path and
-   playback, not the menu. Pinned in `BLOBS.sha256` with its five unpacked blocks. (Since 2026-11-02 its menu runs
-   in a play session, findings 66 to 68.)
+   not come up (in nav it does since finding 160): nav's bring-up reads an address the map cannot place (0x62b3e364, a
+   text module's data, `src/lab/text.mjs` check_init) and 18 of the lab's menu addresses are unmapped, the bar the E144
+   family's own menu trials stop at (X: `bin/nav.mjs --model E144` stops at its GUI buffer tables), so E148 is at the
+   family's: the shooting path and playback, not the menu. Pinned in `BLOBS.sha256` with its five unpacked blocks.
+   (Since 2026-11-02 its menu runs in a play session, findings 66 to 68.)
 66. **The E144 family's menus in a play session, and the OSD planes' stacking** (2026-11-02; X: a play session per
    body on the TFT, MENU, RIGHT, DOWN, OK, MENU, MENU from the shooting screen, with frames). Before (the lab of
    2026-11-01): E139's and E134's MENU opened the camera's Shooting Menu 1 with its rows, its sub-screens and MENU back
@@ -1261,14 +1273,16 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    kind-2 commit takes each OSD plane's address from a word of the display record: E139's OSD1 from word 2
    (`0x501889f9`), E144's from word 0 (`0x50187e33`), so E144's OSD1 shows GUI layer 2 and its OSD3 layer 0 (D; X: the
    registers at the shooting screen), and the lab drew OSD3 on top, where E144's menu background (layer 0, an opaque
-   fill over rows 50..431) covered the rows (layer 1). The OSD-plane open writes the word at `+0x1a4` (OSD1 in E144's
+   fill over rows 50..431) covered the rows (layer 1; corrected by finding 96: the fill is layer 1's, in OSD2, the rows'
+   text layer 2's, in OSD1, and layer 0 is transparent). The OSD-plane open writes the word at `+0x1a4` (OSD1 in E144's
    name table) 2 on E144 (`0x50022fbf`) and 3 on E139 (`0x500230f2`), a setter (`0x501872ac`) replacing its low nibble
    from the device's record (D); on the 16 bodies of kinds 2 and 3 it is 3 with layer 0 in OSD1 but on E144 and E148,
    which write 2 and put layer 0 in OSD3 (X). The compositor now stacks the OSD planes by it: 3, OSD1 at the bottom;
    2, OSD3 at the bottom (I: on both GUI layer 0 is then at the bottom, which the menus need; the chip's definition
-   of the word is not read); another value is refused, and kind 3 takes 3 only (`emu/src/dev/vsccompose2.mjs`,
-   `docs/om1-vsc-spec.md` section 12). E144's and E148's menus show their rows, and their shooting screens and
-   modelcheck's path are unchanged (X).
+   of the word is not read; corrected by finding 96: the word is the GUI's order code, 0 to 5 on both kinds, and GUI
+   layer 1, in OSD2, is at the bottom for 3 and for 2); another value was refused, and kind 3 took 3 only (since finding
+   96 both take the codes 0 to 5; `emu/src/dev/vsccompose2.mjs`, `docs/om1-vsc-spec.md` section 12). E144's and E148's
+   menus show their rows, and their shooting screens and modelcheck's path are unchanged (X).
 67. **The menu open's event sets are coalesced, not a storm** (2026-11-02). On E137, E142, E140, E125, E130, E133,
    E122, E118 and E120 MENU stopped with "event storm: more than 810 GESetEvent calls" at the press (GUI state
    `0x1101`). Without the guard the press settles and the menu opens (X, E142: 1128 sets, 145 messages taken): the
@@ -1293,15 +1307,18 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    sleeping in OlyTaSS (X; why is ?, their TFTs and E118's EVF open the menu); on E146 and E147 the menu's EVF
    composite has the dimmed plane at PLANC `0xb2`, which E143's compositor refuses, as in their EVF playback. (With
    the kind-3 VSC's line compare, finding 70, E122's and E120's EVF run MENU, DOWN and MENU too; modelcheck no longer
-   expects them to fail, X.)
-   `bin/modelcheck.mjs` now takes MENU, DOWN and MENU after the path (on the EVF after S2), judged by what each
-   changes: MENU leaves the shooting screen's state with the frame changed, DOWN keeps the menu's state with the frame
-   changed, MENU brings the shooting state back (the menus' states are unnamed on most builds: the E144 family's
-   SS_MENU parent lies past the 12 parents the lab names, finding 17); the four EVF failures above are expected
-   strictly (MENU_EVF_XFAIL). Open: `bin/nav.mjs --model E144` still stops at its own GUI bring-up's checks, which are
-   E143's shape (`emu/src/lab/text.mjs` check_init: the GUI buffer tables hold E143's record pairs where E144's banks
-   hold four records a kind, the icon table and its word 1 point elsewhere than the resource blob's words, and four
-   tasks start, `0x500216a0`, `0x50d36d1c`, `0x50e15cb6` and `0x508396e7`, where the check names three); a play session, where the application creates the GUI (H-GUIBYAPP), does not run
+   expects them to fail, X. E146's and E147's EVF menu is drawn since their default is control camapp 3, on
+   A-EVFLEVEL-1, `docs/hle-gaps/4.1.md` 4.1.43.) `bin/modelcheck.mjs` now takes MENU, DOWN and MENU after the path (on
+   the EVF after S2), judged by what each changes: MENU leaves the shooting screen's state with the frame changed, DOWN
+   keeps the menu's state with the frame changed, MENU brings the shooting state back (the menus' states are unnamed on
+   most builds: the E144 family's SS_MENU parent lies past the 12 parents the lab names, finding 17); the four EVF
+   failures above are expected strictly (MENU_EVF_XFAIL; empty now: E122 and E120 since finding 70, E146 and E147 since
+   their default is control camapp 3, on the assumption A-EVFLEVEL-1, `docs/hle-gaps/4.1.md` 4.1.43). Open (closed by
+   findings 160, 162 and 163: nav runs on all 19 bodies): `bin/nav.mjs --model E144` still stops at its own GUI
+   bring-up's checks, which are E143's shape (`emu/src/lab/text.mjs` check_init: the GUI buffer tables hold E143's
+   record pairs where E144's banks hold four records a kind, the icon table and its word 1 point elsewhere than the
+   resource blob's words, and four tasks start, `0x500216a0`, `0x50d36d1c`, `0x50e15cb6` and `0x508396e7`, where the
+   check names three); a play session, where the application creates the GUI (H-GUIBYAPP), does not run
    them. E144's port leaves 25 of the lab's menu-module addresses unmapped: 10 of E143's ListMenu decode tables
    (`emu/src/lab/menudata.mjs`, read where `menu.list_menu`) and 15 in `emu/src/lab/menu.mjs`, the store init's SCPU
    request, waits and replies (used where `scpu.backup`), the NAND post and a dropped send's site; the sessions above
@@ -1325,13 +1342,13 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    information and draws it (X). The HLS shooting reactive posts 258 for the notification 1366 (E143: its handler
    `0x50af4a63` in the table `0x60dfec00`, key 943; the notification's builder `0x50af2daf`, which CapThr_ThroughImage
    calls at `0x50bd2488` and CmpSqp_SequencePartsBase at `0x50c87ef1` and `0x50cacf6b`, the files their allocations
-   name, D): the through image's restart (I, by the names; when the camera's comes after the rec view is ?). The lab
-   never posted it. S-RELSEQ now posts it with END_RECVIEW (fact `cbs` gains the name: 258 on all 19 builds, X, the
-   rule). The TFT 0.7 s after the rec view, before -> after (values in the frame, X): E118 1 -> 18, E120 1 -> 19, E122
-   1 -> 16, E142 1 -> 20, E140 1 -> 20, E130 1 -> 21, E133 1 -> 20, E145 1 -> 17, E129 1 -> 16, E132 1 -> 15; E143,
-   E144, E139, E134, E137, E125 and E148, whose GUIs come back at END_RECVIEW already, keep their frames pixel for
-   pixel (E143's application asks the count twice more). The family's EVFs show the shooting screen
-   again too (10, 11 and 8 values on E118, E120 and E122, X). The count item asks the query at that redraw
+   name, D; a fourth call is at `0x50bd4fc5`, D): the through image's restart (I, by the names; when the camera's comes
+   after the rec view is ?). The lab never posted it. S-RELSEQ now posts it with END_RECVIEW (fact `cbs` gains the name:
+   258 on all 19 builds, X, the rule). The TFT 0.7 s after the rec view, before -> after (values in the frame, X): E118
+   1 -> 18, E120 1 -> 19, E122 1 -> 16, E142 1 -> 20, E140 1 -> 20, E130 1 -> 21, E133 1 -> 20, E145 1 -> 17, E129 1 ->
+   16, E132 1 -> 15; E143, E144, E139, E134, E137, E125 and E148, whose GUIs come back at END_RECVIEW already, keep
+   their frames pixel for pixel (E143's application asks the count twice more). The family's EVFs show the shooting
+   screen again too (10, 11 and 8 values on E118, E120 and E122, X). The count item asks the query at that redraw
    (twice, X), and the firmware's count after the picture is the one before it (E118 and E120 2116, E122 1470, X: the
    query called after S2): how it rounds the card's free space is not read. `bin/modelcheck.mjs` now requires a frame
    of more than one value after S2 on every body and panel.
@@ -1358,11 +1375,13 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    bytes, then the lock, the camera's clock read (`0x5012b7cd`), the DCF open (FILECLBK code `0x32`), the cluster
    reservation (`0xf1`), the chain write (`0x54`), the directory entry (`0x66`), the registration (`0x33`), the cancel
    on an error (`0x36`) and the unlock (D). The rule finds it by the three allocations and reads the calls after them:
-   one on E143, E146, E147, E144 and E148, none on the other 13 images (X, a byte scan); its clock reads are E146
-   `0x5012bafe`, E147 `0x50135923`, E144 `0x500f024e`, E148 `0x500f0271`, and the open's, the entry's and the
-   registration's builders each send their code once (E144's and E148's after an `exth d0`, E144 `0x50400745`; X).
-   E143's rec_file functions call the same builders (`0x5053f591`, `0x505408b5`, `0x50540950`, `0x5053f875`); the
-   older 13 bodies' recording modules are not read, and S-RECFILE writes through fileif there.
+   one on E143, E146, E147, E144 and E148, none on the other 14 images (X, a byte scan of this form alone: eleven of
+   them hold the recorder with a block of 96 bytes where this has 100, the E118 family has neither; finding 122); its
+   clock reads are E146 `0x5012bafe`, E147 `0x50135923`, E144 `0x500f024e`, E148 `0x500f0271`, and the open's, the
+   entry's and the registration's builders each send their code once (E144's and E148's after an `exth d0`, E144
+   `0x50400745`; X). E143's rec_file functions call the same builders (`0x5053f591`, `0x505408b5`, `0x50540950`,
+   `0x5053f875`); the other 14 bodies' recording modules are not read here (finding 122), and S-RECFILE writes through
+   fileif there.
 
 72. **The DCF database's counts** (2026-11-02, `src/fw/facts.mjs` dcfCounts). The media API's image count
    (`0x503feea4`) reads a table of 52 bytes a slot through `0x502d1799` (+4 + 4 x type for types 1..8, +40 type 255,
@@ -1385,7 +1404,7 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    whose drivers have no panel to open), and E144's `mov d1,a3; mov d0,d2; clr d0; mov d0,(4,sp); mov <pin>,d0; call
    <enable>; cmp 1,d2; bne; clr d0; mov d0,(W)`, which enables the pin's interrupt first (E144 `0x5018a924`, W
    `0x620c662c`, pin 120; E148, E137, E142, E140 pin 120, E139 and E134 pin 88). On E144 the pin's callback
-   (`0x5018b191`, attached to pin 120 by the driver's init `0x5018a7e7` at `0x5018a809`) stores 1 in W while the word
+   (`0x5018b191`, attached to pin 120 by the driver's init `0x5018a7e7` at `0x5018a814`) stores 1 in W while the word
    after it (`0x620c6630`) is 0 and otherwise disables the pin and sets bit 1 of the touch task's flag (D), as E120's
    does for pin 30. One wait on each of those 16 bodies, none on the E143 family, E145 and E118 (inline, finding 54)
    (X, a byte scan of each expanded image). The device open calls it with 150 ms (E144 `0x50181efb`, E125 `0x5022a568`,
@@ -1557,7 +1576,8 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    session (X, `test/test_storage.mjs`). E144 and E148 hold the trace table, the traced functions and the dump (with
    E143's packet form), but their REC_FILE (E144 task 31) blocks in a receive wrapper with no flag, their EXIF init
    has no cache flush and its template is 31700 bytes, and the date set has another form (D; E143's two picks are
-   not found, not read further): they keep S-RECFILE's DCF steps.
+   not found, not read further): they keep S-RECFILE's DCF steps (until findings 118 to 121, which run their REC_FILE
+   natively).
 84. **The touch panel's open by its form, and the gesture mask's word** (2026-11-10, `src/fw/facts.mjs` touchOpen,
    touchMask). The family's touch stayed off for its open alone: HFW's callback and its status sites were placed (X: the
    PORTS of master `8a826db`; D on E122, whose HFW touch init `0x5073a8a7` loads the callback `0x5073a9b7` and passes it
@@ -1940,25 +1960,27 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    main block, X); the clock set through the clock setting, the clock read gives it to the time record and the format
    `2026:11:08 12:34:56`. The EXIF set called natively on the copied block divides by zero (`div` at `0x50212ef5`, by a
    halfword read through a pointer on the stack, in TAKE's state; X), as E143's does (hle-gaps/4.8.md 4.8.10), so the lab
-   formats the dates as it does and the exposure fields stay the template's.
+   formats the dates as it does and the exposure fields stay the template's. (Since 2026-12-27, finding 211: the divisor
+   is the row count of IMG_PRECON's white-balance preset table; with that task's init run (H-RECPRECON) the set and
+   TAKE's own fills run natively on the three bodies.)
 104. **S2's file carries the firmware's Exif on the family** (2026-11-10, X: `test/test_storage.mjs` per body, 29 of 29
-   checks on each; `src/lab/recheader.mjs`, `src/fw/models.mjs` exif_native). At the first picture H-EXIFINIT runs the
-   EXIF module's init natively; at each picture S-EXIFPRM gives the shot's block (the template copied, the clock read
-   and the dates formatted natively; no crop area or zoom ratio set, the header maker dividing by none of the block's
-   zeros, X) and S-RECHDR the packet rec_jpeg_exec would hand its header maker (Mode 4097, pExifParam, Addr a lab buffer
-   holding the lab's stream without its APP0 at +41984, the rest 0, I) and runs rec_jpeg_make_header natively; S-RECFILE
-   writes the buffer's 41984 bytes and the stream as the file, through fileif as before. The file
-   (`C:\DCIM\100OLYMP\P1010001.JPG`, its size 41984 plus the stream's): SOI, APP1 Exif of 41982 bytes, then the stream's
-   tables at 41986 (its SOI as APP1's last 2 bytes, which the header maker leaves, X, where E143's XMP overwrites
-   it); refs/exif.mjs reads IFD0's Make and Model as in finding 103 (exiftool 13.55 reads the same on E122, X in
-   review, with 8 warnings: 4 undefined values, the dates' odd offsets, zero thumbnail and preview lengths),
-   ImageDescription 'OLYMPUS DIGITAL CAMERA', Software 'Version 0.0' (the release since 2026-12-24, from the .BIN's
-   block tail, docs/hle-gaps/4.7.md 4.7.58), DateTime, DateTimeOriginal and CreateDate the clock's, Exif version `0230`,
-   FlashPix `0100`, the maker notes 'OLYMPUS' (14072 bytes on E122, 13924 on E118, 13832 on E120), IFD1 with its
-   thumbnail slot of length 0; ExposureTime 0/100, FNumber 0/10, ISO 0, FocalLength 0/10 and PixelXDimension 0, the
-   template's, as the EXIF set does not run. (Since 2026-12-23 the first four are the plan's and the lens's, finding
-   175.) The file decodes (refs/jpeg.mjs) to the capture's block means. The header maker's return value is not used (d0
-   0 on E122, 0x1c on E118 and E120: not a status, I).
+   checks on each; `src/lab/recheader.mjs`, `src/fw/models.mjs` exif_native, both gone since finding 146, rec_native in
+   the latter's place). At the first picture H-EXIFINIT runs the EXIF module's init natively; at each picture S-EXIFPRM
+   gives the shot's block (the template copied, the clock read and the dates formatted natively; no crop area or zoom
+   ratio set, the header maker dividing by none of the block's zeros, X) and S-RECHDR the packet rec_jpeg_exec would
+   hand its header maker (Mode 4097, pExifParam, Addr a lab buffer holding the lab's stream without its APP0 at +41984,
+   the rest 0, I) and runs rec_jpeg_make_header natively; S-RECFILE writes the buffer's 41984 bytes and the stream as
+   the file, through fileif as before. The file (`C:\DCIM\100OLYMP\P1010001.JPG`, its size 41984 plus the stream's):
+   SOI, APP1 Exif of 41982 bytes, then the stream's tables at 41986 (its SOI as APP1's last 2 bytes, which the header
+   maker leaves, X, where E143's XMP overwrites it); refs/exif.mjs reads IFD0's Make and Model as in finding 103
+   (exiftool 13.55 reads the same on E122, X in review, with 8 warnings: 4 undefined values, the dates' odd offsets,
+   zero thumbnail and preview lengths), ImageDescription 'OLYMPUS DIGITAL CAMERA', Software 'Version 0.0' (the release
+   since 2026-12-24, from the .BIN's block tail, docs/hle-gaps/4.7.md 4.7.58), DateTime, DateTimeOriginal and CreateDate
+   the clock's, Exif version `0230`, FlashPix `0100`, the maker notes 'OLYMPUS' (14072 bytes on E122, 13924 on E118,
+   13832 on E120), IFD1 with its thumbnail slot of length 0; ExposureTime 0/100, FNumber 0/10, ISO 0, FocalLength 0/10
+   and PixelXDimension 0, the template's, as the EXIF set does not run. (Since 2026-12-23 the first four are the plan's
+   and the lens's, finding 175.) The file decodes (refs/jpeg.mjs) to the capture's block means. The header maker's
+   return value is not used (d0 0 on E122, 0x1c on E118 and E120: not a status, I).
 105. **The family's DCF steps are not run** (2026-11-10, D on E122 unless tagged; "as on E144" does not carry).
    REC_FILE's rec_file_record (`0x50510091`) makes the five requests in its own builders, at the port's places of E143's
    but the registration's: the open (`0x505162f8`, its block +2 drive, +4 `xxxOLYMP`, +16 the stamp, the fnode back at
@@ -2003,7 +2025,7 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    (`0x0000801f`), 14 bodies with the family's three; OK opened nothing on E147, E144, E139, E134 and E148 (X). The
    candidates: (a) S-PLAYSEQ's finish of OK's request 286 (PlaySelect's single mode with a sub-area, its trace "pSubArea
    [TL:%d,%d].." at E143 `0x50b6e60a`, finished by its callback `0x50b6ea5c` as CBC_PLAY_SELECT / CBS_READY_SINGLE_MODE,
-   50 / 67, D; the names from the {value, name} tables at `0x50dad1e0` and `0x50daec00`, D) bringing too little: ruled
+   50 / 67, D; the names from the {value, name} tables at `0x60dce0cc` and `0x60dcfb68`, D) bringing too little: ruled
    out, the post reaches the GUI, which moves from ID_ST_DRAWING to the wizard state and runs the state's entry handler
    (E143 `0x5121745e`) to its end (X: a call trace of OK); (b) the lab's PLAY coming before a screen the camera would
    have made by then: ruled out, the same trace shows the handler asking for no screen at all; (c) an answer the
@@ -2013,21 +2035,23 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    E122 `0x50cf6ccd`; its three stores of the screen factory's result are finding 94's three writers); the kind was
    65535 (X), the context's reset value (`0x51257aa4`), so no screen was asked for, the screen change never ran (X) and
    W stayed 0. OK sets the kind in `0x510dbb29` from OlyApiPlayCommon's getImageType (its log at `0x6133146f`) through
-   the table `0x51311894` of {type, handler}: 0xf00, 0x200, 0x100 and 0x400 to the kind 6 or 12, 0x10 to 11 or 13, 1 to
+   the table `0x613328b4` of {type, handler}: 0xf00, 0x200, 0x100 and 0x400 to the kind 6 or 12, 0x10 to 11 or 13, 1 to
    8 or 13, 4 to 7 or 13, 5 to 9 or 13, 8 and 9 to 10 or 13, 0xff as 1; 0 sets none (D; the same table on E122
    `0x60ddb940`, E118, E120 and E130, X). S-PLAYCOMP answered the component's get_img_type 0 and S-PLAYSEQ left the
    family's synchronous request 2 unanswered (its response's u16 +0, read at E122 `0x506aac2f`, D), so the type was 0: a
    lab defect, a stand-in's answer missing while that screen comes up. The value: E143's
    Cmp_PlayComponentBase::get_img_type (`0x50c465c5`) maps the media API's file type of the picture (`0x5040184d`, from
-   the DCF fnode's kind at +88) through its table (`0x50e73228`): file type 1 to 1, 2 to 2, 3 to 4, 4 to 0xf00, 5 to 5,
+   the DCF fnode's kind at +88) through its table (`0x60e94248`): file type 1 to 1, 2 to 2, 3 to 4, 4 to 0xf00, 5 to 5,
    8 to 9, 9 to 8, 10 to 0x400, 14 to 0x10, the rest to 0 (D; E130's the same instructions, `0x5086004c`, X); the lab's
    pictures are the DCF database's file type 1 (X: S-CARD's image count is the count of type 1), so their type is 1. The
    family's play module's own mapping is not read (?); its GUI's table being E143's, 1 is taken there too (I), and it
    opens the same "JPEG" wizard (X). S-PLAYCOMP's get_img_type and S-PLAYSEQ's getImageType now answer 1 for a picture
    shown, 0 for none. After it (X): on the 14 bodies OK draws the wizard (E143 "JPEG" with one item, Rating; the
    family's "JPEG" with one item and Back / Set; why the other items, Erase among them, are not offered is not read, ?)
-   and PLAY returns to the shooting screen; E147, E144, E139, E134 and E148 still open nothing at OK (why, ?). E143's
-   and E146's playback frames are unchanged (their PLAY does not ask the type, X).
+   and PLAY returns to the shooting screen; E147, E144, E139, E134 and E148 still opened nothing at OK, until
+   2026-11-22: each held type-2 UI_IN keys pressed from the start (`0x120b` on all five), which the idle image now
+   releases (`src/lab/play.mjs` TYPE2_KEYS, hle-gaps/4.7.md 4.7.8; with the key held again OK opens nothing, X on E147
+   and E144). E143's and E146's playback frames are unchanged (their PLAY does not ask the type, X).
 109. **The family's requests that read the response's first word** (2026-11-10, `src/lab/camapp.mjs` SYNC_ZERO; D on
    E122, the same request ids at E118 `0x506b9dd7`, `0x506b9df9`, `0x506b9c68`, `0x506b9cb1` and E120 `0x506669c6`,
    `0x506669e8`, `0x50666857`, `0x506668a0`). The family's GUI asks PlyCom, at PLAY, request 303 (u32 +0; isProtect by
@@ -2065,7 +2089,7 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    (Cmp_PlayComponentBase::state_erase_current, CmpPls_PlaySingleComponent::erase_current_start_enter,
    app_play_idle_erase, which calls app_select_execute `0x50c33967` with `0x02000089`; by their traces), and the file
    module's DCF edit names its object deletes DCFED_OBJ_DEL, DCFED_OBJ_DEL_OPT and DCFED_OBJ_DEL_PART (strings at
-   `0x509f345a..`); which request the component sends for it, with which block and to which queue, and how the
+   `0x60a1447a..`); which request the component sends for it, with which block and to which queue, and how the
    database's count follows, is not read (?). The request 21 finding 94 saw E130's Delete, UP and OK send and S-PLAYSEQ
    finish with result 0, then request 8 and the picture kept, was eraseCurrent's (X: the execute called from
    `0x50793b05`): the silent success S-PLAYSEQ's text and finding 94 foresaw for 301 had already happened there.
@@ -2090,17 +2114,17 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    the two is 1; the lab reads the property as 0 (X). Who sets 3238 on the camera is not read (?). The family's Delete
    reaches its GUI (X: it asks 306 and 303 at the press), so finding 94's "the family's [code] is not read" does not
    hold: the player sends the code the family's own UI_IN tables give the key (`src/lab/play.mjs` apply_uiin_layout, X);
-   what keeps the dialog shut there is not read (?).
+   what keeps the dialog shut there is not read (?; it opens since the family's REC_FILE runs natively, finding 138).
    (2026-11-11, corrected by finding 138: 3238 is the erase mode's row in the restriction table, and on E143 the
    lab's media status, NO_MOUNT, restricted it; with the status OK E146, E147, E144, E148, E139, E134, E137 and E125
    open the dialog too.)
 112. **Coverage of the wizard and of the erase's refusal** (2026-11-10, `test/test_playinfo.mjs`). Between LEFT and
-   INFO: OK (the wizard's state and a changed frame, or on OK_OPENS_NOTHING's five bodies the state and the frame kept,
-   held strictly), PLAY (the shooting screen) and PLAY again (the newest picture with PLAY's frame); at the end, on
-   ERASE_DIALOG's four bodies, Delete (the dialog's state), UP, OK (the refusal of request 21) and both files on the
-   card. X: 17 checks pass on twelve bodies, 18 on the family, 20 on E142, E140, E130 and E133, 338 in all; with the
-   camapp.mjs before these findings the new steps stop E122, E130 and E143 at PLAY in the wizard. (2026-11-11:
-   finding 142 has the erase's coverage.)
+   INFO: OK (the wizard's state and a changed frame, or on OK_OPENS_NOTHING's bodies (five then, none since 2026-11-22,
+   finding 108) the state and the frame kept, held strictly), PLAY (the shooting screen) and PLAY again (the newest
+   picture with PLAY's frame); at the end, on ERASE_DIALOG's four bodies, Delete (the dialog's state), UP, OK (the
+   refusal of request 21) and both files on the card. X: 17 checks pass on twelve bodies, 18 on the family, 20 on E142,
+   E140, E130 and E133, 338 in all; with the camapp.mjs before these findings the new steps stop E122, E130 and E143 at
+   PLAY in the wizard. (2026-11-11: finding 142 has the erase's coverage.)
 113. **What the application does with touch on the EVF** (2026-11-10, D on E122 and E144 unless tagged; the camera
    application's touch module, SubAppMdlTouchPanel, by its traces). Its action (`actionTouchPanel`, E122 `0x50b80365`)
    and its display change (`DispalyChangeTouchPanel`, `0x50b80b53`, called at `0x50b75eb1`) read the display state
@@ -2218,12 +2242,12 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    `0x620eb760`) flushes no cache; TAKE's copy (`0x5030b3b9`) copies 31700 bytes; the EXIF set's date formatting
    (`0x5030dc6a`) takes the time record at +28508 with the format `0x4200` into DateTimeOriginal +4089, copied to
    CreateDate +4109 and DateTime +1364, in a 16-bit form of E143's add; E137 and E125 add the time to a3, E142, E140
-   and E130 to d0 kept at (12,sp) (`0x502fcdfe`, `0x502e26c3`; X, a scan of the three forms: one hit per image). By
-   body (X, the rule): the template 31708 bytes on E148, 29068 on E139 and E134, 27928 on E137, 27620 on E125, 27332
-   on E142, 26956 on E140; the time record +28516, +25868, +25868, +24728, +23984, +23832, +23824; DateTimeOriginal
-   +4089 on E148, +1785 on the six others (CreateDate +1805); DigitalZoomRatio +4224 on E144 and E148, +1920, and
-   +1900 on E125; Make +1480 and Model +1504 on all; the crop areas E148 +31558 / +31566, E139 and E134 +28910 /
-   +28918, E137 +27778 / +27786, E125 +27462 / +27470, E142 +27180 and E140 +26804 (no RAW header's area: their
+   and E130 to d0 kept at (12,sp) (E137 `0x502fcdfe`, E142 `0x502e26c3`; X, a scan of the three forms: one hit per
+   image). By body (X, the rule): the template 31708 bytes on E148, 29068 on E139 and E134, 27928 on E137, 27620 on
+   E125, 27332 on E142, 26956 on E140; the time record +28516, +25868, +25868, +24728, +23984, +23832, +23824;
+   DateTimeOriginal +4089 on E148, +1785 on the six others (CreateDate +1805); DigitalZoomRatio +4224 on E144 and E148,
+   +1920, and +1900 on E125; Make +1480 and Model +1504 on all; the crop areas E148 +31558 / +31566, E139 and E134
+   +28910 / +28918, E137 +27778 / +27786, E125 +27462 / +27470, E142 +27180 and E140 +26804 (no RAW header's area: their
    rec_raw_make_header holds no such divide).
 120. **The family's file contexts and the camera's clock, by form** (2026-11-10; D unless tagged). E144's
    rec_file_record fills one file context of E143's 92-byte layout (`0x62127124`, `0x503f6041..0x503f60b6`: +8 the
@@ -2261,15 +2285,15 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
 122. **A correction to finding 71, and REC's trace table** (2026-11-10). Finding 71's recorder is one form of two: the
    whole-file recorder with blocks of 64, 96 and 116 bytes (the second the directory entry's) is on E139, E134, E137,
    E125, E142, E140, E130, E145, E133, E129 and E132 (X, a scan; E139 `0x515be1ab`, its clock read `0x500f0d89` and
-   builders `0x503fede6` ..), none on the E118 family, so "none on the other 13" holds for the 100-byte form only.
-   E139's builders are E144's instruction for instruction (D, but for data addresses and the folder name's `LYMP`)
-   except the entry's block, which lacks E144's word at +28: the stamps at +28 and +32, the first cluster +36, the
-   attribute +42, the folder's entry place +80 (`0x503ff344` against `0x50400556`, the place's copy `0x5062a1bc` against
-   `0x506682e2`); E134's, E137's and E125's are E139's but for their error traces' line numbers (X, a diff); those of
-   E142, E140, E130, E145, E133, E129 and E132 differ (not read). The rule `recorder` keeps the 100-byte form, so
-   S-RECFILE's DCF steps are not extended to them. REC's trace table is on all 19 images (X); recFile's read of it,
-   which wants a NUL before its head string, misses E134's, E137's and E125's, where a word precedes it (E134
-   `0x6055d190`), and recFileQueue reads it there.
+   builders `0x503fede6` ..), none on the E118 family, so finding 71's "none on the other 14 images" holds for the
+   100-byte form only. E139's builders are E144's instruction for instruction (D, but for data addresses and the folder
+   name's `LYMP`) except the entry's block, which lacks E144's word at +28: the stamps at +28 and +32, the first cluster
+   +36, the attribute +42, the folder's entry place +80 (`0x503ff344` against `0x50400556`, the place's copy
+   `0x5062a1bc` against `0x506682e2`); E134's, E137's and E125's are E139's but for their error traces' line numbers (X,
+   a diff); those of E142, E140, E130, E145, E133, E129 and E132 differ (not read). The rule `recorder` keeps the
+   100-byte form, so S-RECFILE's DCF steps are not extended to them. REC's trace table is on all 19 images (X);
+   recFile's read of it, which wants a NUL before its head string, misses E134's, E137's and E125's, where a word
+   precedes it (E134 `0x6055d190`), and recFileQueue reads it there.
 123. **What is left of the family's REC** (2026-11-10; D unless tagged). E130, E145, E133, E129 and E132: REC_FILE's
    task inlines its start and finish processes (E130 `0x503d9350`, both traces in its loop, `0x503d9382` and
    `0x503d942f`), and E130 holds no "pExifParam " dump string (X); they keep S-RECFILE through fileif (no rec_native,
@@ -2598,11 +2622,12 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    (playback's trace with and without it differs in the irq rows' instruction counts, the stops, the final instruction
    count and the digests alone, X); which reads of the status they are, on screens without the erase mode, is not traced
    (?). Re-recorded with this reason (finding 142). Open: at a card out and in at run time (`src/lab/media.mjs` S-MEDIA,
-   which sets the mount state through the firmware's setter) the status stays OK. Open too, older than this finding:
-   the same layout moves S-CARD's second mount-state word (E143 `0x60360c08`, the mount setter's media 1 and 8,
-   `0x50aca6b1`), which the port places on the medium 32's word, not medium 1's, on the ten bodies whose mount setter
-   takes 4, 1 and 32: E142, E140, E130, E145, E133, E129, E132, E122, E118 and E120 (D, E130 `0x506ff7ab`: 1
-   `0x62399b30`, 32 `0x62399b3c`, the port's `0x62399b3c`; X, a scan of the 19); not changed here.
+   which sets the mount state through the firmware's setter) the status stayed OK (closed 2026-11-14: S-MEDIA writes
+   NOT_PRESENT at a removal, NO_MOUNT at an insertion and OK after the mount, hle-gaps/4.8.md 4.8.3). Open too, older
+   than this finding: the same layout moves S-CARD's second mount-state word (E143 `0x60360c08`, the mount setter's
+   media 1 and 8, `0x50aca6b1`), which the port places on the medium 32's word, not medium 1's, on the ten bodies whose
+   mount setter takes 4, 1 and 32: E142, E140, E130, E145, E133, E129, E132, E122, E118 and E120 (D, E130 `0x506ff7ab`:
+   1 `0x62399b30`, 32 `0x62399b3c`, the port's `0x62399b3c`; X, a scan of the 19); not changed here.
 139. **The erase performed natively (H-OBJDEL)** (2026-11-11, `src/lab/camapp.mjs` S-PLAYSEQ's play_erase, H-OBJDEL;
    `src/lab/storage.mjs` api_request). S-PLAYSEQ takes eraseCurrent (21) at its execute and, where it runs natively
    (finding 140), performs it after the step, before its finish: from the lab's task it makes the component's calls in
@@ -2710,11 +2735,12 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    open: the other erase requests' component paths (PlyCom::erase 301 by
    name, PlaySelect's 510, the light box's 395 and 396, the index playback's 497, the single frame's erase all 23,
    PlayRecord's 265; refused); the menu's All Erase (the media control's command, DCFED_ALL_DELETE `0x25`, not driven,
-   finding 129); a RAW + JPEG object's part (OBJ_DEL_PART, by the setting 139) and an album picture (100 to 165), which
-   the lab's pictures are not; how the component's `0xf000003a` reaches the GUI; the media status at a card out and in
-   at run time (finding 138); S-CARD's second mount-state word on ten bodies (finding 138); why the E118 family's
-   Delete opens no dialog (?; it opens since the merge, finding 138);
-   OlyHfwOpePlyRec::record 115 and OlyHfwOpeEdtMov::startImageCapture 527 (finding 141);
+   finding 129; driven since: the playback menu's Erase All on E143, E146, E147 and E148, finding 159, and Card Setup's
+   All Erase on the 15 others, finding 212); a RAW + JPEG object's part (OBJ_DEL_PART, by the setting 139) and an album
+   picture (100 to 165), which the lab's pictures are not; how the component's `0xf000003a` reaches the GUI; the media
+   status at a card out and in at run time (finding 138; done 2026-11-14, hle-gaps/4.8.md 4.8.3); S-CARD's second
+   mount-state word on ten bodies (finding 138); why the E118 family's Delete opens no dialog (?; it opens since the
+   merge, finding 138); OlyHfwOpePlyRec::record 115 and OlyHfwOpeEdtMov::startImageCapture 527 (finding 141);
    and the family's isProtect (303), which S-PLAYSEQ answers 0 whatever the attribute (finding 109): no body of the
    family erases natively yet.
    (2026-11-12, finding 155: 303 answers the attribute now; since the merge ERASE_NATIVE holds E122 (finding 140),
@@ -2899,7 +2925,9 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
      0 in the store. So ExposureTime, FNumber, ISO and FocalLength stay the template's 0/100, 0/10, 0 and
      0/10, which `test/test_storage.mjs` now holds strictly, and finding 106's difference between INFO and the file
      stays. (Superseded 2026-12-23 by finding 175: the plan is read at the body's own fields since 4.4.11, the
-     conversions run without the rest of the set, and the aperture limits are the mounted lens's.)
+     conversions run without the rest of the set, and the aperture limits are the mounted lens's. The set itself runs
+     since finding 211: its divisor is the row count of IMG_PRECON's white-balance preset table, not a ratio of two
+     gains.)
 148. **Left open** (2026-11-11). REC_IMAGE's own task on the family (task 34, `0x50510a9f`: rec_bracket_entry
    `0x5050cf18`, rec_bracket_update, rec_make_image `0x50510c85`, the finish's table, pAlive's word cleared at
    `0x50510c38`), which would give Free, ImgAspect and the ISO natively: its bracket state and TAKE's fill of it are not
@@ -3016,8 +3044,8 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    The mount notification is read as it was (`0x5084a059`, id 712, sent the states 2, 4 and 8 at `0x509379c4`,
    `0x50937930` and `0x50937841`). The rule reads every part on all 15 images that hold the class (X: the E118
    family's values unchanged, `test/test_facts.mjs`; E144's against the values read by hand above), so E133, E145,
-   E129 and E132 have the fact too; their sessions are not tried (finding 154). hle-gaps/4.8.md 4.8.7's "no
-   `CmpCst_Function.cpp`" on E144 is wrong: its block holds the file name at `0x60c543f5` with 109 loads (E143 160,
+   E129 and E132 have the fact too; their sessions were not tried here (finding 157 runs them). hle-gaps/4.8.md 4.8.7's
+   "no `CmpCst_Function.cpp`" on E144 is wrong: its block holds the file name at `0x60c543f5` with 109 loads (E143 160,
    E148 163; X), a function component without the media control.
 152. **The family's HLS side in play** (2026-11-11, X: `test/test_storage.mjs --hls` per body, 21 of 21 checks on each
    of E144, E139, E134, E137, E142, E140, E125 and E130, the E118 family's checks; `src/fw/models.mjs` card_fs.hls
@@ -3068,17 +3096,20 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    picture, and on the E144 family five DOWNs, RIGHT, OK, (OK at the card choice,) DOWN, OK, UP, OK. It is not a
    decode of the menu's tables: the E144 and E118 families' Menu_Viewer tables stay undecoded, and the walker knows
    an item only by its name on the screen.
-154. **Left open** (2026-11-11). The second slot on every body (E139, E134 and E125 show the card choice; the walker
-   takes the first card, and the rule reads the first switch alone; on E143 and E146 modelled, hle-gaps/4.8.md 4.8.12);
-   the media control's other commands (Card Setup's All Erase: finding 212) and the handlers' other ends, which stop the
-   session; the E144 family's first step for a media whose status has bit 7 clear (`0x502d3982`, not read, not reached
-   in the lab); the camera base's own work for 611 and 590, and where the family returns after a Format on the camera
-   (the lab's is the shooting screen, as the E118 family's, ?); E133, E145, E129 and E132, whose facts the rule now
-   reads but whose `card_fs.hls` is not set (not tried); an SDXC card on any of these bodies' HLS sides (not tried; E144
-   stops with one before its application starts, hle-gaps/4.8.md 4.8.7); why the card's mount after an insertion takes
-   55, about 290 or about 800 ms by body; the walker's limits (the items' English names, a cursor marked by the row's
-   band, a draw log kept to its last 2,000 entries: a screen whose full clear has left the log is refused);
-   `bin/nav.mjs` and the browser player have no such walk.
+154. **Left open** (2026-11-11). The second slot on every body (E139, E134 and E125 show the card choice; their second
+   slot is modelled since, finding 161; the walker takes the first card, and the rule reads the first switch alone; on
+   E143 and E146 modelled, hle-gaps/4.8.md 4.8.12); the media control's other commands (Card Setup's All Erase: finding
+   212) and the handlers' other ends, which stop the session; the E144 family's first step for a media whose status has
+   bit 7 clear (`0x502d3982`, not read, not reached in the lab); the camera base's own work for 611 and 590, and where
+   the family returns after a Format on the camera (the lab's is the shooting screen, as the E118 family's, ?); E133,
+   E145, E129 and E132, whose facts the rule now reads but whose `card_fs.hls` is not set (set and run since, finding
+   157); an SDXC card on any of these bodies' HLS sides (run on E148 and E139 since 2026-11-22, hle-gaps/4.8.md 4.8.19,
+   not tried on the others; E144 stopped with one before its application started, hle-gaps/4.8.md 4.8.7; since
+   2026-12-14 the default `--cpu-faults lenient` runs on past that divide under A-CPU-DIV0, `emu/FIDELITY-NOTES.md` 3.2,
+   its HLS side not tried); why the card's mount after an insertion takes 55, about 290 or about 800 ms by body; the
+   walker's limits (the items' English names, a cursor marked by the row's band, a draw log kept to its last 2,000
+   entries: a screen whose full clear has left the log is refused); `bin/nav.mjs` and the browser player have no such
+   walk.
 155. **E122's erase after the round's merge: the mount state word, and a Yes that waits on a timer the lab does not
    run** (2026-11-12, `src/fw/facts.mjs` mountState, fact `mount_state`; `src/lab/camapp.mjs` S-PLAYSEQ's isProtect;
    `test/test_erase.mjs` ERASE_YES_UNTIMED; D on E122 unless tagged). *The symptom.* At master `4e08ef9` E122's
@@ -3412,8 +3443,9 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    X (`test/test_nav.mjs` on E143 and the 18 bodies): `bin/nav.mjs 'DOWN MENU MENU'` with no flag runs on all 19,
    OPEN at the menu's state, MENU, MENU at `0x0104`; `--no-time` stops on the nine above (the control); the session's
    checks pass in nav's default mode with no WAIT.
-   **Open.** The Menu_Viewer bodies' menu fields (E144's open sets 7, 26, 27, 49 of 4484 bytes and 227 of 64;
-   E122's 49 of 3742, X; their records are not decoded, so tab, page and row stay null on 15 bodies); E143's nav in
+   **Open.** (The Menu_Viewer bodies' menu fields (E144's open sets 7, 26, 27, 49 of 4484 bytes and 227 of 64;
+   E122's 49 of 3742, X), null on 15 bodies here: the tab and the row are read since finding 164; the record has no
+   page number.) E143's nav in
    time mode by default (12.5 s against 3.4 s for `DOWN MENU MENU`, X, and its checked references are the M8
    path's); play's status on the ListMenu bodies other than E143 could read the same record.
 
@@ -3499,7 +3531,8 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
 166. **The E144 family's DISP_FRAME: a task of CPU 0, started, and what its draw waits for** (2026-12-22,
    `src/lab/camapp.mjs` dispframe_task, H-DFTASK; `test/test_camapp.mjs` framePlaneSession). Answers finding 165's open
    item on who starts DISP_FRAME. The AF frame is still not in the picture: the draw needs a live view, which the lab
-   had not on the kind-2 VSC (it has since finding 169), and IMG3's format 2, which its compositor refuses.
+   had not on the kind-2 VSC (it has since finding 169), and IMG3's format 2, which its compositor refused (drawn since
+   `docs/hle-gaps/4.2.md` 4.2.26).
    - *The task.* Finding 165 had the CPU and the id wrong. DISP_FRAME is in CPU 0's own task table on these bodies: id
      `0x31` (49) on E144 (entry `0x50ca0879`) and E125 (`0x50bd304f`), `0x30` on E139, E142, E140, E133 and E130 (X).
      Task 31 is REC_FILE (`0x503f5dc0`). The lab's kernel has no task rows for CPUs 1 and 2 (X).
@@ -3520,7 +3553,7 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
      or `0x300` and cleared by `0x200` or `0x400`; read as "the through image is shown" (I). (3) Bit `0x20` of
      `0x501f64b0` clear: the lens state, 33 with no usable lens. If one fails it only erases. The lab leaves (1) and (2)
      closed on all nine bodies. (3) is closed too on E142, E140, E133 and E130 (state `0x21`, X): on E142 the mount
-     word `0x621d04c6` is 0, which S-LENS does not write.
+     word `0x621d04c6` is 0, which S-LENS does not write (under camapp 3 it does since finding 188).
    - *What the plane's enable asks (D).* `0x50187a8a` sets DMA7 bit 8 (IMG3) only while bit `0x20` (IMG1, the live
      view) is on, and returns otherwise. S-SCENE's live view did not attach on E144 then; it does since finding 169
      (`0xdec39800` is right, `0x98d4d800` was the lab's own constant from E143).
@@ -3534,10 +3567,12 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
      `bin/modelcheck.mjs E144 --no-port` passes on the TFT and the EVF, `E142` on the TFT.
    **Golden.** None re-recorded or run. `golden.json` names no scenario of these nine bodies (a text search), and E143,
    E146 and E147 do not take the new path, so no golden value is expected to move.
-   **Open.** (The live view on the kind-2 VSC, the bank's place and IMG1 as scaled YC: finding 169.) A19's format 2 with
-   the 1:2 scaler in `vsccompose2.mjs` for IMG3, and the eight face colours. Then gate (2) from the lab's own live-view
-   state instead of by hand (gate (1) is set natively when the live view goes on). The mount word on E142 and E140, and
-   what gives `0x21` on E133 and E130.
+   **Open.** (The live view on the kind-2 VSC, the bank's place and IMG1 as scaled YC: finding 169.) (IMG3's format 2
+   and its eight colours: `docs/hle-gaps/4.2.md` 4.2.26, under control camapp 3.) Gate (2) under control camapp 1 from
+   the lab's own live-view state instead of by hand (gate (1) is set natively when the live view goes on). (The mount
+   word on E142 and E140, and what gives `0x21` on E133 and E130: on all four it is the lens driver's lock halfword,
+   `0x621d04c6`, `0x621d04ea`, `0x625a4d3e` and `0x625dc50e`; at 0 the state is 33 (E142 `0x500d8591..0x500d85a6`, E130
+   `0x501e41e7..0x501e41fc`, D). S-LENS writes it under camapp 3 only, finding 188.)
 
 167. **Nav: the Custom Menu's sub-tabs on the 15 Menu_Viewer bodies, and the EVF's connect on every ported body**
    (2026-12-22, `src/fw/facts.mjs` menuViewerRecord `sub`, `src/lab/nav.mjs` decode_viewer, sub_tab, gui_connect,
@@ -3585,10 +3620,10 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    the u16 at 6 + 2 * row is 2 at the cursor, on E144, E137 and E122; no rule reads it). Nav on the EVF does not come up
    on E134, E130, E122 and E120 (a synchronous send of command 5 to queue 151, 150, 156 and 156), E145 (errlog
    `0x37003100` in the EVF's OPEN), E133 (a trap at `0x50011a72`) and E129 and E132 (VSC channel 0 not running), with
-   the connect and without it (X, not read why; none of the five has an EVF, finding 170). On the TFT nav posts the
-   connect without S-TAKEOVER: its vt+20 fails the same way and the connect state stays 255 (X, E144 and E137).
-   `--evf-layout` posts E143's index 131, which on the shifted event maps is another message; the ported bodies no
-   longer need the option.
+   the connect and without it (X, not read why; E145, E133, E129 and E132 have no EVF, finding 170). On the TFT nav
+   posts the connect without S-TAKEOVER: its vt+20 fails the same way and the connect state stays 255 (X, E144 and
+   E137). `--evf-layout` posts E143's index 131, which on the shifted event maps is another message; the ported bodies
+   no longer need the option.
 168. **The TG-5's and TG-7's zoom: the lens, the two zoom keys, the step the firmware reads** (2026-12-23,
    `src/lab/lenses.mjs` BUILTIN_LENSES, `src/lab/zoomdrv.mjs` S-ZOOMDRV, `src/lab/camapp.mjs` builtin_zoom,
    `src/fw/facts.mjs` builtinFocal; `test/test_zoom.mjs`). Answers finding 158's open item on a zoom other than the wide
@@ -3674,10 +3709,10 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
      is 3.125 x 2^Sv, rarely whole, and the still record packed it as it was. It is rounded now, on every body.
    **Golden.** Not run and not re-recorded. No value is expected to move: the kind-1 bank, crop, request and picture are
    the same numbers as before, and `golden.json` has no scenario of a kind-2 or kind-3 body (a text search).
-   **Open.** A19's format 2 with the 1:2 scaler for IMG3 on kind 2 and the eight face colours, then finding 166's gate
-   (2) from the lab's live view (gate (1), the through permit, is now set natively when it goes on). The switch between
-   TFT and EVF with live view on goes both ways on E144 (X, with finding 170's readers); the other bodies' was not run.
-   (The plan record of the TGs, read as 0: finding 175. The five bodies without an EVF: finding 170.)
+   **Open.** (IMG3's format 2: `docs/hle-gaps/4.2.md` 4.2.26.) Finding 166's gate (2) under control camapp 1 from the
+   lab's live view (gate (1), the through permit, is now set natively when it goes on). The switch between TFT and EVF
+   with live view on goes both ways on E144 (X, with finding 170's readers); the other bodies' was not run. (The plan
+   record of the TGs, read as 0: finding 175. The five bodies without an EVF: finding 170.)
 170. **The eye sensor and LV switch on the E144 family: the palette request's return, module 9's readers, the connect
    index and the eye word** (2026-12-23, `src/fw/facts.mjs` resendReturn, switchReaders, twoReads; `src/lab/play.mjs`
    live_switch, connect, display_input; X unless tagged; closes hle-gaps/4.9.md 4.9.5 Open (3)). `switch:eye=1`, `eye`
@@ -3734,7 +3769,8 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    **Golden.** Not run. No change expected on E143, E146, E147 and E148 (the comparison above).
    **Open.** (1) Closed 2026-12-24 (hle-gaps/4.9.md 4.9.10): on E137, E125, E140 and E130 the application's 200 ms timer
    builds the prompt again, and the switch waits for it (H-PROMPTREST). (2) A rule for the prompt's panel. (3) S-EYEWORD
-   does not run the eye driver's callback (E140 `0x500486ec`). (Starts on the EVF: finding 169's runs.)
+   does not run the eye driver's callback (E140 `0x500486ec`): closed for E140 and E130, where the driver runs
+   (`docs/hle-gaps/4.7.md` 4.7.72). (Starts on the EVF: finding 169's runs.)
 171. **The shooting service after playback on the eight word-phase bodies** (2026-12-23, `src/fw/facts.mjs` shootingEnd,
    fact `shooting_end`; `src/lab/camapp.mjs` S-SEQSTANDBY, SHOOTING_END_GATE; `test/test_shotplay.mjs`). Answers finding
    140's "why, ?": on E137, E142, E140, E130, E145, E133, E129 and E132 S1 and S2 after PLAY and PLAY back took no
@@ -3955,8 +3991,8 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    1. What holds a creative dial turn while a page is open on E122 (?).
    2. Which way round these dials turn on the bodies is not in the firmware (?).
    3. E118's mode dial sweep counted one A-CPU-DIV0 at `0x60556c60` (lenient mode); not looked into.
-   4. The erase-all and unlock-all facts of E118 and E120 have no user yet: Erase All from the menu is wired on E143,
-      E146, E147 and E148 alone.
+   4. The erase-all and unlock-all facts of E118 and E120 have no user yet: the playback menu's Erase All is wired on
+      E143, E146, E147 and E148 alone. (Card Setup's All Erase runs natively on E118 and E120 since finding 212.)
 175. **The TGs' exposure plan, and the exposure and focal length in S2's file on the 16 bodies without a native EXIF
    set** (2026-12-23, `src/fw/facts.mjs` aePlanCommit and exifShot, facts `ae.plan` and `exif_shot`; `src/lab/rec.mjs`
    exif_values; D unless tagged). Closes hle-gaps/4.4.md 4.4.11 Open 2, finding 147's three reasons and finding 158's
@@ -3983,7 +4019,7 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    setting is answered (UP and OK five times), which 4.4.11 had not done.
 
    *The file.* The EXIF set as a whole did not run on the 16 (on the E118 family it divided by zero in its white balance
-   helper, finding 103, and runs since finding 211; on the others it was not tried), but its conversions do on their
+   helper, finding 103, and runs since finding 211; on the others since finding 221), but its conversions do on their
    own, and exifShot reads each from the code that uses it (E144's addresses; E122's in brackets):
    - ExposureTime: the set's conversion of Tv, `0x5042357d` (`0x505a4ae0`), the last call before the place its bulb
      store jumps to; the bulb store is the one place that divides the measured time by 10 over 100. FNumber: of Av,
@@ -4018,10 +4054,10 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    before.
    **Open**
    - The Sv's own source on the family (TAKE's state) is not made; it equals the plan's only without a flash (I).
-   - A bulb shot's ExposureTime stays 0/100: the lab makes no measured time.
-   - The rest of the set stays the template's on 13 of the 16: the lens's tags, the maker notes' exposure and white
-     balance. (E118, E120 and E122: finding 211, but for the white balance gains.) (PixelXDimension and PixelYDimension:
-     done 2026-12-24, finding 178.)
+   - (A bulb shot's ExposureTime, which stayed 0/100: closed. The file has the time the shutter was held open,
+     `docs/hle-gaps/4.3.md` 4.3.83 and findings 199 and 208.)
+   - (The rest of the set, the lens's tags and the maker notes' exposure: closed by findings 211 and 221, but for the
+     white balance gains and the flash.) (PixelXDimension and PixelYDimension: done 2026-12-24, finding 178.)
 176. **Two stops on single bodies: E125's Super Control Panel at OK, E133's Movie choice** (2026-12-23). Open were a
    fault on E125 at the second OK of the panel, a black screen on E133 after a movie, and keys that seemed dead on E145
    after a movie.
@@ -4207,15 +4243,15 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    | E129, E132 | `0x503aa442`, `0x503ae116` | +2008, +1644, +1648 | +22192, +30412 |
    | E122, E118, E120 | `0x505115a4`, `0x504f829c`, `0x504d1dcb` | +2548, +2172, +2176 | +18480, +18416, +18360 |
 
-   E142, E130, E145 and E129 open by loading a word of the packet (`mov (28,a0),d0`; E130 and E129 `mov (152,a0),d0`),
-   not by storing it, which is why jpegResultTail refused them; the rest is the same. The place is the record's word the
-   thumbnail's destination record takes its address from, Addr + that word, 160 x 120 (one form on the 16, E144
-   `0x503fd2c0`); it equals IFD1's 0x201. S-JPEGENC wrote the lab's thumbnail there and the three words (since finding
-   197 the place is the library's destination record's and Jpeg_Result itself writes the three words; the record's
-   builder is no longer read), and the firmware's header maker does the rest: the file's Exif size is the picture's own
-   and the thumbnail decodes, on all 16 (X). The maker note's size and thumbnail fields follow too (X on E144, E130,
-   E118: the only other bytes that change). On E143, E146 and E147 the size stays the request's 5184 x 3888 (4.3.58):
-   there the lab leaves the primary's record as the request made it.
+   E142, E140, E145, E130, E133, E129 and E132 open by loading a word of the packet (`mov (28,a0),d0`; the last four
+   `mov (152,a0),d0`), not by storing it, which is why jpegResultTail refused them; the rest is the same. The place is
+   the record's word the thumbnail's destination record takes its address from, Addr + that word, 160 x 120 (one form on
+   the 16, E144 `0x503fd2c0`); it equals IFD1's 0x201. S-JPEGENC wrote the lab's thumbnail there and the three words
+   (since finding 197 the place is the library's destination record's and Jpeg_Result itself writes the three words; the
+   record's builder is no longer read), and the firmware's header maker does the rest: the file's Exif size is the
+   picture's own and the thumbnail decodes, on all 16 (X). The maker note's size and thumbnail fields follow too (X on
+   E144, E130, E118: the only other bytes that change). On E143, E146 and E147 the size stays the request's 5184 x 3888
+   (4.3.58): there the lab leaves the primary's record as the request made it.
    These bodies do not clear the header area: at the second picture the pool's buffer still holds the first one's header
    (X on E144, E130, E118), so the bytes behind a thumbnail may be an older one's.
 
@@ -4308,7 +4344,8 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
      among its first three), E120 and E122 (not looked at); the rule reads both values there (D).
    - ENABLE_AFL (233), which the native sequence posts between the ready pair and START_SHOOTING_MOVIE, is not posted by
      S-RELSEQ. The order of the stop's callbacks at Movie was not compared with the native one.
-   - E143's REC at the dial's P under control camapp 3 posts ENABLE_AFL alone and records nothing.
+   - (E143's REC at the dial's P under control camapp 3 posts ENABLE_AFL alone and records nothing: not a gap. By the
+     firmware's default REC switches High Res Shot on and off in the still modes, `docs/hle-gaps/4.3.md` 4.3.50.)
 
 180. **The monitor's switches and the pop-up strobe: the start's positions on every body, and both as inputs**
    (2026-12-24, `src/fw/facts.mjs` evfRefused, lvStateSetting, fixedOutput, outputDeviceRequest; `src/lab/play.mjs`
@@ -4693,7 +4730,7 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    and an AE bracket stopped the session by name (hle-gaps/4.3.md 4.3.83), and a white-balance, ISO or other bracket
    gave one ordinary picture without a word. S2 now takes a sequential drive's and an AE bracket's pictures, one file
    each with its own exposure. The other brackets stop by name (an HDR bracketing and, on E144 and E148, Focus BKT until
-   finding 207).
+   finding 207; HDR1, HDR2 and the ART bracket until finding 219).
    - *E143's own order.* Measured with control camapp 3, whose sequence runs natively. S1: START_SHOOTING_PICTURE,
      START_FOCUS. S2: START_EXPOSE, once for the whole series. The first frame's end posts RECORD_DONE_FIRSTIMAGE and
      END_RECORD, each later one END_RECORD alone. S2 up: START_THROUGH_IMAGE_PROCESS 24 to 44 ms later and END_EXPOSE
@@ -4709,8 +4746,8 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
      speeds and the limiter. It finds each setting id by its property in the image's own table (E143 `0x606217e4`, E144
      `0x60514fec`) and the member order in the group's row (E143 `0x605c3518`, E144 `0x6046c30c`). One place each on all
      19 images (D). S-RELSEQ then posts E143's order, with a frame each interval as long as S2, or the finger of a touch
-     release (hle-gaps/4.3.md 4.3.84), is down or until the limiter's count. High Res Shot and any other
-     MODE_CONTINUE_TAKE stop by name; Pro Capture did until finding 209.
+     release (hle-gaps/4.3.md 4.3.84), is down or until the limiter's count. Any other MODE_CONTINUE_TAKE stops by name;
+     Pro Capture did until finding 209, and High Res Shot on a tripod until finding 218.
    - *What it leaves out.* S-RELSEQ posts no END_RECORD and no RECORD_DONE_FIRSTIMAGE, as for a single picture. The
      delays of the native order are not made: START_EXPOSE's frame starts at S2, and the callbacks at S2 up come as soon
      as the frame under way ends. The time to write a file does not hold back the next frame, so the count for a long
@@ -4742,9 +4779,10 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    - *What stops by name.* MODE_BRACKET_WB, _WB_G, _ISO, _FL, _PICT_ONOFF, _HDR, _MF_ONOFF and focus stacking, each with
      its setting id and value, before any callback: on in their own setting, or with the menu's switch on and their row
      in the menu not 0 (I: what moves a row into the setting is not read). Since finding 207 MODE_BRACKET_HDR at a
-     bracketing and, on E144 and E148, MODE_BRACKET_MF_ONOFF do not stop. MODE_AUTOBKT at HDR1's or HDR2's value stops
-     too, and so does BULB in a sequential drive or a bracket. WB, WB_G and ISO do not stop where REC_IMAGE makes them
-     (`storage.rec.image`, hle-gaps/4.3.md 4.3.70 and finding 186): on E144, E148, E139, E145, E129 and E132.
+     bracketing and, on E144 and E148, MODE_BRACKET_MF_ONOFF do not stop. MODE_AUTOBKT at HDR1's or HDR2's value and
+     MODE_BRACKET_PICT_ONOFF stopped until finding 219. BULB stops in a sequential drive or a bracket. WB, WB_G and ISO
+     do not stop where REC_IMAGE makes them (`storage.rec.image`, hle-gaps/4.3.md 4.3.70): on E144, E148, E139, E145,
+     E129 and E132 (findings 177 and 186), and since finding 196 on the ten others too, so on all 16.
    - *Run.* `emu/test/test_seq_old.mjs`: units 25/25. The bracket by the dial and keys, 20/20 each on E130, E133, E140
      and E142: three files at 0, -1 and +1 EV. Sessions: 17/17 on E144, E130, E118, E145, E129, E132 and E139, 16/16 on
      E148; `bin/test.mjs` runs E144, E130, E118, E148 and E145. Each has a short press (one file), S2 held 1 s (as many
@@ -4759,9 +4797,9 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
      so a camapp-1 session with an S2 may shift by some tens of microseconds. No single picture's callbacks change.
    - **Open.** (1) The rate a camera reaches: the frame's own time, the buffer and the card. (2) E129: what moves the
      bracket menu's rows into MODE_AUTOBKT (on E130 the application does, at the dial's AP). (3) What puts the place
-     back when a bracket is changed; the lab starts it at 0 (I). (4) High Res Shot (what it asks for: finding 209) and
-     the brackets that finding 207 leaves.
-     (5) DEFERS_TO_END is a list of two bodies from their sessions, not a rule read from the state tables.
+     back when a bracket is changed; the lab starts it at 0 (I). (4) High Res Shot (what it asks for: finding 209; a
+     tripod's since finding 218) and the brackets that finding 219 leaves. (5) DEFERS_TO_END is a list of two bodies
+     from their sessions, not a rule read from the state tables.
 
 186. **REC_IMAGE's own task on E145, E129 and E132** (2026-12-24, `src/fw/facts.mjs` recImageQueue, fact `rec_image`;
    `src/lab/rec.mjs` image_queue; D unless tagged). Finding 177 left the three with S-RECIMAGE, and so with one picture
@@ -4830,7 +4868,8 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    endZoomFrame (ids 16433, 16457, 16435, 16436 and 16434 [966, 989, 968, 969, 967]). Under control camapp 1, the
    default on every body but E143, E146 and E147, the component does not run and S-TRAACK answers each request with 0
    (X). So the application's CtrLVZoomController was never made, and neither magnify's words nor its settings changed.
-   Control camapp 3 did not start on E118 nor on E144 when this was read (X); it opens on E144 since (finding 188).
+   Control camapp 3 did not start on E118 nor on E144 when this was read (X); it opens on E144 since finding 188 and on
+   E118 since finding 216.
 
    **What the component does with them.** It calls one method of the controller for each: start `0x507e2985`
    [`0x50c64076`] dispFrame, type 1 the same, type 0 dispZoom(6) `0x507e2a52` [`0x50c64143`] (6: the rate last kept,
@@ -4906,10 +4945,10 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
 
    The linear fill and the rectangle fill are set up at `0x50350091`, the linear copy at `0x5034ff82`; the area is the
    pitch times the rows. The rectangle copy's set-up (`0x5034ffa7`) writes only the destination's column, so the model
-   refuses mode 1 by that reason. The unit has no init of its own: the library's init clears its words in line
-   (`0x503554d6..0x503554e2`), so H-IMGPROINIT runs the attach `0x5035f908` and the clear `0x5035f201` only.
-   The base, the 40 offsets and the go's IRQ are the same on the thirteen bodies, and the E118 family names no address
-   at that base (X, `test_imgpro.mjs --images`). On the older bodies `0x9c600000` is another unit.
+   refused mode 1 by that reason (computed since finding 213). The unit has no init of its own: the library's init
+   clears its words in line (`0x503554d6..0x503554e2`), so H-IMGPROINIT runs the attach `0x5035f908` and the clear
+   `0x5035f201` only. The base, the 40 offsets and the go's IRQ are the same on the thirteen bodies, and the E118 family
+   names no address at that base (X, `test_imgpro.mjs --images`). On the older bodies `0x9c600000` is another unit.
    *The reactives.* S-BOOTDONE searched the HLS heap for two objects, and the port has no place for that heap on the
    ported bodies but E144, E146 and E147. The code names them: each is a member of a singleton, at a fixed offset of a
    static container (E144 the still-shooting one `0x621b174c` + 508, its getter `0x50b19f27`) or of one a word points
@@ -4933,8 +4972,8 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    *What it cost.* Until finding 192 the sequence stayed in 102 after the shot (X), since nothing answered the
    take-ready (I: E143 stood there before S-TAKERDY, hle-gaps/4.1.md 4.1.12). On E144 MENU and PLAY worked before the
    first shot; after it a second shot still wrote its file, but PLAY did nothing, nor did MENU after one shot (X). On
-   E144, E148, E139 and E134 the keys come back now, though PLAY shows No Picture (finding 192); since finding 198 so do
-   they on the others but the E118 family.
+   E144, E148, E139 and E134 the keys come back now, though PLAY showed No Picture until finding 213; since finding 198
+   so do they on the others, and since finding 216 on the E118 family.
    *Siblings (X).* E142 and E130 behave alike: the lens state answers 0, the take API (`0x502d1a02`, `0x502f4f07`) is
    called with `0x20` and `0x40`, and the JPEG is on the card. Their phase query answered 1 before S1, and 3 from S1
    until after the shot (since finding 198: 1, 4 at S1, 10 with S2 held and 1 again).
@@ -4943,8 +4982,9 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    E143, each exit 0 with a JPEG on the card (E143 then opens the menu).
    **Golden.** Not run. No move is expected: golden.json is E143's, whose layout, gates and facts are as before (I).
    **Open**
-   - The rectangle copy's source column, and kinds 6 and 16 of the unit in this layout. No session here asked for them.
-   - The E118 family's image library unit (`0x9e000000`, I): camapp 3 still stops at H-IMGPROINIT there.
+   - Kinds 6 and 16 of the unit in this layout. No session here asked for them. (The rectangle copy: finding 213.)
+   - The E118 family's image library unit (`0x9e000000`, I). (Camapp 3 opens there since finding 216, whose S-IMGLIB
+     does the unit's fills.)
    - (E125, E129, E132, E133, E137, E140 and E145, which have the unit and the reactives (D): sessions under camapp 3
      run on them since finding 198.)
 
@@ -5020,8 +5060,10 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
      bodies' default, does not start it. On the E118 family the copy is another unit's (`0x504869a8`, `0x9e000000`, not
      read).
    - The shot's frame. On E142 the Bayer buffer is at `0xb0000000` (X), past the end of the lab's 256 MiB of DRAM, so
-     S-RAWFRAME has no memory to fill. E143 had the same until its DRAM's size was read from MM's bank 0 (4.3.17). The
-     other older bodies were not looked at.
+     S-RAWFRAME has no memory to fill. E143 had the same until its DRAM's size was read from MM's bank 0 (4.3.17). By
+     4.3.17's rule bank 0 is at `0xb0000000`, where the lab's DRAM ends, on E122, E125, E134, E137, E139, E140, E144,
+     E145 and E148 too (D). On E118, E120, E129, E130, E132 and E133 it is lower (`0xa33e8c00` to `0xa43a3ec0`), inside
+     their 512 MiB (D). No frame was filled on any of them.
    - Behind them: S-RAWFRAME's form on these bodies, the header maker `0x503d1087` (not run), REC_FILE's second file.
    - The runs of this layout: the coder is there (4.3.91) and is not joined to it. The time of a run (A-CIC-1), as on
      E143. What `0x99f00000` switches is I.
@@ -5067,12 +5109,12 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    - *The boundary.* Kind 2's channel 0 has a bank of timing registers per display, SYNC2 the TFT's and SYNC8 the
      EVF's, each at its own line time (`src/dev/vsc.mjs` lineNs). `VscDebug.channel()` published the SYNC2 bank's
      whichever bank ran, so with the EVF shown `PlaySession.next_boundary()` multiplied the EVF's lines by the TFT's
-     line time: on E144 825 x 33,703 ns = 27.8 ms for a frame of 16.7 ms (E139: 819 lines, 20,369 ns). Every frame of
-     the default `boundary` composite was taken 11.1 ms past the boundary, at line 550 of 825 (E139 536 of 819; X), and
-     `--replay`'s publish limit compared the same late time (D). `channel()` now gives the running bank's line time.
-     X, on the EVF of E144 and E139: the boundary is the VSC's own and the composite is taken at line 0; the still
-     screen's picture is the one it was. E144's TFT is unchanged. By the code the same holds for the six other kind-2
-     bodies with an EVF (E125, E130, E134, E137, E140, E148; not run). Kinds 1 and 3 have one bank.
+     line time: on E144 825 x 33,703 ns = 27.8 ms for a frame of 16.7 ms (E139's EVF: 819 lines, its own line time
+     20,369 ns). Every frame of the default `boundary` composite was taken 11.1 ms past the boundary, at line 550 of 825
+     (E139 536 of 819; X), and `--replay`'s publish limit compared the same late time (D). `channel()` now gives the
+     running bank's line time. X, on the EVF of E144 and E139: the boundary is the VSC's own and the composite is taken
+     at line 0; the still screen's picture is the one it was. E144's TFT is unchanged. By the code the same holds for
+     the six other kind-2 bodies with an EVF (E125, E130, E134, E137, E140, E148; not run). Kinds 1 and 3 have one bank.
    - *A15.* Bit 0 of a composite's ASSUMED word is A15 on kind 1. On kind 3 the word has a bit per plane drawn at an
      assumed level (finding 48), bit 0 IMG1's, and the session read it as A15 on every kind: E118 with the live view on
      (word 57: IMG1 and the three OSD planes, X) counted each frame, showed "A15 assumed: CTRL3 0x41" on the page beside
@@ -5119,8 +5161,8 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    | E125 | no | no | yes | yes | no | no |
    | E118, E120, E122, E129, E130, E132, E133, E145 | no | no | no | no | no | no |
 
-   The table is this finding's. Since findings 198 and 200 every rule reads on every body but the E118 family; there
-   halfAf reads on the three, afResult on E118 and takeShot on E122.
+   The table is this finding's. Since findings 198 and 200 every rule reads on every body but the E118 family, whose
+   forms are read by rules of their own (finding 216).
 
    halfAf's test names two settings, the half press's AF for S-AF and for C-AF. The bodies before E148 ask by the AF
    lock mode instead; since finding 200 the rule reads both forms and the fact is given on every body. The native route
@@ -5138,13 +5180,16 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
      then waits for its end (`0x5018288e`, the wait `0x501828c0`), and MENU and S2 stopped by name (X, without the
      protocol too). S-HISTWAIT lets the wait run to its timeout of 50 ms. The firmware overwrites the result
      (`0x501828c7`). S-HISTEND read the interrupt registers at E143's offsets on every body; it takes the board's now.
+     (Since finding 213 these boards' model has the unit, and the run ends by S-HISTEND; S-HISTWAIT stays for the E118
+     family.)
 
    *What stops by name.* S-TAKEPIC answers one request with one picture. A sequential drive, the custom self timer
    (drive 24), an AE bracket, an ART bracket, a multiple exposure and a BULB are refused at S2 under camapp 3 on the
    four (X on E144; the sequential drive and the custom self timer on all four). Before the refusal a sequential drive
    asked without end (X). A single picture and the self timers of 2 s (drive 4) and 12 s (drive 5) work: one file each,
    2.1 to 2.3 s and 12.1 to 12.3 s after S2 (X on the four). Since finding 199 the mechanical sequential drives, the AE
-   bracket and BULB take their pictures, since finding 210 the custom self timer and the electronic drives.
+   bracket and BULB take their pictures, since finding 210 the custom self timer and the electronic drives, since
+   finding 219 the ART bracket and a multiple exposure.
 
    *Result (X).* `--camapp 3`, six full presses in one session on each of E144, E148, E139 and E134: the phase goes 101,
    103 at S1, 109 with S2 held, 101 after the releases, with one more JPEG each time. S-RELSEQ, S-TRAACK and H-SHOTALLOC
@@ -5152,22 +5197,23 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    not on E134 (its MODE_LOCK_SAF is 2 on a blank store, and its test asks for no AF there: finding 200). A shot with
    MODE_RECVIEW 30 has its image. PLAY opens and closes on the four, and the shot after it is taken, but it shows No
    Picture with files on the card (X; E144 after two shots: `SS_PLAY_SINGLE/ID_ST_NO_PICTURE`, its first frame refused,
-   `composite NONE: IMG_EDGE_UNKNOWN`). The lab before these rules did the same; under camapp 1 PLAY shows the picture.
-   E148's error log gets the firmware's `0x37001303`, as its histogram never ends. Under camapp 1 the four bodies'
-   camapp log and stand-ins over shots, MENU, PLAY and S1 in S-AF equal those of the lab without it (X). *Controls.*
-   Without TAKE_MAIN's reply the sequence stays in 106. Without SERV_MAIN (`no-servstart`) the session stops at the full
-   queue. Without S-HISTWAIT (`no-histwait`) E148 stops at MENU. Three changed images of E144 are refused.
+   `composite NONE: IMG_EDGE_UNKNOWN`). The lab before these rules did the same; under camapp 1 PLAY shows the picture,
+   and under camapp 3 since finding 213. E148's error log got the firmware's `0x37001303`, as its histogram never ended.
+   Under camapp 1 the four bodies' camapp log and stand-ins over shots, MENU, PLAY and S1 in S-AF equal those of the lab
+   without it (X). *Controls.* Without TAKE_MAIN's reply the sequence stays in 106. Without SERV_MAIN (`no-servstart`)
+   the session stops at the full queue. Without S-HISTWAIT (`no-histwait`) E148 stops at MENU. Three changed images of
+   E144 are refused.
 
    *Run.* `test_takeold.mjs` on the four, with the 2 s, the 12 s and the custom self timer and S-HISTWAIT on E148 alone,
    and `--forms`; `test_oldgates.mjs` 9/9 on E144, E148 and E139; `test_facts.mjs`. E142 and E130 under `--camapp 3`
    still ended two shots with S-RELSEQ (until finding 198).
    **Golden.** No session moves by it (X): golden.json is E143's, which none of the new facts reaches.
    **Open**
-   - The ART bracket, HDR1 and HDR2 and Multiple Exposure (the sequential drives, the AE bracket and BULB: finding 199;
-     an HDR bracketing: finding 207; the custom self timer and the electronic shutter's series: finding 210), and
-     TAKE_MAIN itself on these bodies.
-   - Playback under camapp 3 on the four: why PLAY finds no picture.
-   - The histogram unit of the older VSC models (S-HISTWAIT).
+   - TAKE_MAIN itself on these bodies. (The sequential drives, the AE bracket and BULB: finding 199; an HDR bracketing:
+     finding 207; the custom self timer and the electronic shutter's series: finding 210; the ART bracket, HDR1, HDR2
+     and Multiple Exposure: finding 219.)
+   - (Playback under camapp 3 on the four: closed by finding 213.)
+   - (The histogram unit of the older VSC models: closed by finding 213, but for the E118 family's, S-HISTWAIT.)
    - (E137's, E142's, E140's and E125's remaining forms: closed by finding 198.)
    - (S-AF's S1 on E134: closed by finding 200.)
 
@@ -5213,11 +5259,12 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    - S-IMGPIPEOLD: one program is computed, a whole 4:2:2 file decoded and scaled down. Every word of the units must
      have the driver's value, and the words of the size must agree with the stream and with one another. Every other
      word, mask, go or program length is a bus error with its reason. Assumed: the run's 1 ms (A-IMGPIPEOLD-1), the
-     scaling as A-IMGPIPE-2 (A-IMGPIPEOLD-2), the work buffer left as it was (A-IMGPIPEOLD-3).
+     scaling as A-IMGPIPE-2 (A-IMGPIPEOLD-2), the work buffer left as it was (A-IMGPIPEOLD-3; since finding 213 the
+     decoded picture is written there).
    - The switch is a device that takes the driver's words in the driver's order (A-PWRDOM-1: at once), in place of the
      stub page and its preset of finding 189.
    - The native play module stays on E143, E146 and E147: it needs the board's `imgpipe`. No session of an older body
-     asks for this decode yet.
+     asks for this decode yet. (Until finding 213, which runs the module on the 13 under camapp 3.)
 
    **Run.** `test_imgpipeold.mjs`: units 43/43, the recorded decode of 1600 x 1200 to 640 x 480 with a made-up program,
    against a picture computed apart from the model, and 20 refused requests, one changed bit of each mask among them.
@@ -5226,13 +5273,8 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    without camapp 3 it also calls the library's attach. `test_facts.mjs` has the tables of all 19 bodies.
    **Golden.** No session moves by it (X).
    **Open**
-   - Seen from the driver and refused: a reduction above about 3.25 (B `0x109704`, gate `0x1c110000`, codes in +0x5d0),
-     an enlargement (A `0x3041`), the picture's own size (A `0x3001`), 4:2:0, a stream in parts (+0x2a0c, the enable
-     +0x084), a part of a picture. A picture of an odd size is refused too: 1067 rows were seen, with the centre of
-     1066. So are the encode and REC's other jobs.
-   - A work buffer on the lab's DRAM is refused. E144's lies past it; where MM puts it on the bodies with 512 MiB was
-     not looked at.
-   - The native play module on E144, E148 and E139, and with it S-PLAYSEQ, S-PLAYCOMP and S-PLAYVIEW there.
+   - Seen from the driver and refused: a part of a file, the encode and REC's other jobs. (A reduction above about 3.25,
+     an enlargement, the picture's own size, 4:2:0, a stream in parts and odd sizes: finding 213.)
    - The E118 family's decode (`0x50486ba3`) and resize (`0x50486e7a`) and their block at `0x9e000000`.
    - Unknown: whether the codec raises IRQ 146 at a whole file's end, what +0x9d2c and +0x9d30 set (I: the resizer's
      tile), and the second set of units at `0x9f800000`, which is not mapped.
@@ -5289,9 +5331,10 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
 
    **Open.**
    - E118's grip 1 sub dial through its two port pins and their interrupts.
-   - The grip 2 dials of E118 and E125 (rows 0 and 1): the reader counts a detent, but UI_IN posts nothing and the GUI
-     does not read it (dial_unread), as with the writer. On E125 the switch `0x2003` at 0 or 1 makes no difference, on
-     E118 1 was tried (X). What turns their slots on is ?.
+   - (What is said here of the grips' dials is from sessions whose keys read as a grip attached. A session starts
+     without one since 2026-12-28; it was not run again.) The grip 2 dials of E118 and E125 (rows 0 and 1): the reader
+     counts a detent, but UI_IN posts nothing and the GUI does not read it (dial_unread), as with the writer. On E125
+     the switch `0x2003` at 0 or 1 makes no difference, on E118 1 was tried (X). What turns their slots on is ?.
    - E118 with the switch `0x2003` at 0: an idle slice stopped, `elapse: twai_sem = -25`, at lab time 9.576 s, the same
      with the writer (X). Not looked into.
    - E139's and E134's dials, the sub-CPU's.
@@ -5479,17 +5522,18 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    sources find no buffer and log `0x25000402` and MM's `0x08010004` each, four logs a picture that were not there
    before (X, all 16). Under camapp 3 the shot is TAKE's (findings 192 and 198), and none of the four is logged on any
    of the 13 bodies that take one there (X).
-   *Result (X).* Two pictures on each of the 16, at 4:3 and, where the setting can be named, at 3:2: each file is the
-   same byte for byte as before the change (64,702 and 61,804 bytes), and Jpeg_Result's three fields and the thumbnail's
-   place equal those the lab wrote. The same on E144, E148, E139 and E134 under camapp 3, and on E143, whose route is
-   not touched.
-   *Run.* `test_exif_old.mjs` on all 16: 6/6 or 7/7 by the body (the points), and its session 8/8, or 5/5 on E142, E140,
-   E137, E145 and E120, where the aspect setting has no name in the block and 4:3 alone is taken. Its controls:
-   ImageParam's call aimed one byte further, and the thumbnail's length read elsewhere, are refused by name; the lengths
-   written to the next word leave Size at the header's 41984, and the session stops. `test_recimage_old.mjs`;
-   `test_storage.mjs --session` on E142, E130, E118 and E144; `test_takeold.mjs`; `test_oldgates.mjs` on E139;
-   `test_aspect_old.mjs` on E130; `test_raw_old.mjs` on E118; `test_cic_old.mjs --path` and `test_shotplay.mjs
-   --session` on E142; `test_playinfo.mjs` on E144; `test_standins.mjs`, `test_sources.mjs --units`, `test-pure.mjs`.
+   *Result (X).* Two pictures on each of the 16, at 4:3 and at 3:2 (on E142, E140, E137, E145 and E120 the second since
+   2026-12-28, when the test reads the setting's number from the image): each file is the same byte for byte as before
+   the change (64,702 and 61,804 bytes), and Jpeg_Result's three fields and the thumbnail's place equal those the lab
+   wrote. The same on E144, E148, E139 and E134 under camapp 3, and on E143, whose route is not touched.
+   *Run.* `test_exif_old.mjs` on all 16: 6/6 or 7/7 by the body (the points), and its session 9/9 on 15 of them. On E120
+   it fails 2 of 9: the library asks for no view of the picture (PlayPic 0) where the test wants 1 (X; it did so before
+   the changes of 2026-12-28 too, and was not looked into). Its controls: ImageParam's call aimed one byte further, and
+   the thumbnail's length read elsewhere, are refused by name; the lengths written to the next word leave Size at the
+   header's 41984, and the session stops. `test_recimage_old.mjs`; `test_storage.mjs --session` on E142, E130, E118 and
+   E144; `test_takeold.mjs`; `test_oldgates.mjs` on E139; `test_aspect_old.mjs` on E130; `test_raw_old.mjs` on E118;
+   `test_cic_old.mjs --path` and `test_shotplay.mjs --session` on E142; `test_playinfo.mjs` on E144;
+   `test_standins.mjs`, `test_sources.mjs --units`, `test-pure.mjs`.
    **Golden.** Not run. No move is expected: golden.json is E143's, whose route is not touched (I).
    **Open**
    - The encoder: the library's parameter set and its run, for which the lab has neither the image pipeline nor the
@@ -5503,8 +5547,8 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
 198. **TAKE's request protocol on nine more bodies: under camapp 3 a shot ends in the sequence's standby** (2026-12-26,
    `src/fw/facts-rec.mjs` takeRequests, takeShot, takeComplete, afResult, takeFree; `src/lab/camapp.mjs`, `play.mjs`; D
    unless tagged). Finding 192 read the five facts on E144, E148, E139 and E134. They read now on E137, E142, E140,
-   E125, E145, E133, E130, E129 and E132 too, so on every body but E118, E120 and E122. Camapp 1 stays the default of
-   all these bodies.
+   E125, E145, E133, E130, E129 and E132 too, so on every body but E118, E120 and E122 (theirs: finding 216). Camapp 1
+   stays the default of all these bodies.
 
    *E137.* Its one missing fact was takeFree, whose publish has no place by the port. It is the image's one event
    `0x040800f0` through the module event post with HandleTarget (`add HT,a3`, `0x503e124d`) and the packet's flag
@@ -5532,10 +5576,10 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    has 9, and every later field stands 24 bytes lower: the flag at +62 for +86 (the receive's own trace calls it usDst),
    and in the requests of a session the Mode at +48, the rec view's handle at +62 and its view's size at +70 (X). The
    lab reads the merge's, the combination's and the rec view's fields through one helper (`blockAt`), which takes the
-   shift from takeFree's flag. The E118 family has no takeFree, so it gets E143's offsets there; its own Mode lies at
-   +40 (E118 `0x504f19af`, E122 `0x50add00f`, D). A RAW edit's Mode is read by its own rule, rawEditMode, in the play
-   module's builder on all 19 bodies: +40 on E118 (`0x50b1c555`), E120 and E122, +48 on E129, E130, E132 and E133, +72
-   on the others.
+   shift from takeFree's flag. The E118 family had no takeFree until finding 216, so it got E143's offsets there; its
+   own Mode lies at +40 (E118 `0x504f19af`, E122 `0x50add00f`, D). A RAW edit's Mode is read by its own rule,
+   rawEditMode, in the play module's builder on all 19 bodies: +40 on E118 (`0x50b1c555`), E120 and E122, +48 on E129,
+   E130, E132 and E133, +72 on the others.
 
    *What a session needed besides.*
    - *The rec view's shape.* E129 and E132 ask for 852 x 480 in 960 x 480. That is 4:3 in panel pixels, which are not
@@ -5549,7 +5593,8 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
      on (X). E147, E137, E144, E142, E133 and E129 use it not at all in the same keys (X).
    - *The custom self timer of E125.* It starts another AF at its end and asks for no picture, so S-TAKEPIC's refusal at
      the request never came and the sequence stayed in the timer (X). The refusal is made as the timer starts. Since
-     finding 210 it is E125's alone, with its setting 678 at 1.
+     finding 210 it was E125's alone, with its setting 678 at 1; since finding 215 that takes its pictures. The E118
+     family's timer at that value is refused so (finding 216).
    - REQUEST_DISPLAY_RECVIEW has id 294 in the eight CBS name tables as well (X: the callback arrives with it).
 
    *Result (X).* `--camapp 3`, six full presses in one session on each of the thirteen bodies: one JPEG a shot, the
@@ -5571,7 +5616,8 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
 
    Which bodies each rule reads now (X, `test_takeold.mjs --forms`): all five, and halfAf (finding 200), on the sixteen
    bodies E143, E146, E147, E148, E144, E139, E134, E137, E142, E140, E125, E130, E133, E129, E132 and E145; afResult
-   and halfAf on E118, takeShot and halfAf on E122, halfAf alone on E120.
+   and halfAf on E118, takeShot and halfAf on E122, halfAf alone on E120. (The three have rules of their own since
+   finding 216.)
 
    *Run.* `test_takeold.mjs` on each of the thirteen, and `--forms`; `test-pure.mjs --facts` with `test_facts.mjs`;
    `test_recview.mjs` on E143 and E147; `test_takepic.mjs`, `test_multiexp.mjs`, `test_hdrshot.mjs`;
@@ -5579,12 +5625,11 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    **Golden.** Not run. No session should move: golden.json is E143's, where the facts are constants, `blockAt` adds 0
    and H-DEFERHOLD keeps its old gate (I).
    **Open**
-   - PLAY under camapp 3 shows No Picture here too, with files on the card (X on E142, E145 and E130), as finding 192
-     has it for the first four. The shot after it is taken.
-   - What finding 199 leaves of the drives and brackets, and TAKE_MAIN itself on these bodies.
-   - The place of the block's other fields on the E118 family by a rule. (The Mode has one, so a RAW edit and an Image
-     Overlay stop by name there too: X, the request made by hand on E118, E122 and E130.)
-   - The E118 family: its TAKE has none of these forms.
+   - (PLAY under camapp 3, which showed No Picture here too: closed by finding 213.)
+   - What finding 215 leaves of the drives and brackets, and TAKE_MAIN itself on these bodies.
+   - (The place of the block's other fields on the E118 family by a rule: finding 216. The Mode had one before, so a RAW
+     edit and an Image Overlay stop by name there too: X, the request made by hand on E118, E122 and E130.)
+   - (The E118 family, whose TAKE has none of these forms: closed by finding 216.)
 
 199. **The sequential drives, the AE bracket and BULB under camapp 3 on the 13 bodies before the OM-1 but the E118
    family** (2026-12-26, `src/lab/camapp.mjs` takepic_list, takepic_stop, takepic_open_run, takepic_run_tick,
@@ -5634,10 +5679,11 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    15 (or 16), or to its limit, and the file has that time. The settings are read by driveIds. No stand-in is new, none
    goes.
 
-   *What still stops by name:* LIVE TIME and LIVE COMP; HDR1 and HDR2, the ART and focus brackets and Multiple Exposure
-   (an HDR bracketing: finding 207); until finding 210 also the custom self timer and a sequential drive with the
-   electronic shutter (drives 31 and 32; drive 1 on E129, E132 and E145), which asks with command 18 (X); and on seven
-   bodies an AE bracket in a sequential drive, below.
+   *What still stops by name:* the FL bracket; until finding 214 LIVE TIME and LIVE COMP (whose series still does);
+   until finding 215 Focus BKT; until finding 219 HDR1 and HDR2, the ART bracket and Multiple Exposure (an HDR
+   bracketing: finding 207); until finding 210 also the custom self timer and a sequential drive with the electronic
+   shutter (drives 31 and 32; drive 1 on E129, E132 and E145), which asks with command 18 (X); and on seven bodies an AE
+   bracket in a sequential drive, below.
 
    *Result (X).* `--camapp 3`, the live view on, one session a body; the four bodies read.
 
@@ -5687,12 +5733,12 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    **Golden.** No session is expected to move (D: takepic_lists holds on bodies of `old_shot` under camapp 3 alone, and
    golden.json is E143's). Golden was not run.
    **Open**
-   - (The custom self timer: closed by finding 210, but for E125's at its start setting.)
-   - HDR1 and HDR2, Focus BKT, the ART bracket and Multiple Exposure. (The electronic shutter's series: finding 210; an
-     HDR bracketing: finding 207.)
+   - (The custom self timer: closed by finding 210, E125's at its start setting by finding 215.)
+   - (HDR1 and HDR2, the ART bracket and Multiple Exposure: closed by finding 219. Focus BKT: finding 215. The
+     electronic shutter's series: finding 210; an HDR bracketing: finding 207.)
    - TAKE_MAIN's own abort (14) and command 16: modelled from the code, tested by lab time alone; no session sent them.
-   - BULB's dark frame and the running time on the display are not made on these bodies.
-   - PLAY shows No Picture here still (finding 192).
+   - BULB's dark frame is not made on these bodies. (Its running time is on the display since finding 214.)
+   - (PLAY, which showed No Picture here: closed by finding 213.)
    - E134's string table has no name for its mode dial's B (code 62, "position 5" in the player; X: MODE_SHUTTER is
      -32768 there).
 
@@ -5807,8 +5853,10 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
      at least; the fifth is the brightness (E144 `0x5042f7e7`). A word there is 256 x log2 of the light, and BV = word -
      reference + std + correction (E144 `0x5040b32f`, E145 `0x503dfe63`, E129 `0x503b7950`). On E118, E120 and E122 it
      is the light itself: the job divides it by the reference and takes the logarithm (E118 `0x5058eb27`).
-   - *Spot.* With no area in use the spot is the grid's middle 4 x 4 cells (E144 `0x5042fdb9` on), about 21 % of the
-     frame's width in the lab, where E143's is 720 of 5208 pixels.
+   - *Spot.* With no area in use the spot is the grid's middle 4 x 4 cells (E144 `0x5040bcb0` on, the first cell 133 at
+     `0x5040bcf7`; there the four corners have the weight 0 and are left out, and from a zoom of 160 % on only the
+     middle 2 x 2 count, `0x5040bce1..0x5040bd5e`, D), about 21 % of the frame's width in the lab, where E143's is 720
+     of 5208 pixels. Where it is linked to the AF target: finding 222.
    - *Results (X, the 16 bodies).* A grey card at EV 5, 7 and 9 gives BV 0, 512 and 1024 in the spot, ESP, the
      centre-weighted average and the average; the test allows 8. On the linear form a later frame reads up to 3 less, so
      the lab may meter up to its limit of eight frames without the BV coming to rest. At EV 16 ESP gives 2688 and the
@@ -5823,10 +5871,10 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    - *The plan's BV.* It is +2 of the plan on 13 bodies and +0 on E118, E120, E122, E129, E132 and E145, by the publish
      of `0xa07a` (E143 `0x5059898a`, E118 `0x505bb7f3`, E145 `0x50404402`). The fact `ae_plan` has it as `bv`. Read at
      +2, which is Tv on E118, the loop there settled on a wrong exposure (BV 1560 for 0, X).
-   - *Assumptions (S-METER's text names them; I).* The capture mode is 0, one frame of 18 rows on each body. No area, no
-     face, no correction, no smoothing, zoom 100 %. The grid lies over the frame as E143's does: these bodies' own
-     tables of it are not read. The light at the target level is the scene's mid-grey. For the linear form the reference
-     is 16384, the largest power of two whose cell at 1023 keeps its shifted bits in a word.
+   - *Assumptions (S-METER's text names them; I).* The capture mode is 0, one frame of 18 rows on each body (at movie
+     finding 222's). No area, no face, no correction, no smoothing, zoom 100 %. The grid lies over the frame as E143's
+     does: these bodies' own tables of it are not read. The light at the target level is the scene's mid-grey. For the
+     linear form the reference is 16384, the largest power of two whose cell at 1023 keeps its shifted bits in a word.
    - *Difference left.* The record's limit (`0xc4ba`) is -768 from the older job (X, the seven bodies above) and 0 from
      E143's; what writes it is not read. The grey card's plan is within 4 of the plan of `meter=ev`, whose limit is 0.
    - *Tests (X).* `test_expose.mjs --meter-old`, 23 checks: the above, a cell's two limits, the statics put back, and as
@@ -5835,9 +5883,8 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
      target of 644 and below 691, so std + 691 is reached on the TGs alone and is D elsewhere. The metering mode is set
      by the property there, not in the menu. `test_facts.mjs` has each body's values and eight refusals of a changed
      job.
-   - *Open.* At movie, and with the spot at the AF target (hle-gaps/4.3.md 4.3.95 for E143, E146 and E147); the second
-     request (kind 1); the areas; who fills the request on the camera; each body's own grid place; the mode chosen in
-     the older bodies' menus.
+   - *Open.* (At movie, and with the spot at the AF target: closed by finding 222.) The second request (kind 1); the
+     areas; who fills the request on the camera; each body's own grid place; the mode chosen in the older bodies' menus.
 
 202. **The TG bodies' accelerometer, level gauge and orientation, and a compass that shows the heading** (2026-12-26,
    `src/lab/acc.mjs`, `src/lab/tgsensors.mjs`, `test/test_tgsensors.mjs`). Finding 195 left the accelerometer of E129,
@@ -6106,7 +6153,8 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    recording level's gain is applied from the body's own tables (A-SOUNDIN-3), and not with a plug in the microphone
    jack (A-SOUNDIN-1). The track is a silence without an input or with MODE_MOVIE_RECORD_SOUND off. A body without the
    path refuses the input by name and keeps the silence; none of the 16 is such a body. No audio driver runs, so no
-   meter on the camera's screen moves.
+   meter on the camera's screen moves. With `--audio on` (E134, E137, E139, E144, E148) the driver runs, but its port
+   records nothing in a movie (X), and the track is made the same way (`docs/hle-gaps/4.5.md` 4.5.11).
 
    **The time code that stands (finding 203's open point), narrowed.** On E118 the screen's time code is one of 114
    items filled in a row (`0x50c7f481` to `0x50c7f4c6`, D). Its fill is `0x50c82235`, which asks the movie time query
@@ -6128,8 +6176,9 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    makes the same calls as before until a sound input comes.
 
    **Open:** the level tables' effect on another gain of the IC (only the PGA's is read); the format's choice on E142
-   and E140; the microphone jack's gain; the audio driver itself on the 16 (their meters, sound memos and operation
-   sounds), which needs the port at `0x9bf00000`; what redraws the time code of E137 and the E118 family.
+   and E140; the microphone jack's gain; the audio driver itself on the 16 (their meters and sound memos), which needs
+   the port at `0x9bf00000` (the operation sounds of five bodies: `docs/hle-gaps/4.5.md` 4.5.11); what redraws the time
+   code of E137 and the E118 family.
 
 206. **Play Movie on the 16 older bodies** (2026-12-27, S-MOVPLAY: `src/lab/playmovie.mjs`, `src/lab/camapp.mjs`
    `movie_info`, `movie_start`, `movie_run`; `src/fw/facts-play.mjs` `movieInfoLayout`; D unless tagged). Since finding
@@ -6146,18 +6195,18 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
      (`0x5019028c..0x501902dc`, ids 0x4f to 0x51) and AVM_FILE (`0x501903dd`, 0x4b) are CPU 0's. AVM_COM, AVM_P1V,
      AVM_P1A, AVM_P2V, AVM_P2A, AVM_FM, AVM_SCA, AVM_AVB and AVM_MP4 (`0x501903f8..0x5019051c`, ids 0x1009 to 0x100e,
      0x1043, 0x1045, 0x1048) are CPU 1's. E145 (`0x5018559b..`), E139 (`0x50190e29..`) and E118 (`0x5017722b..`) have
-     the same split. No older body has a native CPU 1 in the lab, and the play module that asks the player runs natively
-     on none of them.
+     the same split. No older body has a native CPU 1 in the lab, and the play module that asks the player ran natively
+     on none of them (since finding 213 it does on 13 under camapp 3; movies were not tried there).
 
    **What the GUI asks.** The player's callers are the same code on the 19 bodies, so the lab answers where the play
    module would. The requests, X on E143's native module with a movie of the lab's own, 75 pictures at 25 a second:
    - PLAY sends getMovieInfo (sync 4). OK opens the wizard. OK on Play Movie sends PlyMov::play (async 101, E143
      `0x50ad5df8`, E144 `0x50854f21`).
    - The module calls the request's notify with a CBS id as the stack argument and the player's state as the data. First
-     kind 3 with 86, CBS_START_PLAY_MOVIE. Then kind 3 with 1 as the first picture is shown, and again after each second
-     of the movie and at the end. Last kind 2 with 23, CBS_END_PLAY_MOVIE. The state: +8 the word 3, +12 the seconds
-     played, +16 the length and +20 the position in 1/600 s, +28 the start's time code (the first state alone), +36 its
-     kind.
+     kind 3 with 86, CBS_START_PLAY_MOVIE. Then kind 3 with 1 at each second, at each time code of the file and at the
+     picture behind it, and at the end (`docs/hle-gaps/4.8.md` 4.8.61). Last kind 2 with 23, CBS_END_PLAY_MOVIE. The
+     state: +8 the whole seconds of the length, +12 the seconds played, +16 the length and +20 the position in 1/600 s,
+     +28 the time code where the file has one at that picture, +36 its kind.
    - On the end the GUI sends sync 260 and startSingleFrame (8), and is back at the movie's view. MENU in a movie sends
      260 at once (X, E144).
    - The callback (E143 `0x50ad604e`) compares the same ids on the 19 bodies, 86, 81, 91, 85, 23, 54, 57, 56 (X, the
@@ -6185,18 +6234,17 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    view, the index view (X, E144: by hand) and the erase. S-PLAYVIEW shows the small picture of the file's vendor data,
    as E143's module does (4.8.46), and the record is the file's: date, size, rate, time code, and on E144 and E148 bytes
    and length, which their view draws. Play Movie reads the file from the card by the format's public definition and
-   decodes its pictures with `src/dev/h264.mjs`, the form of the lab's own files (I_PCM and skipped macroblocks). They
-   go onto the live view's plane at the file's rate by lab time, and the notify gives the states above. MENU ends it.
-   That the other bodies' modules send the same states at the same times is I, from the callback that takes them.
-   canReserveWiFiTransfer (460) answers 0 for a movie: its component asks for the file types 1, 3 and 5.
+   decodes its pictures with `src/dev/h264.mjs`, the form of the lab's own files (I_PCM, Intra_16x16 and skipped
+   macroblocks). They go onto the live view's plane at the file's rate by lab time, and the notify gives the states
+   above. MENU ends it. That the other bodies' modules send the same states at the same times is I, from the callback
+   that takes them. canReserveWiFiTransfer (460) answers 0 for a movie: its component asks for the file types 1, 3 and
+   5.
 
-   Limits. The sound is not played. The exposure fields of the record stay 0 (E143's module gave 2 for the metering and
-   for the quality, X). The date is the file's own (`mvhd`), where E143's module gave 0 (X). A file of another form, as
-   a camera's own, shows its view where it has the vendor data's picture, else grey with the reason in the status; Play
-   Movie on it stops the session as `S-MOVPLAY: <file>: picture 1: <reason>`. A play from another position than the
-   start is refused by name too. Pause (OK in a movie, async 106) is finished with nothing done and counted: the GUI
-   waits in ID_ST_MOVIE_PAUSE_PREPARE until the movie's end and then goes back to the view (X on E144, E145, E142,
-   E118).
+   Limits. The exposure fields of the record stay 0 (E143's module gave 2 for the metering and for the quality, X). The
+   date is the file's own (`mvhd`), where E143's module gave 0 (X). A file of another form, as a camera's own, shows its
+   view where it has the vendor data's picture, else grey with the reason in the status; Play Movie on it stops the
+   session as `S-MOVPLAY: <file>: picture 1: <reason>`. A play from another position than the start is refused by name
+   too. Pause, steps, searches, volume and sound: `docs/hle-gaps/4.8.md` 4.8.61.
 
    **Run (X).** `test_playoldmovie.mjs session` on the 16, 14 of 14 on each: REC, 2 s, REC, PLAY shows the view with the
    file's small picture; OK, OK plays it. The plane gets each new picture of the file, one at each of its sync samples
@@ -6212,14 +6260,15 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    the 16 that goes to playback with a movie on the card changes: the movie is listed, the view and the stand-ins list
    (S-MOVPLAY) with it, and `movies_hidden` is gone from the status (`movie_play` is new).
 
-   **Open:** pause, search and frame by frame; the sound; a camera's own stream (High profile, CABAC); the native
-   player, which needs CPU 1 and the play module there; Rotate and the edits of a movie.
+   **Open:** a camera's own stream (High profile, CABAC); the native player, which needs CPU 1 there; Rotate and the
+   edits of a movie.
 
 207. **HDR bracketing and Focus BKT before the OM-1, and which body has which bracket** (2026-12-27,
    `src/lab/camapp.mjs` S-AEBKT and S-RELSEQ, `src/lab/drive.mjs`, `src/lab/focusbkt.mjs`, `src/fw/facts-focus.mjs`; X
    unless tagged). Every bracket but the AE, WB and ISO ones stopped by name on the 16 older bodies (findings 185 and
    199). An HDR bracketing takes its 3, 5 or 7 files now on the nine bodies that have one, and Focus BKT its files on
-   E144 and E148. The others still stop by name.
+   E144 and E148. The others still stopped by name (HDR1, HDR2, the ART bracket and Multiple Exposure until finding
+   219).
    *Which body has which.* The descriptor DB does not tell: all 16 have the settings of every bracket and of Multiple
    Exposure with the same values (D). The table is from the menu's rows, the titles at the dial's AP, and what the
    application does when the setting is written.
@@ -6250,7 +6299,8 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    takes all the frames, as E143's own sequence does with S2 held 120 ms. S2 held on takes no more. Under camapp 3 the
    application asks for the further frames itself, and S-TAKEPIC's series takes them (E125, E134, E137, E139, E144 and
    E148), with S2 down 60 ms or 1.5 s.
-   *HDR1 and HDR2* merge their frames into one file and stop by those names, also where AP set HDR1.
+   *HDR1 and HDR2* merge their frames into one file and stop by those names, also where AP set HDR1. (Until finding
+   219.)
    *Focus BKT, the settings.* With the bracket menu's switch and MODE_BRACKET_MF_ONOFF on, E144's application copies the
    number of shots (property 36274, 99 at first) to MODE_BRACKET_MF (38626), puts the drive at 31 and the AE bracket
    out. E148's puts the drive at 32. The AF library's plan reads MODE_BRACKET_MF on E144 (`0x506b4ed4`) and the switch
@@ -6281,10 +6331,12 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    *Beside it.* With the bracket menu's switch on and no AE bracket, S-AEBKT took value 0's record, which has no frames,
    for a bracket. It wrote the kind 1 with 0 frames, MODE_AUTOBKT then read 29, and the release stopped by name (E144).
    Focus BKT leaves the settings so when it goes off. It is no bracket now.
-   *What stops by name.* HDR1 and HDR2; Focus BKT with a charge time (property 62274: TAKE's wait before each frame),
-   under camapp 3, and with S-LENS, which has no focus group; Focus Stacking; the ART and FL brackets; Multiple
-   Exposure. Of the 16 only E144 and E148 run the lens natively. E130, E133, E140 and E142 say so themselves: AP's Focus
-   Bracketing answers "This lens is not supported" or "This function requires a compatible lens".
+   *What stops by name.* Focus BKT with a charge time (property 62274: TAKE's wait before each frame), and with S-LENS,
+   which has no focus group; Focus Stacking; the FL bracket. (HDR1, HDR2, the ART bracket and Multiple Exposure: until
+   finding 219. Focus BKT under camapp 3: until finding 215.) Of the 16 only E144 and E148 run the lens natively by
+   default; six more do with `OM_EMU_LENS=native` (finding 220). E130, E133, E140 and E142 say so themselves: AP's Focus
+   Bracketing answers "This lens is not supported" or "This function requires a compatible lens". With the native lens
+   E140 and E142 take it (finding 220).
    *Run.* `emu/test/test_hdrbkt_old.mjs`: units 7/7; sessions 21/21 on E144, E148, E125, E134, E137 and E139, 18/18 on
    E118, E120 and E122, 2/2 on E130, E133, E140 and E142 (both stops), 1/1 on E129, E132 and E145. Control: the mutant
    no-aebkt takes the frames at one exposure. `emu/test/test_focusbkt_old.mjs`: units 8/8; sessions 16/16 on E144 and
@@ -6293,17 +6345,16 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    **Golden.** No session is expected to move: golden.json is E143's, whose default session does not use S-RELSEQ. Not
    run. Five settings more are looked up at each S2 under camapp 1, so such a session may shift by some microseconds.
    **Open.**
-   - HDR1's and HDR2's merge, and the ART bracket and Multiple Exposure. On E143 REC_IMAGE's own modes and TAKE's lists
-     make them (4.3.80, 4.3.89). Under camapp 1 TAKE does not run on these bodies, and nothing makes those requests.
-   - Focus BKT on the bodies with S-LENS: a native lens there comes first. The rule already finds the library's
-     functions on E125, E134, E137, E139, E140 and E142.
-   - Focus BKT under camapp 3 on E144 and E148, and its charge time.
+   - (HDR1, HDR2, the ART bracket and Multiple Exposure: closed by finding 219.)
+   - (Focus BKT on E125, E134, E137, E139, E140 and E142: closed by finding 220, with `OM_EMU_LENS=native`.)
+   - Focus BKT's charge time. (Under camapp 3: finding 215.)
    - What the settings of HDR do on the TG bodies, and E148's and E132's menus.
 
 208. **LIVE TIME and LIVE COMP on the 16 bodies of control camapp 1** (2026-12-27, `src/lab/liveshot.mjs`,
    `src/fw/facts-live.mjs`, `src/lab/drive.mjs` `openExposure`; X unless tagged, addresses E143's unless a body is
    named). BULB worked there since 4.3.83; a release at LIVE TIME or LIVE COMP ended the session by name. LIVE TIME now
-   gives its picture. LIVE COMP is prepared, takes its first frame and stops by name after it.
+   gives its picture. LIVE COMP is prepared, takes its first frame and stops by name after it (until finding 217, which
+   writes its file).
 
    - **Which settings make one (D).** Not MODE_SHUTTER (setting 4) alone. The application's tests ask MODE_EXPOSE
      (setting 24 on the 19 bodies, X) too:
@@ -6340,12 +6391,14 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
      release (`ruleOf`), so `ports.mjs` has no row for it.
    - **The change.** S-RELSEQ keeps the exposure open between the two presses, or to MODE_BULB_LIMITTER's minutes,
      answers the two getters, sets the words while it is open and posts the updates. The file's ExposureTime is the time
-     it was open. LIVE COMP's first press takes two of its frame times (MODE_COMPOSITE_TIME; that the second is the dark
-     frame is I) and sets the ready state; INFO, S1 and MENU keep it, PLAY and another shutter mode clear it. The next
-     press starts the series, with MODE_NR off the first one: the running time is drawn, and at the end of the second
-     frame, or at a press before it, the session ends: `S-RELSEQ: LIVE COMP: the merge of the series' frames is not
-     modelled: asked after frame 2 of 1000 ms`. No sum is made for it. Neither works after the self timer or without S2,
-     as BULB: by name. Under camapp 3 the older bodies refuse both by name as before, now at MODE_EXPOSE's values too.
+     it was open. LIVE COMP's first press takes one of its frame times (MODE_COMPOSITE_TIME), a dark frame, as E143's
+     request has it (`docs/hle-gaps/4.3.md` 4.3.119; I on these bodies; two frame times until then), and sets the ready
+     state; INFO and S1 keep it (MENU too until finding 217), PLAY and another shutter mode clear it. The next press
+     starts the series, with MODE_NR off the first one: the running time is drawn, and at the end of the second frame,
+     or at a press before it, the session ends: `S-RELSEQ: LIVE COMP: the merge of the series' frames is not modelled:
+     asked after frame 2 of 1000 ms`. No sum is made for it. (Since finding 217 the series goes on to its file.) Neither
+     works after the self timer or without S2, as BULB: by name. Under camapp 3 the older bodies refused both by name as
+     before, at MODE_EXPOSE's values too, until finding 214.
 
    *Result (X).* One session a row, S1 and S2 as keys, 3.06 s between the presses, a half press in between:
 
@@ -6364,22 +6417,22 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    **Golden.** Nothing should move: no recorded session releases at these settings. `golden.mjs` was not run.
 
    **Open.**
-   - LIVE COMP's merge, its end before the second frame, and with them its file; LIVE TIME's picture is S-SCENE's at the
-     metered time, however long it was open, and does not build up on the screen.
+   - (LIVE COMP's merge, its end and its file, and LIVE TIME's picture as it grows: closed by finding 217.)
    - LIVE TIME has no dark frame here, as BULB has none; E143's has one of the same length.
    - The black screen during LIVE COMP's preparation: E143 draws "Preparing for composite shooting. Please stand by.",
-     E144 under camapp 1 does not, though its resources have the text.
-   - MENU gives the prepared state up on E143, and does not here.
-   - At AP the screen counts frames of "1/2sec" while MODE_COMPOSITE_TIME reads 1 s, which the lab takes. Which setting
-     the screen reads there is not known (?). A frame time is computed; the camera takes a nominal one from a table
-     (`0x503bb3d9`, D: 60 s for 64).
+     E144 under camapp 1 does not, though its resources have the text (finding 217 lists what was tried).
+   - (MENU gives the prepared state up here too since finding 217.)
+   - (At AP, where the screen counts frames of "1/2sec" while MODE_COMPOSITE_TIME reads 1 s, the frame time is the
+     exposure plan's: finding 217.) A frame time is computed; the camera takes a nominal one from a table (`0x503bb3d9`,
+     D: 60 s for 64).
    - LIVE TIME's readouts at the interval of MODE_LIVE_MENU_TIME are not made, as on E143 (4.3.86).
 
 209. **Pro Capture on the older bodies, and what their High Res Shot asks for** (2026-12-27, `src/lab/drive.mjs`,
    `src/lab/camapp.mjs` S-RELSEQ procap_start; X unless tagged). Under control camapp 1, their default, S2 at a drive of
    Pro Capture or High Res Shot stopped the session by name (finding 185). Under camapp 3 Pro Capture took no picture
-   and said nothing. Pro Capture now writes its frames under camapp 1, those from before S2 first. High Res Shot stops
-   by name under both.
+   and said nothing. Pro Capture now writes its frames under camapp 1, those from before S2 first. High Res Shot stopped
+   by name under both; under camapp 1 a tripod's takes its picture since finding 218. (Pro Capture under camapp 3:
+   finding 214.)
    - *Which bodies.* By the drive's records on all 19 images: Pro Capture is the drives 38 (high speed) and 39 (low) on
      E125, E134, E137, E139, E144 and E148, and 38 alone on E129, E132 and E145, always with the electronic shutter.
      High Res Shot is the drive 36 on E118, E122, E125, E134, E137, E139 and E144. On E148, as on E143, it is no drive
@@ -6407,37 +6460,39 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
      mechanism, since the shutter is electronic. An AE bracket with it stops by name.
    - *Under camapp 3.* S1's take-ready has the kind `0x4000` (E144 reads it at `0x502a3a50`, E145 at `0x5027e6f8`; D),
      which S-TAKERDY does not answer, and the application then asks for nothing at S2. With it answered in a probe,
-     E144, E145 and E148 send TAKE_EXEC command 18 right after S1. So the session stops by name at S1 on the nine
-     bodies.
+     E144, E145 and E148 send TAKE_EXEC command 18 right after S1. So the session stopped by name at S1 on the nine
+     bodies, until finding 214.
    - *High Res Shot, asked.* On a tripod (MODE_PIXSHIFT_SR_HANDHELD 0) under camapp 3, S2 sends command 11 and seven
      12s, eight frames, on E125, E134, E137, E139, E144 and E148, as on E143 (hle-gaps/4.3.md 4.3.93). In a probe that
      answered all eight on E139, S1's rise asked REC for one file of the eight shots, Mode 4108 (REC_EXEC_MAIN 16).
      Handheld (1, the store's value on E139 and E144) S1 sends the ordinary take-ready and S2 sends nothing.
-   - *High Res Shot, where it stops.*
+   - *High Res Shot, where it stops.* (Under camapp 1 a tripod's takes its picture since finding 218, on the six bodies
+     with a `*`.)
 
      | Body | camapp 1 | camapp 3, tripod | camapp 3, handheld |
      |---|---|---|---|
-     | E118, E122 | S2, by name | no camapp 3 | no camapp 3 |
-     | E125, E137 | S2, by name | S2, at command 11 | no such setting |
-     | E134 | S2, by name | S2, at command 11 | not run |
-     | E139, E144, E148 | S2, by name | S2, at command 11 | S2, nothing was asked, by name |
+     | E118, E122 | S2, by name | S2, at command 11 (finding 216) | not run |
+     | E125, E137 | S2, by name * | S2, at command 11 | no such setting |
+     | E134 | S2, by name * | S2, at command 11 | not run |
+     | E139, E144, E148 | S2, by name * | S2, at command 11 | S2, nothing was asked, by name |
 
      (E144's handheld run was made before the stop had its name: S2 asked for nothing.) E148 under camapp 1 would have
-     taken one ordinary picture, since its drive is a single. A picture is not near: the file needs REC_IMAGE's request
-     with the eight Bayer frames and the DSP's composition, which the lab has on the three OM bodies only (S-HIRESCOMP,
-     4.3.97).
+     taken one ordinary picture, since its drive is a single. The file needs REC_IMAGE's request with the eight Bayer
+     frames and the DSP's composition (S-HIRESCOMP, 4.3.97). Under camapp 1 it is written since finding 218, with the
+     lab's composition.
    - *Run.* `emu/test/test_procapold.mjs`: units 12/12; sessions 13/13 on E139 and E148, 10/10 on E125, E129, E132,
      E134, E137, E144 and E145. `bin/test.mjs` runs E139, E145 and E148. Each: S1 alone (no file); S1 2 s and S2 0.2 s
      (as many kept as the rule says, consecutive files, the callbacks); S2 held 1.5 s (E139: 25 files, the limit); a
      single picture after it; PLAY; the stop under camapp 3. On E139 and E145 the drive is chosen by the keys; on E139
-     and E148 High Res Shot stops by name three ways. Control: the mutant procap-no-pre has no file from before S2.
+     and E148 High Res Shot stops by name three ways (since finding 218 the one under camapp 1 is the handheld form).
+     Control: the mutant procap-no-pre has no file from before S2.
    - **Golden.** Not run. One more setting is read at each S1 under camapp 1 and one at each S2, so such a session may
      shift by some microseconds of lab time.
    - **Open.** (1) The shots free and the time to write a file bound the kept frames on a camera and are not modelled.
-     (2) That the frames start with S1's END_FOCUS, also when the focus fails, is I. (3) Pro Capture under camapp 3:
-     TAKE's own shots and events for command 18. (4) Why S2 asks for nothing handheld is not read. (5) The electronic
-     drives other than Pro Capture still click under camapp 1, since Standby does not run there and the shutter's mode
-     is not read.
+     (2) That the frames start with S1's END_FOCUS, also when the focus fails, is I. (3) (Pro Capture under camapp 3:
+     closed by finding 214.) (4) Why S2 asks for nothing handheld is not read (finding 218 has what is known of the
+     handheld form). (5) The electronic drives other than Pro Capture still click under camapp 1, since Standby does not
+     run there and the shutter's mode is not read.
 
 210. **The custom self timer, the electronic shutter's series and AP's AE bracket under camapp 3 before the OM-1**
    (2026-12-27, `src/lab/camapp.mjs` takepic_event, takepic_burst, takepic_burst_shot, takepic_burst_end,
@@ -6454,7 +6509,7 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    | `0x04080034` | a frame's exposure is done | a single frame `0x5029fa1e`, a series `0x5029e1d3`, `0x502a32e4` |
    | `0x04080035` | the release's exposures are over | a single frame `0x5029fa8b`, a series' end `0x502a30b6` |
    | `0x04080037` | in place of 35 where a dark frame follows | `0x5029fa65` |
-   | `0x04080050` | after a series' first frame, under conditions not read | `0x5029e21d` |
+   | `0x04080050` | after a series' first frame in a sequential drive (finding 215) | `0x5029e21d` |
 
    E143 posts them in this order natively (X): a single picture 36, 35, 34, the reply, 33; a mechanical series 36, 34
    and the reply for each frame (50 after the first), then at the stop 35, the replies 6784 and 33. E144's code has a
@@ -6481,13 +6536,14 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    *The change.* S-TAKEPIC posts 36, 34 and 35 on these bodies. It takes a command 18 as so many frames, each with a
    shot of TAKE's own allocator (it waits while none is free) and the events above, up to the count or to the stop, then
    answers it once (6784 after an abort). An aborted frame's shot goes back. No stand-in is new, none goes. 37 and 50
-   are not posted.
+   were not posted (37 is since finding 214, 50 since finding 215).
 
    *E125's custom self timer.* While its setting 678 is 1, the value at the start (`0x50977243`), the sequence focuses
    once more as the timer runs out (`0x50989f44`, TAKE_FUNC 42) and asks for the first picture only once three marks are
    set (`0x50987892`): the AF's result, and the component events 17886 and 17887. The module events that lead to these
    two are not known (?). That case is still refused by name as the timer starts. With 678 at 0 the timer works as on
-   the other bodies (X). What the setting is called is not read, nor whether the others have one like it.
+   the other bodies (X). Finding 215 has the events, and the timer takes its pictures. What the setting is called is not
+   read. E118, E120 and E122 have the same one (finding 216).
 
    *Result (X).* `--camapp 3`, the 13 bodies.
 
@@ -6500,31 +6556,32 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    | AE bracket in an electronic drive | E144, E148, E139, E134, E137, E125 | 3, the same |
 
    Each release has one take-complete, every shot is freed, and the phase is back at rest. The custom timer's frames
-   come some 0.6 s apart, E148's 0.8 s: its application starts the next timer about 150 ms after the picture (X; why is
-   not read). On E129 and E132 the electronic drive exposes 1/1000 s F2 where the single picture has 1/500 s F2.8 (X;
-   what chooses it is not read).
+   come some 0.6 s apart, E148's 0.8 s: its application starts the next timer about 150 ms after the picture (X; the lab
+   had no histogram unit there, finding 215). On E129 and E132 the electronic drive exposes 1/1000 s F2 where the single
+   picture has 1/500 s F2.8 (X; what chooses it is not read).
 
    *Control.* With the mutant `takepic-no-exposure`, which posts none of TAKE's exposure events, the custom timer takes
    more than four pictures in 5 s (E144, E142), and AP's bracket frees no shot and stays in its phase (the four).
 
    *What still speaks against camapp 3 as the default (X unless tagged).*
-   - On all 13: PLAY shows No Picture with a file on the card (`SS_PLAY_SINGLE/ID_ST_NO_PICTURE`), where camapp 1 shows
-     the picture. This comes first. LIVE TIME, LIVE COMP, HDR1 and HDR2, the ART and focus brackets and Multiple
-     Exposure stop by name (D; an HDR bracketing takes its files, finding 207). BULB has no dark frame and no running
-     time on the display. Movies were not tried under it for this finding.
+   - (As of finding 219.) The eye at the finder in playback stopped the session on seven bodies (E144, E139, E134, E137,
+     E140, E125, E130; finding 213). This comes first. LIVE COMP stops by name after its series' first frame (finding
+     214; before that it did not stop but waited in the sequence's phase 3, X), and so does the FL bracket at the
+     request. BULB has no dark frame. Movies were not tried under it.
 
    | body | besides |
    |---|---|
-   | E144, E139 | High Res Shot and Pro Capture stop by name (finding 209) |
-   | E148 | the same. The histogram's end is S-HISTWAIT's, with `0x37001303` in the error log (finding 192) |
+   | E144, E139 | High Res Shot stops by name (finding 209) |
+   | E148 | the same |
    | E134, E137 | the same |
-   | E125 | the custom self timer with the setting 678 at 1, its start value; High Res Shot and Pro Capture stop by name |
-   | E145, E129, E132 | Pro Capture stops by name. An AE bracket made by the settings alone, in a sequential drive, stops by name; no menu there was found to make one (finding 199) |
+   | E125 | the same |
+   | E145, E129, E132 | An AE bracket made by the settings alone, in a sequential drive, stops by name; no menu there was found to make one (finding 199) |
    | E130, E133, E140, E142 | an AE bracket by the settings alone, outside AP, in a sequential drive stops by name: the application itself asks for no picture (finding 199) |
-   | E118, E120, E122 | no camapp 3 shot at all: TAKE's requests have another form (finding 198) |
+   | E118, E120, E122 | the custom self timer with the setting 678 at 1, its start value; High Res Shot on E118 and E122; HDR1 on E120; on E118 and E120 LIVE COMP already at the second S2 (finding 216) |
 
-   Pro Capture stops at S1, since its take-ready has a kind that S-TAKERDY does not answer; without that stop S2 took no
-   picture and the phase was not back at rest 2.5 s after the release (X, eight bodies). Finding 209 has what TAKE does.
+   Pro Capture stopped at S1 until finding 214, since its take-ready has a kind that S-TAKERDY does not answer; without
+   that stop S2 took no picture and the phase was not back at rest 2.5 s after the release (X, eight bodies). Finding
+   209 has what TAKE does.
 
    *Run.* `test_takeseries.mjs` and `test_takeold.mjs` on each of the 13 bodies; `test_seq_old.mjs` and
    `test_oldgates.mjs` on E144; `test_takepic.mjs` and `test_silentseq.mjs` on E143; `test_standins.mjs --units`;
@@ -6532,13 +6589,13 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    **Golden.** No session is expected to move (D: the change is for bodies of `old_shot` under camapp 3 alone, and
    golden.json is E143's). Golden was not run.
    **Open**
-   - Playback under camapp 3 (findings 192, 193).
-   - Pro Capture: TAKE's own shots and events for its command 18 (finding 209).
-   - High Res Shot, HDR1 and HDR2, the ART and focus brackets, Multiple Exposure, LIVE TIME and LIVE COMP.
-   - E125's custom self timer with the setting 678 at 1: the sources of the events 17886 and 17887.
+   - Playback under camapp 3: what finding 213 leaves.
+   - High Res Shot and LIVE COMP's merge. (Pro Capture and LIVE TIME: finding 214. Focus BKT: finding 215. HDR1 and
+     HDR2, the ART bracket and Multiple Exposure: finding 219.)
+   - (E125's custom self timer with the setting 678 at 1: closed by finding 215.)
    - The lab records a picture before the next frame starts, some 33 ms of lab time, so a drive set to 60 frames a
      second (E139, E134) gives about half.
-   - The events `0x04080037` and `0x04080050`.
+   - (The events `0x04080037` and `0x04080050`: findings 214 and 215.)
 
 211. **What the older bodies' files say: TAKE's own fills on E118, E120 and E122** (2026-12-27;
    `src/fw/facts-takeold.mjs`, `src/lab/rec.mjs` `take_fills_old`; D unless tagged, addresses E122's).
@@ -6579,6 +6636,8 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    | thumbnail, bytes | 903 | 903 | 443 | 443 | 443 |
    | preview, bytes | 0 | 0 | 0 | 0 | 0 |
    | PixelXDimension, Y | 5184 3888 | 5184 3888 | 1600 1200 | 1600 1200 | 1600 1200 |
+
+   (The columns of the 13 others are as of 2026-12-27; since finding 221 their fills run too.)
 
    The model name, the body code and the internal serial number are each body's own, from the template:
 
@@ -6645,9 +6704,9 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    (20/20); `test_raw_old.mjs` on E118, E122 and E130; `test_exif_old.mjs`, `test_iauto.mjs` and `test_relseq.mjs
    --series` on E118. Not run: `test-all.mjs`, `golden.mjs`, `modelcheck.mjs`, and `test_exiftie.mjs` on E146 and E147
    after the change. **Golden.** Not run. No move is expected: E143's route is as before. **Open**
-   - The 13 others: TAKE's fills are there in another form (E144's last three `0x502a8412`, `0x502a875c`,
-     `0x502a8814`, the set `0x5030b3cc`), not run. Their lens, metering, resolution and maker note stay the template's.
-   - Flash 0 and flash mode 0 on the E118 family, where E143 has 8 and 2: not read whether a camera writes 0 there (?).
+   - (The 13 others, whose fills have another form: closed by finding 221.)
+   - Flash 0 and flash mode 0 on the E118 family, where E143 has 8 and 2: a camera writes Flash 8, 16 or 24 there
+     without a flash (D, finding 221). The lab does not run that fill.
    - The white balance gains (0100) are REC_PREPRO's step (H-RECWB), which runs on E143, E146 and E147 alone.
 
 212. **The walks on the 16 older bodies: longer, from movie and playback too, and what they met** (2026-12-27; X unless
@@ -6752,10 +6811,10 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
      3. E120: LV on the screen of the |o| button (panel 27) after two turns of the mode dial and OK ends on panel 10.
         What the panel is was not read (?).
      4. E134, E144 and E148: High Res Shot (S-RELSEQ; the drive's setting 3265 at 36, on E148 the setting 755; finding
-        209).
-     5. E137: MENU, after a touch on the screen of the shortcut button with the finder on, S1, DOWN and OK: the GUI
-        jumps to `0x00008940`, which is no code (X). The cause is not found (?). It stopped so before 2026-12-27 as
-        well.
+        209). A tripod's takes its picture since finding 218, so E134's script passes; E144's and E148's are the
+        handheld form, which stops. 5. E137: MENU, after a touch on the screen of the shortcut button with the finder
+        on, S1, DOWN and OK: the GUI jumps to `0x00008940`, which is no code (X). The cause is not found (?). It stopped
+        so before 2026-12-27 as well.
    - **Level Adjust on E118, E120 and E122** waits for its samples for good: these bodies have no accelerometer in the
      lab (no fact `acc`). It is named in the table (`host/walkstops.mjs`, three `frozen` rows). On E148 the walk opens
      it. On the other twelve bodies the whole menu walk from the shooting screen met no row of that name, so the menu
@@ -6775,6 +6834,1021 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    own (slave 0x70, not read, ?); what the touch controller does with a finger that is down while it is stopped (?);
    the stops 1 to 3 and 5 named above; the menu walk from movie and playback, and a second press of DOWN in its lists;
    on E130 the Wi-Fi touch button is not drawn again after the zoom frame is left with OK (?).
+
+213. **Playback under control camapp 3 before the OM-1** (2026-12-28, `src/dev/imgpipeold.mjs`, `src/dev/imgpro.mjs`,
+   `src/lab/playmod.mjs`, `src/fw/facts-play.mjs`; E144's addresses unless named). Under `--camapp 3` PLAY showed No
+   Picture on the 13 bodies that take pictures under it (findings 192, 198, 210). The play module's six tasks were not
+   started there (H-PLAYSTART), since finding 193 had one program of their pipeline block and playback asks for more.
+   They run now on all 13: PLAY shows the picture, upright also where the camera was held turned, INFO its histograms,
+   the index view opens, and Erase takes the file off the card.
+
+   *What playback asks of the block (X, the words the driver writes).* Two unit masks name the program:
+
+   | A, B | program | asked by |
+   |---|---|---|
+   | `0x3061`, `0x101704` | a file decoded, prefiltered and scaled down | the single view |
+   | `0x3061`, `0x109704` | the same with the reduction unit first, +0x5d0 its codes | INFO's view |
+   | `0x3001`, `0x1704` | a file decoded at its own size | the index view's thumbnails |
+   | `0x3061`, `0x100004` | a picture in memory scaled down | a thumbnail into its cell; the enlarged view |
+   | `0x3061`, `0x108004` | the same with the reduction unit | the enlarged view's navigator |
+   | `0x3041`, `0x101704` | a file decoded and scaled without the prefilter | the enlarged view of 1023 x 683 (E137, E130); the view of 1602 x 802 (E145) |
+   | `0x3041`, `0x100004` | a part of a picture in memory enlarged | the enlarged view; MENU |
+   | `0x3001`, `0x4` | a part of a picture in memory copied | a cell of the index view |
+   | 0, `0x700` | a file decoded into the work buffer alone, its end on IRQ 149 | MENU, on four bodies |
+
+   A decode leaves its whole picture in the work buffer (A-IMGPIPEOLD-3, I), which the enlarged view reads (X).
+   A-IMGPIPEOLD-3 therefore changed: finding 193 left the buffer as it was. Some bodies add a form. E145's index view
+   filters along y alone (+0x1c60 `0x502`). E148, E134, E137, E133 and E130 also ask for the luma alone before the
+   enlarged view (A-IMGPIPEOLD-6, I), for the play module's face search. A program without the prefilter sends the word
+   +0x9c54 as the last one with it left it, 0 where there was none: the driver sets its own copy only for the prefilter
+   (E139 `0x5034a28f`, D; X by a watch on that copy). So MENU as a session's first use of the block sends 0.
+
+   *What the files on a card ask beside that.* Each of these stopped the session at first, and is modelled as E143's
+   block has it (A-IMGPIPE-10, -16, -20 and -21).
+   - A picture shot with the camera held turned (A-IMGPIPEOLD-7). It is decoded as it lies in the file, then copied into
+     the frame with a turn: +0x3064 / +0x30bc are 4 / 1 clockwise, 3 / 2 counterclockwise, 2 / 3 a half (X the words; I
+     what they do, from the pictures then upright by the file's Exif Orientation). The luma-alone program turns by
+     +0x3064 with +0x30bc 0. E145 filters a turned one along x alone (+0x1c60 `0x501`).
+   - A stream in parts, for a file above the play module's buffer (A-IMGPIPEOLD-8): the go enables +0x084 in place of
+     +0x07c, the codec stops at the length +0x2a0c with +0x070 bit 24, and +0x058 = `0x4000` goes on.
+   - A 4:2:0 file (A-IMGPIPEOLD-9): +0x28c8 `0x20000`, +0x2890 1, +0x2904 0, and rows of 16 lines.
+   - A file of an odd width or height (A-IMGPIPEOLD-10): 1023 x 683 is named whole, 1000 x 667 as 1000 x 666.
+
+   *INFO's histograms.* The detail view starts four runs of the VSC's histogram unit, for Y, R, G and B, and waits for
+   each run's end without a timeout. The kind-2 model had no such unit. It has now, by the same assumptions as kind 1's
+   (A-VSCHIST-1, -4 and -6): HIST1 +0x244, HIST2 +0x248, HIST3 +0x24c, the area +0xec..+0xf4, the bins at +0x2c00
+   (E144's start `0x50181465` -> `0x501871c2`, the end acknowledged at `0x50187228`, the bins read at `0x50187241`, D).
+   In the movie mode the firmware measures 720 x 404 of the TFT where the lab's plane is 640 x 480 (X: E144, E139, E137,
+   E134, E125): the pixels of the plane inside the area are counted and the rest adds nothing (A-VSCHIST-7, I). E148's
+   shooting screen starts a run too, so its stop no longer needs S-HISTWAIT (finding 192), which stays for kind 3.
+
+   *A picture two columns narrower than its frame.* 1023 x 683 makes a view of 718 of E144's 720 columns, and the
+   firmware puts it at the frame's first column. IMG1 shows the frame, not the decode, and `decoded_fit` refused it
+   (IMG_EDGE_UNKNOWN, X). On E143 1024 x 684 (898 of 900) was refused in the same way; both compose now.
+
+   *The page into the plane.* The imgpro unit's rectangle copy (`0x5034ffa7`) has one column word, and the library sends
+   a copy there only where both columns are equal (`0x50362526..34`, D). The model takes it for both (I). This answers
+   finding 188's first Open.
+
+   *Three facts by rule (D).* `play_spans`: MM's bank 0x22 of decoded pictures, in two pieces on E144, E148 and E137
+   (`0x503ec188`), and the codec's own bank, 0x5a or 0x56. `edit_pool`: the pool of kind 0x25 at `0x84000000` on E139
+   and E134 (E139 `0x503eb582`), and of kind 0x1b on E125 (`0x503f0c08`, table `0x50532494`), where INFO on a file of
+   4000 x 3000 reads into it (X). `play_rows`: the display driver's setter of IMG1's vertical scaler (E139
+   `0x50188c1f`).
+
+   *The scaler left on (H-REQEND).* The lab's own request for the scene's frame (H-REQ) may have IMG1 scaled vertically.
+   On E144 and E148 the attach of a still picture clears that (`0x50183661`). On the other eleven it does not (E139
+   `0x501840f5`, D), and the picture was refused (IMG_EDGE_UNKNOWN, X). Before DISPLAY's command 6, with which the
+   application opens playback, the harness now calls the firmware's own setter with equal heights, where the command's
+   packet places IMG1 (its word at +8 not 0: the AF frame's plane is opened by the same command, X on E130 and E139).
+   That a camera's through image is not scaled so, or ends so, is I.
+
+   *Result (X).* `--camapp 3`, three pictures, on each of the 13 bodies: PLAY, the index view and back, MENU and back,
+   Erase, a shot and PLAY again. The keys differ:
+
+   | body | index view, and back | Erase |
+   |---|---|---|
+   | E144, E148, E139, E134, E137, E142, E140, E125, E130 | the main dial | Delete, UP, OK |
+   | E133 | its keys `exp` and `custom_key` | Delete, UP, OK |
+   | E145, E129, E132 | the zoom lever, `afon` and `zoom_up` | OK, UP, OK, UP, OK: they have no Delete key |
+
+   *What each body still lacks under camapp 3 in playback.*
+   - E134, E137, E125, E145, E133, E130, E129: a file whose width or height is one more than whole MCUs (961 or 1601
+     wide, 1201 high) stops by name. Their driver names an MCU row or column less there, in a form not modelled. E144,
+     E148, E139, E142 and E140 show 1601 x 1201. On E143 a file of 1601 x 1200 stops too. The web page converts such
+     files first; a file put on the card from the command line does not pass through that.
+   - All 13: a 4:4:4 or a grey file, and a part of a file, stop by name. Movies, protect, share order, the calendar,
+     Rotate and the edits were not tried under camapp 3.
+   - E118, E120 and E122 take pictures under camapp 3 since finding 216, but not to this module: their USTART5 starts
+     four play tasks, without PLAY_DECODE, and their library decodes on another block (finding 193). Their playback is
+     S-PLAYSEQ's (finding 216).
+
+   *The eye at the finder in playback (X, `test_playcam3.mjs --eye`).* Until the release of this round it stopped the
+   session on seven bodies. On E144, E139, E134, E137, E140, E125 and E130 the application ends playback itself at the
+   eye (message 0x9052) and shows the shooting screen in the finder; as the eye leaves, it takes playback up again on
+   the monitor, with the same frame. On E148 playback goes on in the finder. What stopped was the lab's:
+   - The switch's check knew only the readers of module 9 that a switch has. The application's end of playback has more,
+     the same as when PLAY ends it (X: E144, E139, E137, E140). They are allowed there now.
+   - The log 0x37000718 (E144 `0x50184990`) is DISPLAY's note, at level 3, of a palette set twice (D: the same function
+     as E143's 0x3700140c, `0x501dc785`). It is taken where the application changes its screen in the switch.
+   - The log 0x0410800c on E137, E130 and E125: they ask the album manager for a still's album too (E137 `0x502b57fd`),
+     and it does not run (S-ALBM).
+   - The lab attached its live view while playback was opening on the monitor, over the picture, and the frame was refused
+     (IMG_EDGE_UNKNOWN; on E148 at the next INFO). The live view now waits for the picture or the shooting screen.
+
+   **Run.** `test_playcam3.mjs` on the 13 bodies, 25/25 each: the shown plane and the composite's pixels against the
+   file decoded and scaled apart from the model, each thumbnail in its cell, the card read back after Erase. Then
+   (`--photos` alone) 38/38, or 29/29 on the four without an accelerometer: shots at roll 90, -90 and 180, and files of
+   4:2:0, 4:2:2 in parts, 1023 x 683, 1000 x 667 and 4000 x 3000, each view against the test's own decode, scale and
+   turn; the enlarged view; INFO's bins against counts of the composite. Its control, a 4:4:4 file, stops. Controls:
+   without the play module PLAY finds no picture (13 bodies); without H-REQEND the frame is refused (the eleven).
+   `test_imgpipeold.mjs` (units 65/65 and 127/127; its sessions on the 13), `test_vsc2img.mjs` (the histogram unit),
+   `test_imgpipe.mjs`, `test_imgpro.mjs`, `test_facts.mjs` through `test-pure.mjs --facts`, `test_takeold.mjs` on the
+   13. On E143 `test_playmod`, `test_playindex`, `test_playzoom`; on E146 `test_playcopy`.
+   **Golden.** Not run. No move is expected: its sessions are E143's, whose block, banks and facts are as before (I).
+   **Open**
+   - The rest of playback listed above, and the play module on E118, E120 and E122.
+   - What +0x9c54 sets in the resizer, and the resizer's program, are not read.
+
+214. **Pro Capture, LIVE TIME and LIVE COMP under control camapp 3 before the OM-1** (2026-12-28, `src/lab/camapp.mjs`
+   takepic_keep, takepic_deliver, takepic_prepared, `src/lab/liveshot.mjs` TakeLive; X unless tagged, addresses E144's
+   unless a body is named). Pro Capture and both live exposures stopped by name there (findings 209, 210), or took no
+   picture. Pro Capture now writes its files, those from before S2 first, on the nine bodies that have it, and LIVE TIME
+   writes its file on the ten that have it, and on E118, E120 and E122 (finding 216). LIVE COMP is prepared, takes its
+   first frame and stops by name at the merge of the second. (Under camapp 1 the lab merges its own frames since finding
+   217.)
+
+   - **Pro Capture: what the application asks.** S1 posts the take-ready (TAKE_EXEC 0) with the kind `0x4000`. Only on
+     its event 32 does the application go on, and then at once, still at S1, with command 18 (at most 25 frames on E144
+     and E139, 1362 on E145). The lab had answered that kind with the status alone, so nothing came at S2. S2 is command
+     20, posted directly with no reply queue; S2 up is 17, and S1 up without S2 is 14.
+   - **What TAKE does with them (D).** The word at +8 of command 18's own packet (the handler lets only 11 and 18 there:
+     `0x502a3880..0x502a3889`) sets the byte `0x620d0fac` to 1 for its bit `0x4000` and else to 2 for `0x8000`
+     (`0x502a3a50..0x502a3a67`); command 20 sets it to 2 (`0x5029c8ca`, `0x5029cf39`, `0x5029f319`). TAKE_PROXY takes
+     the series' frames from S1 on in shots of its own allocator. Before S2 it keeps the last ones, by the pre-shutter
+     setting and the shots free, and frees the oldest (`0x50297d87`); each frame has its start and done events all the
+     same. Command 20 names the kept ones, the oldest first (`0x5029759d`, `0x50297ea6`, event `0x0408003b`), and then
+     each frame at its end, to the request's number, which counts the kept ones too (`0x50297bba`); a frame past it is
+     freed (`0x5029778e..0x50297799`). An abort frees the kept ones (`0x50297e66`). E143's own TAKE, which runs in the
+     lab, posts its events in this order (X).
+   - **S2 given already.** Where S2 is down as command 18 is sent, its word is `0x9020` in place of `0x5020` and no
+     command 20 comes: a touch release's (X, E144, E148, E139, E137, E134, E125), and the series asked for again as the
+     card is taken out with S2 held (X, E144, E137, E145). Every frame is named then, and none is from before the tap.
+   - **The card taken out with S1 held.** The application aborts (14) and on six bodies (E144, E148, E139, E145, E129,
+     E132) sends the next take-ready, and on its event command 18. On E139, E145, E129 and E132 that comes in one step.
+     TAKE_MAIN takes its queue in order, so a take-ready behind a stop is answered once the stopped release has ended,
+     an aborted exposure with it (`0x502a2665`, D). Back at rest with S1 up; the next series writes its files (X, the
+     nine).
+   - **With S1 kept after S2** the application asks for the next series by itself, and frames are kept anew, as on E143.
+   - **LIVE TIME.** One command 11, whose kind has the bit `0x20`. While it is open TAKE posts `0x04080039` each 500 ms
+     (`0x5029e3ac`, `0x5029f900`; D), on which the GUI draws the running time. A half press is command 19, a readout,
+     answered by `0x0408003a` with the count one up (`0x5029fbb5`, D). The second S2 is command 15.
+   - **Its dark frame.** E144 takes one at the shutter word `0x8000`, which is BULB's and LIVE TIME's, unless the noise
+     reduction is off (`0x502a647d..0x502a6585`, `0x502a39a8..0x502a39d3`; D). E143 has one as long as the exposure at
+     MODE_NR (setting 35) 16, its start value, and none at 0: 34, 37, then 3c, 35 and 33. The lab does the same, and the
+     file comes at the dark frame's end. If S2 is still down as the picture is finished, E130's and E142's applications
+     open another exposure, which stays open with no key down until the next press: with MODE_NR off at any press (20 ms
+     too), and with a dark frame shorter than the press (X). As the release ends E142's `0x5093af19`, called from
+     `0x50928a04`, reads both shutter keys down and marks the next release (X). E140 has the same function and does not
+     come there; E133, E134, E137, E139, E144 and E148 go to rest too (X). Whether a camera's TAKE is done that soon,
+     and why E140 differs, is ?.
+   - **LIVE COMP.** The take-ready and the request of the first press have the kind `0x2000` (`0x502a38b8`, D); E143's
+     events are 36, 37, 3c, 35, 34, 33, with no picture. On them the application sets its state "ready". The next
+     request has the kind `0x20`: its running time and first readout come, then the session ends: `S-TAKEPIC: LIVE COMP:
+     the merge of the series' frames is not modelled: asked after frame 2 of 1000 ms`. A press before that ends it by
+     name too. The frame time is the exposure plan's where the mode sets the exposure (finding 217), by the same
+     function as under camapp 1.
+
+   *Result.* Session on each body, the live view on, S1 and S2 as keys:
+
+   | body | Pro Capture (drive 38) | LIVE TIME | LIVE COMP |
+   |---|---|---|---|
+   | E144, E148 | files (also at 39) | one file | prepared, stop after frame 2 |
+   | E139, E134, E137, E125 | files at 38; at 39 not run | one file | the same |
+   | E142, E140, E133, E130 | not on the body | one file | the same |
+   | E145 | files | not on the body | the same, but the application asks for the series by itself after the preparation |
+   | E129 | files | not on the body | prepared; at the next S2 the application waits in its phase 5 and asks for nothing |
+   | E132 | files | not on the body | not run |
+   | E118, E120, E122 | not on the body | one file (finding 216) | prepared; E122 the same stop; on E118 and E120 the application asks for no series, and the second S2 stops by name |
+
+   On E144, S1 for 1.5 s and S2 for 0.2 s gave 20 files, 13 of them from before S2; S2 held for 2.5 s gave 25, the
+   request's number. After each release every shot was free again and the phase at rest.
+
+   BULB has its running time on the display there now, by the same events. S-TAKEPIC's text says all this; no stand-in
+   is new.
+
+   *Run.* `test_takelive.mjs` (new): Pro Capture 9/9 on E144, E148 and E137, 10/10 on E139 and E145; by touch 3/3 on
+   E144 and E137; LIVE TIME 8/8 on E144, E139, E137 and E130; LIVE COMP 4/4 on E144 and E130, 3/3 on E145; both parts
+   pass on E118, E120 and E122 too since their TAKE answers (finding 216). Controls: the mutants `procap-no-pre` (no
+   file from before S2), `procap-no-touch` (no file at a tap), `takepic-ready-first` (stops at the card's removal),
+   `no-liveupdate` (no time on the screen) and `take-other-ready` (S2 asks for no picture). The units are in
+   `test_takeseries.mjs`, 31/31, with `live-no-dark` as one more control. `test_takeseries.mjs` passed on its 13 bodies,
+   `test_procapold.mjs` on E139, E145 and E148, `test_liveshot.mjs` on E144, E145 and E130, `test_takeold.mjs` on E144
+   and E130, `test_takepic.mjs`, `test_bulb.mjs`, `test_silentseq.mjs` and `test_selftimer.mjs` on E143. The 13 bodies
+   of the table that are not in the new test had a session by hand.
+
+   **Golden.** Not run. Nothing should move: no recorded session is known to use camapp 3 on these bodies.
+
+   **Open.**
+   - LIVE COMP's merge and end, and with them its file. Why E118 and E120 ask for no series after the preparation (?).
+     On E129, what its application waits for in phase 5; E132's Live Composite was not reached in the scene menu.
+   - BULB's dark frame under camapp 3: E143 has one, and E144's test asks for one as at LIVE TIME (`0x502a64ea`, D). It
+     is not taken, and S-TAKEPIC's text says so.
+   - The second LIVE TIME exposure on E130 and E142 with S2 still down at the end (above); not looked at on E125.
+   - The card taken out with S2 held: the frame under way has no picture and its request stays held until a card is in
+     again, as in a sequential drive before this finding (X, E144, E137, E145).
+   - Pro Capture at drive 39 on E125, E134, E137 and E139: set from outside, the application put the drive back to 0.
+   - LIVE TIME's picture is S-SCENE's at the metered time, however long it was open. (Under camapp 1 it is the light of
+     its readouts: finding 217.)
+   - That LIVE COMP's preparation is two frame times, the second its dark frame, is I. E143's request asks for one dark
+     frame (`docs/hle-gaps/4.3.md` 4.3.119). Under camapp 1 the lab does that now; under camapp 3 it was not changed.
+   - High Res Shot and the FL bracket still stop by name under camapp 3, and Pro Capture in an AE bracket. (The other
+     brackets: finding 215. HDR1, HDR2, the ART bracket and Multiple Exposure: finding 219.)
+
+215. **What was left between the older bodies and `--camapp 3`: E125's custom self timer, the brackets, TAKE's last two
+   events** (2026-12-28, `src/lab/camapp.mjs` take_once, takepic_open_run, takepic_run_tick, takepic_capture, focus_set;
+   `src/lab/play.mjs` H-UIOUTSTART; X unless tagged, addresses E144's unless a body is named). It answers most of the
+   Open of finding 210. E125's custom self timer takes its pictures at its start setting, Focus BKT its files where the
+   lens runs natively, and the WB and ISO brackets theirs on all 13 bodies. ART, HDR1, HDR2 and Multiple Exposure are
+   finding 219's; the FL bracket still stops by name.
+
+   *E125's custom self timer.* With setting 678 at 1, the start's value, the sequence focuses before each picture. It
+   asks for the picture once the marks 2, 4 and 8 are set (E125 `0x50987892`). Its request is TAKE_FUNC 42 of kind
+   `0x10`, and TAKE makes the three marks (D, E125):
+
+   | mark | event | from |
+   |---|---|---|
+   | 4 | the AF's result, `0x04040024` or `0x04040025` | TAKE_FOCUS `0xb00`, sent at `0x50299c20`; in MF the mark is set at once (`0x50989f6a`) |
+   | 2 | `0x04030021`, the exposure's OK | TAKE_EXPOSE `0x903`, sent from `0x5029a412`, posts it at `0x50441e10`; with the exposure locked the mark is set at once (`0x50989f80`) |
+   | 8 | `0x04080040`, the end | `0x5029a47f` |
+
+   S-TAKEPIC publishes the three behind the request's reply. That the AF's result comes in the timer's own step is I, as
+   S-AFRESULT's. Three frames at 0.5 s with a timer of 1 s give three files, in focus or not, and a second series three
+   more. The second series first stopped at UI_OUT's full queue: each timer asks for its lamp, and nothing took the
+   requests. UI_OUT runs under camapp 3 on E144, E148, E139, E137, E142, E140, E125, E133 and E130 now, as it does on
+   E134 (H-UIOUTSTART), and on E118, E120 and E122, which finding 216 brought. On E129, E132 and E145 it does not:
+   E129's asks AUD_EXEC for the timer's sound, which nothing takes there. They take ten 2 s timer pictures in one
+   session without it.
+
+   *No AF beep there.* UI_OUT also plays the AF beep, whose commands go to AUD_EXEC, and AUD_MAIN, which takes them,
+   runs in the lab on E143, E146 and E147 alone. S-AFRESULT's AF state is what makes the application play it, and its
+   condition was "UI_OUT runs", so E144 and E148, whose state getter has E143's form, got it with UI_OUT: the fifth
+   focused half press in S-AF stopped the session at AUD_EXEC's full queue (X, both; a review found it). The AF state is
+   now for the bodies of MODELS `ui_out` alone. The older bodies have no AF beep, as before. Fourteen half presses, ten
+   2 s timer pictures and twelve rounds of the menu each leave no more in AUD_EXEC than the start's one or two commands
+   on E139, E137, E142, E140, E125, E133, E130 and E134 (X); so do the mode dial and playback on E144, E137, E125 and
+   E133.
+
+   *The WB and ISO brackets* do not stop under camapp 3, as findings 199 and 210 had it for "the other brackets"; they
+   had no test. The application asks for one picture (command 11) and for one still, and REC_IMAGE makes the three files
+   of it (finding 186), with the maker note's WhiteBalanceBracket or the Exif ISO of each. WB A-B, WB G-M and ISO, two
+   presses each, on the 13 bodies.
+
+   *Focus BKT.* To the application its series is a sequential's: command 11, a command 12 for each further frame, and
+   the stop at its number of shots. S-TAKEPIC now makes the lens's drives of finding 207 in it, the first before the
+   first exposure and one before each further frame. The range's end ends the series, and the requests left are answered
+   as not taken. On E144 a chart at 1 m gives four files at 1.000, 1.065, 1.139 and 1.225 m, and the lens goes back. It
+   works so on E144 and E148 and, with `OM_EMU_LENS=native`, on E139, E134, E125, E137, E140 and E142 (X). A series that
+   starts at an end of the lens's range is finding 220's. A charge time stops by name, and so does S-LENS.
+
+   *What the application asks for the others* (E144, the refusal taken out in a probe): the requests E143's makes.
+   - The ART bracket: one picture, then a still request of Mode 4106. The first release after the setting asked 4097.
+   - HDR1: one command 11, three commands 12, then a request of Mode 4108 that names the four shots.
+   - Multiple Exposure of two: the first shot with 8193 and 4097, the second with 8194 and the first shot's number, no
+     file yet.
+   - The FL bracket: one picture a press and one still of Mode 4097. Its frames differ in the flash, which the lab does
+     not have.
+
+   So TAKE's side is there. What was missing was the shot record's fields for them and REC_IMAGE's merge of these modes:
+   finding 219 has both. The FL bracket stays refused, at the request.
+
+   *An AE bracket from the settings alone, in a sequential drive,* stays refused on seven bodies, and nothing a camera
+   does is lost by it. E130, E133, E140 and E142 have the AE bracket at the dial's AP alone, and that one works (finding
+   210); outside AP the application's sequence has no attribute that asks for a picture (finding 199). On E145, E129 and
+   E132 no menu makes one; the lab would have to write MODE_AUTOBKT itself, and the application would ask for more
+   frames than the bracket has.
+
+   *The event `0x04080050`* follows the done event of a series' first frame. The two conditions (D,
+   `0x5029e1f7..0x5029e21d`) are the drive byte `0x620d0bbe` at 1 or 2, a sequential drive, and the frame count
+   `0x620d0b9c` at 1; the count goes up at each frame's start (`0x5029de83`). S-TAKEPIC posts it now. On E125 a table
+   gives it the number 362 beside `0x0408003d` with 368 (`0x50aebb34`, D; the same pair on E134, `0x50b67148`); what
+   takes that is not read (?). Nothing in the tests changed with it. The code has a second place that posts it, once a
+   release (`0x502ac2e1`, D), not read further. *`0x04080037`* comes in the place of 35 when a dark frame follows
+   (`0x5029fa42..0x5029fa65`, D); finding 214 posts it with LIVE TIME's.
+
+   *E148's slow custom timer* is the lab's, not the application's. After each picture E148's application sends DISPLAY
+   the commands 13 and 14, which start the histogram. DISPLAY's answer to its command 18, sent about them, reaches it
+   only after these two, and the next timer starts then (I, from the order in time). The histogram of the picture before
+   never ended, because these bodies' VSC model had no histogram unit. The driver looks at its busy word `0x620c86d8`
+   every 10 ms (E148 `0x501824f5..0x50182526`), gives up after some 120 ms and logs `0x37001303` (`0x5018250d`).
+   S-HISTWAIT's 50 ms for command 15 came before each picture. E144 does not start the histogram there, and has neither.
+   Finding 213 gave these bodies the unit, so the run ends (S-HISTEND). The timer's pace was not measured again.
+
+   *Body by feature* (yes: its files, with a test or a finding; name: stops by name; -: not on the body or no menu
+   found; the findings give what is not from here):
+
+   | feature | body | camapp 1 | camapp 3 |
+   |---|---|---|---|
+   | single picture, 2 s and 12 s timers | the 13 | yes | yes |
+   | custom self timer | the 13 | yes | yes, E125 at both values of 678 |
+   | sequential, both shutters | the 13 | yes | yes |
+   | AE bracket | E144, E148, E139, E134, E137, E125 | yes | yes, also in a sequential drive |
+   | AE bracket at AP | E130, E133, E140, E142 | yes | yes (210) |
+   | AE bracket by the settings alone, sequential | E130, E133, E140, E142, E145, E129, E132 | yes | name; no camera screen makes it |
+   | WB A-B, WB G-M, ISO bracket | the 13 | yes | yes |
+   | HDR bracketing | E144, E148, E139, E134, E137, E125 | yes (207) | yes (207) |
+   | HDR1, HDR2 | the same six; HDR1 at AP on E130, E133, E140, E142 | yes (219) | yes (219) |
+   | ART bracket | the 13 (by the setting) | yes (219) | yes (219) |
+   | Multiple Exposure | the six; AP on E130, E133, E140, E142 | yes (219) | yes (219) |
+   | FL bracket | the 13 (by the setting) | name | name, no flash |
+   | Focus BKT | E144, E148 | yes (207) | yes |
+   | Focus BKT, the native lens chosen | E139, E134, E125, E137; AP on E140, E142 | yes (220) | yes (220) |
+   | Focus BKT with S-LENS | those six by default, E130, E133 | name | name |
+   | BULB | those with a B | yes | yes |
+   | Pro Capture | E144, E148, E139, E134, E137, E125, E145, E129, E132 | yes (209) | yes (214) |
+   | LIVE TIME | the ten with it | yes (208) | yes (214) |
+   | LIVE COMP | the 13 | yes (217) | name after its first frame (214) |
+   | High Res Shot, tripod | E144, E148, E139, E134, E137, E125 | yes (218) | name |
+   | PLAY | the 13 | yes | yes (213) |
+   | any shot | E118, E120, E122 | yes | yes (216, with its own list of stops) |
+
+   *Run.* `test_takebkt.mjs` (new) 19/19 on each of the 13 bodies; control: without REC_IMAGE's task the ISO bracket
+   stops by name. `test_takeold.mjs` on the 13 (E125 21/21; controls: the mutants `takepic-no-once`, no picture, and
+   `no-uiout`, the full queue; ten half presses in S-AF on each body, the mutant `afstate-any` on E144 and E148).
+   `test_takeseries.mjs`, units 17/17, on the 13. `test_focusbkt_old.mjs`, units 10/10, 32/32 on E144 and E148, 4/4 on
+   E125. `test_recimage_old.mjs` on E144 and E142; `test_hdrbkt_old.mjs` on E144, E130 and E134; `test_procapold.mjs` on
+   E144, E145 and E148; on E143 `test_takepic.mjs`, `test_take_ready.mjs`, `test_silentseq.mjs`, `test_selftimer.mjs`
+   and `test_bulb.mjs`; `test_standins.mjs --units`; `test-pure.mjs`.
+   **Golden.** Not run. No session is expected to move (D: the changes are for bodies of `old_shot` under camapp 3
+   alone, and golden.json is E143's).
+   **Open**
+   - What takes `0x04080050` on E125 and E134, and when the second place posts it.
+   - Focus BKT's charge time.
+   - With `--audio off` E143, E146 and E147 stop as E144 did: AUD_EXEC is full at the fifth focused half press (the
+     sixth under camapp 1), with the TAKE route native or stood in (X). It is older than this finding. It wants what
+     AUD_MAIN does with UI_OUT's command 2 and its end, or no beep, where the lab does not run it.
+
+216. **TAKE's request protocol on E118, E120 and E122: pictures under camapp 3 on the last three bodies** (2026-12-28,
+   `src/fw/facts-takeask.mjs` takeProtocolOld, `src/fw/facts-imglib.mjs`, `src/fw/facts-bootpart.mjs`,
+   `src/lab/imglib.mjs`, `src/lab/camapp.mjs`; D on E122 unless tagged). Findings 192 and 198 gave the 13 other bodies
+   before the OM-1 their pictures under `--camapp 3` and left the E118 family out, because no rule read its TAKE. Camapp
+   1 stays the default on the three.
+
+   *The protocol is the same, the code about it is not.* TAKE_MAIN's state table has the states of the other bodies by
+   name, with the same commands (Idle takes 0, RdyTrig2Wait 11, 12 and 18, Standby 11), and TAKE posts the same module
+   events. The five parts of the protocol have these places:
+
+   | part | E118 | E120 | E122 |
+   |---|---|---|---|
+   | TAKE_MAIN's loop, which names the state table | `0x50201055` | `0x501f904f` | `0x50213826` |
+   | the API's direct post: OlyQeWr's return | `0x502b4a70` | `0x502a93e9` | `0x502cdd23` |
+   | take-ready `0x04080032`, RdyFcsRdy2's token 13 | `0x502250c2` | `0x5021c685` | `0x502397b0` |
+   | take-complete `0x04080033`, a function StlEnd2 registers | `0x50218d4f` | `0x502105e6` | `0x5022c771` |
+   | take-free `0x040800f0`, REC_IMAGE's publish | `0x504f7af5` | `0x504d166f` | `0x50510de4` |
+   | api_rec's allocation of a shot, and its free | `0x502c36eb`, `0x502c3738` | `0x502b8399`, `0x502b83e6` | `0x502e4977`, `0x502e4a13` |
+
+   What differs from the other bodies:
+   - *The request's packet.* The take API builds it on its stack: the reply queue at +4, the kind at +8 (the default
+     branch `0x502ed569` and `0x502ed661`; E120 has it twice).
+   - *TAKE_FUNC 29.* API 0x200ca sets a byte (`0x5021937d`) and posts nothing; E118 and E120 have no such API. So
+     S-MODPOST has the take API's control 0x40 and the stops there, not this one.
+   - *REC_MAIN's parameter block.* Nine handles start at +4, and the fields after them stand closer together. The rule
+     reads each one's place from the trace that names it (`usDst` +50, `usSrc` +48, `usDstViewJpeg` +54, `usWholeHw`
+     +56, `usAreaHc` +60, `usAreaHw` +64, `usMultiNum` +74, a halfword; the Mode at +40).
+   - *afResult.* On E120 and E122 the callback's span holds a second function with the same two codes; the first is
+     TAKE_FOCUS's.
+
+   Each form is found once on each of the three images (X). The five facts come together or not at all, and
+   `takeProtocol` still refuses the three, so nothing changes on another body.
+
+   *What more a picture needed.*
+   - **S-IMGLIB** (new, the three bodies). Before it asks REC for the rec view's image the application makes the view's
+     element black, by the image library. On the other bodies before the OM-1 its unit is the imgpro unit; here it is
+     another block, at `0x9e000000`, which the lab does not model, and the session stopped at its first register
+     (`0x50492266` writes `0x9e00011c`; X). A copy and a fill are requests of kind 12 and 13 to one function that
+     returns when the work is done (`0x504a1d69`; E118's builder of a fill `0x504869e0`, E120's `0x50462895`, E122's
+     `0x5049e794`). The lab stores the fill's 32-bit value there, over a range or over the rows of a rectangle, and
+     answers 0. Every other kind goes on to the library and stops at the block as before.
+   - **S-USTART5** (new, E120 alone). The application reports how far its start has come to the boot. On E120 the first
+     report, `0xffffff`, also has the boot wait for the part of the image under way, load part 7 and start the task
+     USTART5 (`0x5016bdfe`..`0x5016be5e`). The lab has the whole image in memory from the start, so the wait never ended
+     (X: all tasks blocked). The report's bits are now set in the word that keeps them (`0x61843f4c`) before the
+     application's main thread runs. E118 and E122 only keep the bits.
+   - H-SERVSTART starts SERV_MAIN on the three (init and task E118 `0x504f042f`, `0x504f044d`; E120 `0x50df8bed`,
+     `0x50df8c0b`; E122 `0x50591050`, `0x5059106e`), and the rec view's bank is on the bus, as in finding 192.
+   - The rec view's callback has id 294 here too (X). There is no stage word, so S-STAGE9 is not used.
+
+   *Result (X).* `--camapp 3` on the three. The phases are those of the bodies without a sequence controller: 1 at rest,
+   4 at S1, 10 with S2 held, 1 after the releases.
+
+   | what | E118 | E120 | E122 |
+   |---|---|---|---|
+   | six full presses in one session | 6 files | 6 | 6 |
+   | self timers of 2 s and 12 s | 1 each | 1 each | 1 each |
+   | custom self timer, 3 frames, setting 678 at 0 | 3 | 3 | 3 |
+   | sequential, mechanical and electronic (31, 32) | at the speed setting's rate | the same | the same |
+   | AE bracket of 3 frames, held or three presses | 0, -1, +1 EV | the same | the same |
+   | BULB, at M past the slowest time | one file with the time held | the same | the same |
+   | a shot with MODE_RECVIEW 30 | has its image | the same | the same |
+   | HDR bracket of 3 frames (finding 207), short press or held | 0, -2, +2 EV | the same | the same |
+   | LIVE TIME (finding 214) | one file with the time held | the same | the same |
+   | HDR1 (finding 219) | one file of four frames | stops by name | one file of four |
+   | Multiple Exposure of two, the ART bracket (finding 219) | one file; 16 files | one; 15 | one; 16 |
+
+   Each release has one take-complete, every shot is freed, and MENU and S1 in S-AF work after the pictures. The
+   electronic drives ask for their frames one by one (command 12) where the other bodies ask once (command 18). On E118
+   and E120 they expose 1/160 s F7.1 where the single picture has 1/250 s F5, both at ISO 200 (X; what chooses it is not
+   read). On E118 the dials change the shutter with the Fn lever at 1 (finding 208).
+
+   *What stops by name.*
+   - The custom self timer while the setting 678 is 1, its start value: the sequence focuses once more as the timer runs
+     out (E118 `0x50820753`, E120 `0x507cb4ae`, E122 `0x5080ffc6`) and waits for three marks (E122 `0x5081c819`), as
+     E125's does (finding 210).
+   - High Res Shot on E118 and E122 (drive 36), at S2's command 11. E120 has none.
+   - HDR1 on E120 (MODE_BRACKET_HDR, setting 472, at 30), as the first frame is asked for. After the four frames the
+     application reports the merge's progress through an object it has not made there, and would call a method at
+     address 0 (`0x507cda1b`, X; why it is not made is not read). HDR2 stops there by the same test.
+   - LIVE COMP. Its take-ready has the kind 0x2000 (X on the three and E144); unanswered, the sequence waited in phase 3
+     for good, without a message: no picture, MENU dead, and no picture at P afterwards (X, E122). Finding 214 answers
+     it. Then E122 stops at the merge of the second frame, as the other bodies do. On E118 and E120 the application asks
+     for no series after the preparation, and the second S2 stops by name (X; why is not read).
+
+   *PLAY after a picture* goes to `SS_PLAY_SINGLE/ID_ST_DISP_SIMPLE`, as under camapp 1 (X). The other 13 run the play
+   module itself since finding 213. Here it is still S-PLAYSEQ's, but under camapp 3 each request goes on to the
+   firmware's own play component, so a request had two answers. Now each has one (X, the three):
+   - *Questions about the picture* (its number, type and record, the histogram, the enlarged view, the index) end with
+     the lab's answer. The component has no module to ask: its reply replaced the lab's (the date, exposure and size
+     were 0), and for the histogram none came, so INFO's Detail held the application's main thread for good (E122
+     `0x5073fa2d`, the wait `0x5092f46d`; D, X).
+   - *An erase* is the component's: it deletes the picture (E122 `0x508c094b`, D) and finishes the request. The lab also
+     deleted by the same index, which took the next picture, or stopped with the status 0x5702 where there was none, and
+     its second finish left the GUI at No Picture with pictures on the card. The lab now checks that the picture shown
+     is the one gone, and stops by name otherwise. The same held on the 13 other bodies while S-PLAYSEQ was theirs (X,
+     E144, E130 and E137).
+   - *A fill by S-IMGLIB over the lab's test frame* (the wizard's dialogs make their page black, E122 `0xae47d3c0`) is
+     known to the display's check of that frame, which stopped the session at the wizard's Protect.
+
+   With the same keys INFO's three displays, the enlarged view, the index and the screens after a deletion are camapp
+   1's to the pixel. Three screens are not: the first one after PLAY has no date (the component finishes the start
+   before the lab has the card's list, I; it comes with the next draw), and the wizard's Erase and Protect, whose empty
+   picture has the firmware's fill (Y 11) in a corner where camapp 1 has 0. Protect sets the picture's attribute as
+   under camapp 1.
+
+   *A shot after INFO's Detail* stops by name at the rec view (S-RECVIEW, the display form 1): the rec view follows
+   playback's INFO display and is then a small picture with its highlights and shadows marked. REC compares the form
+   with 2 and 3 alone on the 19 images (D), but the display's highlight unit is on for the image plane 2 (X, E122),
+   which no composite has. E143 stops there too with MODE_RECVIEW 30, and E130 and E137 (X), so it is not the family's
+   own; two more presses of INFO avoid it.
+
+   *Controls.* With the component's answers in place of the lab's (`play-component`) INFO stays at Detail; with the
+   erase made by both (`erase-twice`) one Delete takes two pictures. Without S-IMGLIB (`no-imglib`) the first shot stops
+   at `0x9e00011c`; without S-USTART5 (`no-ustart5`) E120 does not start; without TAKE_MAIN's reply S2 stays in its
+   phase; without SERV_MAIN the AF module's queue fills. Images with one byte of a form changed are refused by the
+   form's own rule: four on E118 and E120, three on E122.
+
+   *Run* (all passed; LIVE TIME, HDR1, Multiple Exposure and the ART bracket are in `test_takelive.mjs` and
+   `test_several_old.mjs`). `test_takeold.mjs --forms` (the 19 images, 97 checks); `test_takeold.mjs` on E118 (19), E120
+   (20), E122 (19), and on E144 and E125 (18 each); `test_takeseries.mjs` on E118 (31), E120 (30), E122 (31), E144 (30),
+   E148 (32), E139 (30), E134 (31), E137 (31) and E142 (34), and on E125 (25) before LIVE COMP's stop;
+   `test_hdrbkt_old.mjs` (21) and `test_exifold.mjs --session` (5) on the three; `test_standins.mjs`; `test-pure.mjs`.
+   After the review's fixes: `test-pure.mjs --facts`; `test_takeold.mjs` with the playback part on E118 (71), E120 (72)
+   and E122 (71), on E144 (18), and `--forms`; `test_takeseries.mjs`, `test_hdrbkt_old.mjs` and `test_exifold.mjs
+   --session` on the three; `test_facts.mjs`, `test_webopts.mjs`, `test_recview.mjs`, `test_standins.mjs`; under camapp
+   1 on E122 `test_erase.mjs`, `test_playedit.mjs` and `test_playzoom1.mjs`.
+
+   **Golden.** No session is expected to move (D: the new facts are the three bodies' alone, and golden.json is E143's).
+   Golden was not run.
+   **Open**
+   - Playback under camapp 3 on the three: the first screen's date, the corner of the wizard's empty picture, movies
+     (not tried), and the wizard's Rotate, which the lab refuses under camapp 1 and which is not refused here (what it
+     then leaves on the card is not checked).
+   - The rec view's form 1: the highlight unit on the image plane 2 (every body, X on E143, E118, E120, E122, E130,
+     E137).
+   - The block at `0x9e000000`: the library's copies and its other requests stop at it.
+   - The custom self timer with 678 at 1. Finding 215 has the three events for E125; TAKE's senders of them were not
+     looked for on the three.
+   - LIVE COMP's series on E118 and E120, HDR1 on E120, High Res Shot. The focus bracket was not run on the three, which
+     have S-LENS (finding 220).
+   - Why the electronic shutter's exposure is a third of a step lower on E118 and E120.
+
+217. **LIVE COMP's picture on the 16 bodies of control camapp 1, and LIVE TIME's as it grows** (2026-12-28,
+   `src/lab/liveshot.mjs`, `src/lab/rawscene.mjs` `addedRaw`; X unless tagged, addresses E143's unless a body is named).
+   Finding 208 left LIVE COMP prepared and stopping by name after its first frame, and LIVE TIME with the metered
+   picture. Both now show their picture on the live view while they are open and write it to the card.
+
+   - **How the bodies before the OM-1 merge (D).** As E143 does (`docs/hle-gaps/4.3.md` 4.3.107). TAKE's merge job
+     builds a record with the frame before, the new one, the picture so far and a target; the image library's record
+     function hands it to the DSP driver, which submits one job. The library function has one form on all 19 images:
+
+     | | merge job in TAKE | library function | driver's submit |
+     |---|---|---|---|
+     | E143 | `0x503a146a` | `0x504902e8` | `0x504262fc`, job 2 |
+     | E144 | `0x5028f9ec` | `0x50362b87` | `0x50307574`, job 2 |
+     | E148 | `0x5028f5a6` | `0x503675fd` | `0x5030b8a9`, job 2 |
+     | E139 | `0x5028a79a` | `0x5035e846` | `0x50304a63`, job 2 |
+     | E137 | `0x50286725` | `0x50351089` | `0x502f72fc`, job 2 |
+     | E134 | `0x502a3516` | `0x503798fa` | `0x50320339`, job 2 |
+     | E130 | `0x5028fdce` | `0x5035ab3e` | `0x50301217`, job 2 |
+     | E142, E140, E133 | not looked up | `0x50332688`, `0x503404e4`, `0x5034cec6` | `0x502dd9f0`, `0x502ec00b`, `0x502f2fc5`, job 2 |
+     | E125 | not looked up | `0x5036d1e9` | `0x50313378`, job 2 |
+     | E145, E129, E132 | not looked up | `0x5034592d`, `0x5032de24`, `0x50330c01` | `0x502e81c1`, `0x502d4328`, `0x502d617c`, job 2 |
+     | E118, E120, E122 | not looked up | `0x50487e75`, `0x50463d2a`, `0x5049fc29` | `0x5045f7ac`, `0x5043bca8`, `0x5047878c`, number 6 of another list |
+
+     So there is no second way to model. On E143 the job's program is read since (`docs/hle-gaps/4.3.md` 4.3.119): each
+     frame has half the composite time, the light of two is added, and the sum replaces the picture so far where it is
+     brighter there and round it. These bodies' programs were not read. The lab's merge under camapp 1 keeps the
+     brightest value of each pixel (A-LIVECOMP-1, I). The frame's record has its flag bit 1 at every second frame (E130
+     `0x5028fd08`): every second merge is counted and shown, as E143's screen does.
+   - **The frame time at AP (D, X).** TAKE's function for it (`0x503bb3b0`; E144 `0x502a6ded`, E130 `0x5029062c`, E134
+     `0x502ba2d8`) takes property 41002, the exposure plan's Tv, in a mode that sets the exposure itself, and
+     MODE_COMPOSITE_TIME otherwise. The Tough bodies' reads 41002 alone (E145 `0x502874fc`), the E118 family's and
+     E125's the setting. The screen reads the plan too, which was the "1/2sec" beside a setting of 1 s. The lab now
+     takes the plan's at MODE_EXPOSE 200, 204 and 209 and the setting in M.
+   - **The reference** is E143's own sequence under camapp 3. A series of 1/2 s frames, stopped in its fifth: the count
+     goes to 1 at the second frame and to 2 at the fourth, each with an UPDATE_LIVEBULB of its own; at S2 the open frame
+     is dropped, then NR_EXPOSE, 0.5 s later NR_UPDATE and END_NR_EXPOSE, END_EXPOSE, START_THROUGH_IMAGE_PROCESS,
+     END_SHOOTING_PICTURE and the file. With MODE_NR off there is no NR_UPDATE and no dark frame. Stopped before the
+     second frame: NR_UPDATE, END_EXPOSE and no file. The prepared state is gone after each, and at MENU.
+   - **The change.** Under camapp 1 TAKE allocates no shot, so there is no buffer of the camera's to fill. The lab makes
+     each frame as a Bayer frame of its own, at the picture's size, of the scene over that frame's part of the exposure
+     (`scene_span`, S-LIVEEXP, A-LIVEEXP-1, A-RAWSCENE-1). The preparation is one dark frame, as E143's request has it
+     (4.3.119; I on the other bodies). LIVE COMP merges its frames (`brightestRaw`, S-LIVECOMP), LIVE TIME adds them
+     (`addedRaw`): one readout at each half press and one at the end. The picture so far goes to the live view's plane,
+     and the last one is the file's, the playback's and the rec view's. MODE_COMPOSITE_LIMITER's minutes (property
+     36306) end a series as a press does. MENU gives the preparation up.
+   - **A bug found with it.** On E118 LIVE COMP's first file had an ExposureTime of 0/0: the record fills that run after
+     S-EXIFPRM kept the measured time only where Tv was BULB's. It is now kept for every shot held open
+     (`src/lab/rec.mjs` `exif_shot.measured`); E120 and E122 give 100/100 too.
+
+   - **PLAY in a series.** The application's shooting service ends at PLAY only where the phase query (`0x50ab57e9`)
+     answers 101 or 100 (`0x50ad7ea6`, `0x50ad7eb1`, D). Without a sequence controller it answers 100, and the
+     application carried a PLAY pressed in LIVE COMP out at END_SHOOTING_PICTURE, before the picture was recorded: "no
+     picture" with a file on the card, or the picture before (X, E144, E130, E143). E143's own sequence is at 106
+     through an open LIVE COMP, LIVE TIME and BULB and at the start of the dark frame (X). S-RELSEQ now answers 106
+     while LIVE TIME or LIVE COMP is open. PLAY in the series and in the dark frame then changes nothing on E143
+     (`--camapp 1`) and the 13 bodies with M that were run, as on E143 under camapp 3; MENU neither (E144, E130, E143).
+   - **ExposureTime on E143, E146 and E147 with `--camapp 1` (X).** Their EXIF set runs natively, and the record's
+     measured time (+38212) is 0 there: a shot held open had 0/100, LIVE COMP 0/0. The lab now writes the time it was
+     open, or one frame's, after the set, in the set's own form (n/10 over 100, `0x5042c3a6`) at the offset the bulb
+     store names (`src/fw/facts-controls.mjs` `exifTimeAt`: +4152 on the three).
+
+   *Result (X).* A dark room with a lit window that moves past the lens. LIVE COMP was stopped in its fifth frame, LIVE
+   TIME had one half press:
+
+   | | LIVE COMP | LIVE TIME |
+   |---|---|---|
+   | E144, E130, E118 (the test) | one file with the trail, 100/100 s | one file, the light of all its readouts |
+   | E139, E137, E134, E142, E140, E133, E125, E120, E122 | one file with the trail, 100/100 s, count 2 | one file, 213/100 or 216/100 s |
+   | E148 | the same, 50/100 s | one file, 213/100 s |
+   | E145 (the test, by its scene menu) | one file with the trail, 400/100 s | not on the body |
+   | E129 (MODE_EXPOSE 200 written by the lab) | one file with the trail, 400/100 s, count 2 | not on the body |
+   | E132 (the same) | one file, 3/100 s | not on the body |
+
+   On E132 the plan was still P's 1/32 s after the write, so that row says nothing about its frame time.
+
+   *Run.* `test_liveshot.mjs`: units 14/14; LIVE COMP 21/21 on E144, E130, E118 and E145; LIVE TIME 12/12 on E144, E130
+   and E118; the rule 4/4 on each; the time of a shot held open (`--held`) 8/8 on E143, E146 and E147. Controls: the
+   mutants `livecomp-last` (the new frame alone: no trail), `comp-menu` (MENU keeps the preparation), `comp-prepare`,
+   `comp-setting` (the setting's frame time on E145), `no-livetime`, `no-liveupdate`, `live-phase` (PLAY opens the
+   playback at the series' end; not on E145, whose application keeps no PLAY there, X, why is not read) and
+   `no-heldtime` (0/0 or 0/100); and the file's light without one of LIVE TIME's readouts.
+
+   **Golden.** Nothing should move: no recorded session releases at these settings. `golden.mjs` was not run.
+
+   **Open.**
+   - The messages "Preparing for composite shooting. Please stand by." and "Noise reduction in progress." are not drawn
+     under camapp 1, E143's included; the screen stays black for the dark frame. getDarkFrameState (`0x50ad99e1`) asks
+     the settings and the prepared state alone (D). None of these brings the text (X, E143): the attribute words as
+     camapp 3 has them, attribute word 4 at 1, the phase query at 106, 107, 108 or 110, a running time of 0.5 or 1 s,
+     NR_EXPOSE 50 to 200 ms later, the function states 8, 13 and 16 at 1. State 9 at 0 with them stops the session
+     (S-TAKEOVER's scope). What the GUI asks is not known (?).
+   - The merge by the program's arithmetic, with frames of half the composite time, as E143, E146 and E147 have it under
+     camapp 3 (4.3.119), and whether the older bodies' programs are the same.
+   - The camera takes a nominal frame time from a table (625 ms for 631, 60 s for 64), the lab the computed one.
+   - LIVE TIME has no dark frame, as BULB has none, and its picture grows at half presses alone: the readouts at the
+     interval of MODE_LIVE_MENU_TIME are not made (finding 208).
+   - PLAY pressed in a long exposure of a set time (4 s in M) under camapp 1 opens the playback when it ends, on E144
+     and on E143 with `--camapp 1`; E143's own sequence is at 106 there too and ignores it (X). S-RELSEQ still answers
+     100 in such an exposure: older than this change, and every release under camapp 1 goes that way.
+   - In BULB the query answers 100 as well, where E143's own answers 106 (X); PLAY is ignored there all the same.
+   - Without the live view (`scene` off) neither has a picture of its own, as before.
+   - LIVE COMP's merge under camapp 3 (finding 214).
+
+218. **High Res Shot on a tripod before the OM-1, under control camapp 1** (2026-12-28, `src/fw/facts-hires.mjs`,
+   `src/lab/rec.mjs` hires_shot, `src/lab/camapp.mjs` release_highres, `src/dev/bus.mjs` halves; X on E144 and E139
+   unless tagged). Open since finding 209: S2 at the drive of High Res Shot stopped the session by name on E125, E134,
+   E137, E139, E144 and E148. Now one press takes eight frames and writes one JPEG of the body's own High Res size. The
+   handheld form still stops by name, at S2, with what is missing.
+   - *What comes out.* At the quality the mode sets (MODE_QUALITY 10), the settings give 10368 x 7776 on E139 and 8160 x
+     6120 on E125, E134, E137, E144 and E148. The file has that size, with the lab's scene in it, and an ordinary
+     picture and PLAY work after it.
+   - *What REC asks.* The packet has Mode 4108, eight shots from +56 and their count at +236 (E144 `0x503fea72`, D). REC
+     takes it for a tripod's when the shot's record has 20 in the byte of the kind (E144 `0x50401aa3`, D; 22 is the
+     handheld form, `0x502a7ee0`, D). TAKE's fill of the record reads quality, size and compression from the settings
+     33089, 33121 and 33105 (E144 `0x502a7309`, D). `hiresRecord` reads all these places from the image; it finds them
+     on E118, E125, E134, E137, E139, E144 and E148.
+   - *Two requests to the image library.* The first names the eight Bayer frames (pitch 5240, 5240-pixel lines as 5184 x
+     3888 are used) and one composed frame (pitch 10400, 10384 x 7792). The second develops the composed frame into the
+     file. The composed frame and the file lie in MM's pool of the type 20, past the lab's DRAM: `hiresPool` reads its
+     base and size, and gives the boards' `hires_pool` on E143, E146 and E147. The lab backs it on the bus from the
+     first such picture on.
+   - *The composition is the lab's* (S-HIRESCOMP, A-HIRESCOMP-1), the same arithmetic as the OM-1's (hle-gaps/4.3.md
+     4.3.97, 4.3.102), in these pitches. The scene is drawn anew for each place of the sensor (A-HIRESCOMP-3). On E139
+     stripes of a pixel and a half of the sensor are in the file; the mutant hires-noshift loses them.
+   - *The bus window.* REC writes the file's header, and REC_FILE reads the file, through the window at 0xb0000000 and
+     0xb8000000. These bodies keep its registers `0x98100058` and `0x9810004c` as a halfword of four 4-bit places, one
+     for each 128 MiB from 0xa0000000 on, and move the upper two windows (E144 `0x500483a1`, back `0x50048559`; E139
+     `0x50049864`, `0x50049b57`, D). At rest the high byte is 0x76. The lab takes this form from the first High Res Shot
+     on (A-BUSWIN-1); the low byte stays 0x14, whose value on a camera is not known (?).
+   - *The frames.* S-RELSEQ takes eight with the electronic shutter, however short the press. Each starts where the one
+     before ends (I): the time the sensor needs to move is not read. The callbacks are those of one picture.
+   - *Handheld: the blocker.* With 22 in the record's kind, REC composes nothing. Its only library request is already
+     the development to 8160 x 6120 (probed on E144 and E139). So the merged frame has to exist before REC: ISEQ makes
+     it in tasks of its own (ISEQ_PMAI, ISEQ_PPRO, ISEQ_PC1, ISEQ_PC2, ISEQ_PIF; D, by name). One of them hands work to
+     a second processor (I, from the names `iseq_pixshift_sr_asic_if_*` and `sys_sasic_cmd_snd`). The lab has no model
+     of it. The number of frames, the protocol and the form of the merged frame are not read (?).
+     MODE_PIXSHIFT_SR_HANDHELD (property 7729; setting 1679 on E139, 1680 on E134 and E144, 1708 on E148) starts at 1 on
+     E139 and E144, so there the drive as first chosen is handheld: set it to 0 for the tripod's. It starts at 0 on E134
+     and E148; on E148 the button with High Res Shot as its function sets it to 1 (X). E125 and E137 have no such
+     setting. The walks' table of known stops keeps E144's and E148's scripts for this form; E134's passes now.
+   - *The second card.* On E134 its data go over the slave ASIC (S-SASICFILE), whose transfer now reads MM's pool on the
+     bus as the first slot's DMA does; a High Res Shot saved there writes 8160 x 6120 (X). E139's second slot has a port
+     of its own.
+   - *Still refused by name.* E118 and E122 (no rule finds the functions that move the bus window there); an AE bracket
+     or Focus BKT with it, and the white-balance, G-M and ISO brackets, whose pictures REC_IMAGE makes in Mode 4108 in a
+     way that is not read; a self timer with it, and on E148, where High Res Shot is a setting beside the drive and
+     stays at 1, a sequential drive (X at the drives 4, 5, 34 and 11; what the camera takes then is not read, ?); a save
+     mode other than Standard, as for any picture of these bodies; a session without a card; every body under camapp 3
+     (finding 209).
+   - *The aspect.* At any MODE_ASPECT_RATIO the file has the 4:3 size (X, E139 and E144 at all five values), with the
+     whole scene in it (X, E144 at 1, 3 and 9): in Mode 4108 REC leaves the packet's ImgAspect at 1 while the shot's
+     record has the setting's value (X, E144), although its size table has rows for the others (E144 8160 x 4592 at
+     16:9, X). Whether the camera's own request changes that is not read (?).
+   - *Assumed.* TAKE's shot is one for all eight, named eight times (H-SHOTALLOC): MM has five Bayer blocks in the mode
+     the lab leaves it in, and the mode the camera uses is not read. The levels are the lab's: black 256, white 4095,
+     gains of 1. With RAW + JPEG chosen the JPEG alone is written (S-NOORF).
+   - *Run.* `emu/test/test_hiresold.mjs`: units 5/5, and 16/16 with OM_EMU_MODEL one of the six; rules 21/21 on the 19
+     images; sessions 12/12 on E139, 10/10 on E134, E144 and E148, 9/9 on E125 and E137; what is on beside it (cases)
+     12/12 on E148, 6/6 on E134, 4/4 on the other four. Controls: the mutant hires-noshift, and `hiresRecord` on E144
+     images with the kind's test changed and doubled. `bin/test.mjs` runs units and rules, the sessions of E139 and
+     E144, and the units and cases of E148 and E134.
+   - **Golden.** Not run. No session is expected to move: the new paths start at a High Res Shot before the OM-1.
+   - **Open.** (1) The handheld form, above. (2) Which unit composes the eight frames, and its arithmetic. (3) The time
+     between two frames. (4) MM's mode for eight Bayer blocks. (5) High Res Shot under camapp 3. (6) E118 and E122. (7)
+     A sequential drive under camapp 1: with S2 held 0.4 s at drive 11 on E144, the first of three pictures is recorded
+     before the lab keeps its scene, the other two after (one probe). What that first file shows was not looked at. High
+     Res Shot had the same order, and its first frame was black until it was put right. (8) What the camera does with a
+     self timer, a sequential drive on E148, or a bracket of REC_IMAGE's beside High Res Shot. (9) The aspects other
+     than 4:3, above.
+
+219. **HDR1, HDR2, Multiple Exposure and the ART bracket before the OM-1** (2026-12-28, `src/fw/facts-bracket.mjs`,
+   `src/lab/camapp.mjs` `release_picture`, `src/lab/rec.mjs` `old_several`, `src/lab/multiexp.mjs` `sumPictures`; X
+   unless tagged, addresses E144's unless a body is named). Finding 207 left them stopping by name on the 16 older
+   bodies. They write their files now, on every body whose application takes the setting.
+
+   *Who asks for them.* Under control camapp 3 the application itself, with the requests E143's makes: command 16 to
+   REC_EXEC_MAIN's queue with Mode 4108 and the four shots (HDR1, HDR2), Mode 4098 and then 4097 (Multiple Exposure: the
+   two shots into a third, then that one's file), Mode 4106 (the ART bracket). S-TAKEPIC had the answers for E143
+   (`docs/hle-gaps/4.3.md` 4.3.79, 4.3.80) and refused before it came to them. Under camapp 1 no part of the lab makes
+   such a request, so S-RELSEQ has the picture recorded with the last frame.
+
+   *What REC_IMAGE needs (D).* Its task takes the same packet as on E143, once two blocks say that the picture is of
+   several frames: the shot's record, which TAKE's fill writes, and REC's packet. `severalFields` finds the places by
+   the instructions that write or read them, once on each of the 16 images:
+
+   | | E144 | what |
+   |---|---|---|
+   | HDR kind, merge kind | +28808, +29456 (`0x502a7e96..0x502a7eaa`) | property 59665 (1 HDR1, 2 HDR2, 3 a bracketing); 11 where that is 1 or 2 |
+   | frames, Auto Gain | +28814 (`0x502a77ea`), +28815 (`0x502a77d7`) | properties 6209 and 6225 |
+   | MultipleExposureMode | +7462 (`0x502a8578..0x502a859c`) | bit 1 where property 10401 is 1 |
+   | ART switch and list | +29488, +29490 (`0x502a8f84`) | property 53649; entries of 44 bytes, the first the camera's own mode |
+   | packet: count, shots | +236 (`0x503f2af9`), +56 (`0x503f928f..0x503f92c1`) | the merge's number of frames and their shots |
+
+   An entry of the ART list is 22 bytes on E118 and E120, 54 on E122, E125, E129, E130 and E132, 46 on E140 and E142 and
+   44 on the others. E118 and E120 count the ART bracket's files in the packet and not in the record: a list of modes at
+   +108 (E118 `0x504f2d25`). The fill of the ART list is TAKE's own function, run natively.
+
+   *The frames of HDR1 and HDR2.* TAKE's plan adds a step to the single picture's Tv, from a table by the frame's place
+   and the HDR kind (`0x50413641..0x50413657`, D), and then holds the result to the shutter's times. It does so only
+   between the start and the end of a bracket that TAKE_MAIN calls (the byte `0x62134e04`: set at `0x504415c6`, cleared
+   at `0x50441657`, tested at `0x50441dbf`) and in the exposing phase (the low four bits of `0x62134a96` 5 or 6,
+   `0x50443eb8`; D). The lab does not run TAKE_MAIN there, so it writes the two bytes for the frame's plan, runs the
+   plan's own calculation and puts them back (`merge_plan`, S-AEBKT). `mergeBracket` reads both places, once on each of
+   the 16 images; the E118 family has the phase alone, behind a pointer (E118 `0x505bb452..0x505bb461`). At EV 19, where
+   E144 and E148 plan their shortest time (Tv 3328), HDR1's frames are 3328, 3328, 3200 and 2944. Before the press,
+   after the last frame and with S1 down the plan is a single picture's. The tables, read in a session of each body, in
+   EV:
+
+   | | HDR1 | HDR2 |
+   |---|---|---|
+   | 13 bodies | -1.5, -0.5, 0.5, 1.5 | -2, -0.5, 0.5, 2 |
+   | E118, E120, E122 | -1, 0, 1, 2 | -2, 0, 2, 4 |
+
+   The file has the exposure from before the steps: TAKE's fill copies the plan as the bracket began into the merge's
+   record (`0x50443608..0x50443624`, D), and REC_IMAGE takes the file's from there (`0x503ffedb..0x503fff46`, D;
+   `mergedExposure`). The E118 family has no such code. On E148 the application puts the drive at 30, a single picture,
+   and still asks for four frames. A self timer's drive with HDR1 or HDR2, which only a setter makes (E144's and E148's
+   applications put the drive back under camapp 3), stops by name.
+
+   *Per body.*
+
+   | bodies | HDR1, HDR2 | Multiple Exposure | ART bracket | tried under |
+   |---|---|---|---|---|
+   | E144, E139, E137, E134, E125, E148 | one file of four | one file of two | 17 files | camapp 1 and 3 |
+   | E130, E133, E140, E142 | HDR1 at the dial's AP; no HDR2 | at AP (set in the test there) | 17 files, E130 16 | camapp 1 and 3 |
+   | E118, E122; E120 | one file of four; HDR1 on E120 stops by name under camapp 3 (finding 216) | one file of two | 16 files; 15 | camapp 1 and 3 |
+   | E145; E129, E132 | the application does not take it: stops by name | the same | 17 files; 15 | camapp 1 and 3 |
+
+   HDR2 was run on E144 alone; its table was read on all. On E130 and E133 Multiple Exposure's setting counts at AP
+   alone: outside it the application asks for a still of each shot (X on E130; E133 taken as the same, I). Property
+   10401, the application's own switch, stays 0 on E129, E132 and E145 with the frames set at 2.
+
+   *The pictures.* A merge's pixels are the lab's, as on E143 (A-HDRMERGE-1). For a multiple exposure REC would add the
+   frames' RAW data, which the lab does not have on these bodies: **A-OLDSUM-1** (I) adds the frames' drawn pictures in
+   linear light, each times its gain (Auto Gain: 1 / the number of frames), and holds the sum to white. Two frames are
+   the only number the setting takes (its descriptor holds 0 and 2 on the 13 bodies that have it, X). The ART files are
+   all the same picture: each names its filter in ArtFilter, and no filter is drawn.
+
+   *A multiple exposure left before its last frame.* Under camapp 3 the application asks for a file of the one frame it
+   has (Mode 4097) at MENU, at PLAY and at a turn of the mode dial to ART (X, E144 and E148; a first MENU ends it and
+   does not open the menu, a PLAY in the rec view only ends the view). E144 then has the setting at 0, E148 keeps it but
+   at the dial. The setting written to 0 and back by its setter alone changes nothing there: the frame stays, and MENU
+   then asks for its file. Under camapp 1 S-RELSEQ has that file recorded, with the exposure the frame was taken with
+   (`multi_end`), and the next press is a first frame again. Differences left there: MENU opens the menu at the first
+   press, E144 keeps the setting at 2 after MENU, and a setting written to 0 ends the exposure at once.
+
+   *Beside it.* Under camapp 3 the application shows a finished multiple exposure for 3 s, with MODE_RECVIEW at 0 too
+   (its timer `0x03010028`; X on E137 and E139). E137 takes no S1 in that time: a press 2.8 s after the second frame is
+   lost, one 3.2 s after it is taken. E144, E139 and E125 take S1 at once. Why E137 does not is not read (?).
+
+   *What stops by name.* One of the three with another of them, with an AE, WB, ISO, FL or HDR bracket, with BULB, LIVE
+   TIME or LIVE COMP; a multiple exposure or the ART bracket in a sequential drive; HDR1 or HDR2 in a self timer's
+   drive.
+
+   *Run.* `emu/test/test_several_old.mjs`: units 14/14; sessions 61/61 on E144, 53/53 on E148, 51/51 on E139, E137, E134
+   and E125, 34/34 on E130, E142, E140 and E133, 28/28 on E118, E120 and E122 (under camapp 1; since finding 216 they
+   pass under both), 12/12 on E129, E132 and E145. Each file's number, exposure, StackedImage, MultipleExposureMode and
+   ArtFilter are read back from the card. Controls: the mutant `series-single` takes one picture; the rule refuses an
+   image without the kind's fill, or with two. `bin/test.mjs` runs E144, E148, E118, E130, E145 and E120.
+
+   **Golden.** Nothing should move: golden.json is E143's, and the new paths need a body whose REC_IMAGE takes the whole
+   packet before the OM-1. `golden.mjs` was not run.
+
+   **Open.**
+   - The camera's merge and sum (A-HDRMERGE-1, A-OLDSUM-1), and the ART filters' look.
+   - RAW and RAW + JPEG with any of the three: not tried.
+   - What a multiple exposure of one frame becomes when the power goes off: the lab writes no file (not read, ?).
+   - A merge's series that ends before its fourth frame starts again at the first (I).
+   - The FL bracket and Focus Stacking still stop by name.
+   - Why E137 takes no S1 while it shows a finished multiple exposure.
+   - Why the application of E120 has no object for the merge's progress under camapp 3.
+
+220. **The native lens on E139, E134, E125, E137, E140 and E142, as an option, and Focus BKT with it** (2026-12-28,
+   `src/fw/facts-lens.mjs`, `src/fw/facts-controls.mjs`, `src/lab/lens.mjs`, `src/lab/rails.mjs`, `src/lab/scpudev.mjs`,
+   `src/lab/focusbkt.mjs`; X unless tagged). Focus BKT ran on E144 and E148 alone (finding 207), since S-LENS has no
+   focus group. With `OM_EMU_LENS=native` (the page's `?lens=native`) the six run their own lens driver against
+   S-LENSMCU, as E144 and E148 do by default (hle-gaps/4.4.md 4.4.21), and take the series. Without the option they have
+   S-LENS as before.
+
+   *Which body has what.*
+
+   | Bodies | The lens | Focus BKT, under camapp 1 and 3 |
+   |---|---|---|
+   | E143, E146, E147 | native by default (4.4.2, 4.4.3) | the application's own sequence (4.4.15) |
+   | E144, E148 | native by default (4.4.21) | yes (findings 207, 215) |
+   | E139, E134, E125, E137 | native with the option | yes, with the option |
+   | E140, E142 | native with the option | AP's Focus Bracketing, with the option |
+   | E118, E120, E122 | S-LENS; the serial controller's open is there, its DMA word is not (`lensPort`) | no |
+   | E130, E133 | S-LENS; no read of a detect pin in the form the rule knows | no |
+   | E129, E132, E145 | built in, no mount | no |
+
+   *The mount's hardware.* The rule `lensPort` reads the serial controller, its IRQ, the DMA word's form and the detect
+   pin from the image (board fact `lens`), in place of the table E144 and E148 had. The controller `0x9bb00000`, IRQ 3
+   and the DMA address taken as it is are the same on the eight bodies. The detect pin is not:
+
+   | Pin | Its word | Bodies |
+   |---|---|---|
+   | 77 | `0x9b800bac` | E144, E148, E137 |
+   | 80 | `0x9b800c0c` | E139, E134 |
+   | 182 | `0x9b801a8c` | E142, E140 |
+   | 64 | `0x9b800a0c` | E125 |
+
+   That settles 4.4.21's remark that E139 uses pin 77 for its sub-CPU: its lens has pin 80. The mechanism's unit
+   `0x9ba00000` is powered by the same words in the same code on all eight (a scan).
+
+   *The driver.* The rule `lensDriver` takes three more forms (D).
+   - No caller compares the lock halfword as E143's do on E134 and E125. It is the one the lens state asks there
+     (`lensLock`), which is the same halfword on every body where both are read.
+   - No predicate follows the ready pair on E142 and E140. The ready byte is the one a completion sets right before a
+     call with 16 (E142 `0x501e3f7a`, its pair `0x501e3fb4`).
+   - E125 loads the size between the two steps of its cache table's address (`0x50157aaa`): 7 areas of 0x40000 from
+     `0x46f20000`.
+
+   E125's NAND access takes the operations `0x101` and `0x103` for the same read (`0x500acf9c`, `0x500acfa2`, one call
+   `0x50038edd` for both, D); its lens cache asks for `0x101`.
+
+   *The power.* The lens asks PER_PCNT for its rail on all of them. The power IC PER_PCNT writes at its start is on
+   PER_SIO's channel 11, but 10 on E142 and 6 on E125; the rule `railControl` reads it from the IC driver's
+   configuration (E144 `0x50050166`, E142 `0x5004ca5a`, E125 `0x500517ee`, D). E134's configuration has 119 there, no
+   channel of PER_SIO (`0x500519d0`, D). Its task asks the sub-CPU:
+   - command `0x10` {0} and {1} start and stop the IC (`0x802002c`); {2, 1, value, 0, register} writes one register, and
+     the sub-CPU answers with a message `0x10` {3, 1, value} (`0x801ff5a`);
+   - command `0x91` {channel, on} switches a rail (`0x8011f70`): channels 7, 8 and 9 count their users, the first drives
+     the GIO port high (82, 9 and 115) and the last low, and 8 holds 7 too (D).
+
+   S-SCPUDEV answers both from E134's sub-CPU image and refuses the rest. What the IC's registers do is ?. Byte 3 of the
+   message is not stored by the sub-CPU, and bytes 4 to 7 are the word at +8 of its IC driver's request record
+   (`0x801ff76`, `0x801ff78`, D), whose content is ?. The model has 0 for both (I), and the MN's handler ignores them
+   (`0x50050d06`, D).
+
+   *What a session with the option shows.* The start is E143's 15 frames in the same order; the driver's record holds
+   the lens's ID, name, zoom steps and apertures, 8 bytes before E143's places from the ID on; the 35 mm focal lengths
+   are 24, 80 and 50 mm and the zoom ring at 40 mm gives 80. The same session with S-LENS logs the same error codes. A
+   touch, OK, S1 and S2 do what they do with S-LENS.
+
+   *Focus BKT on E139, E134, E125 and E137.* Four shots of a chart at 3 m, 25 mm: the lens stands at 210, 170, 130 and
+   90 and goes back to 210, so the files are focused at 3.00, 3.70, 4.83 and 6.97 m, as on E144 and E148 (finding 207).
+   E134 starts with MODE_LOCK_SAF at 2, the AF on another button; S1 has to run it, so the test sets 0.
+
+   *AP's Focus Bracketing on E140 and E142.* It is the ninth title at the dial's AP, with eight shots. With S-LENS the
+   body says "This lens is not supported" (finding 207); with the native lens it takes it. The plan makes no step but a
+   list of targets there, as for E143's Focus Stacking: from 210 the lens goes to 560, 480, 400, 320, 240, 160 and 80
+   and back to 210. The first file is focused at 3 m and the others from 1.14 m to 7.84 m. The list has up to 15 entries
+   at `0x622beb10` with a flag at `0x622beb00`, and `target` takes the entry of the frame's count (`0x5063fbfa`, D,
+   E142's). Each run of the plan counts the frame up (`0x506402a2`), so S-RELSEQ now runs it once a frame, as the
+   capture request's fill does (E142 `0x5068493f`, E143 `0x508c9d04`, D). Before, it ran once a series, and the second
+   drive went to the target the lens was at already.
+
+   *From an end of the range.* The first target may be where the lens stands, and the firmware sends the drive all the
+   same. Focus BKT from infinity (position 0) is held there, and its end test then ends the series: two files of one
+   focus (E144 `0x506b4bb3`..`0x506b4c1c`, D; X on E139 and E144, and in E143's own sequence). The list's first target
+   is the near end where the lens is at it (E142 `0x50640116`..`0x50640120`, D): eight files, the first two of one focus
+   (E142 with a 12-100 mm lens at 100 mm: 25000, 25000, 24930 to 24580). Both had stopped by name as "the lens did not
+   move", under camapp 3 too, and so had Focus Stacking from the near end on E143 and E146 in their default sessions
+   (4.3.105), which now writes its eight files and the merged one. The stop is for a lens that is not at its target, or
+   a target mid-range that is where the lens was (`src/lab/lensmcu.mjs` `took`).
+
+   *The sharp plane in the files.* A scene with fine checks at 3 m and at 60 m, focus differential 10, the files' own
+   contrast in each zone:
+
+   | | files | at 3 m | at 60 m |
+   |---|---|---|---|
+   | E139, E134, E125, E137 | 3.00, 3.70, 4.83, 6.97 m | 14.2, 14.3, 14.2, 4.2 | 7.3, 8.1, 9.4, 27.4 |
+   | E140, E142 | 3 m, then 1.14 to 7.84 m | 14.3, 14.2, 14.3, 14.2, 14.2, 4.2, 3.7, 3.2 | 7.3, 2.6, 4.5, 8.1, 9.4, 27.4, 27.4, 27.4 |
+
+   *Focus Stacking* stops by name on them, as before, with the native lens too: "MODE_FOCUS_STACKING_ONOFF (setting
+   1321) at 1: its pictures are not modelled" on E139, 1322 on E134 and E144, at S2, under camapp 1 and 3. The lens is
+   not what is missing. One file of all the frames is a request of its own to REC (4.3.105), which nothing makes under
+   camapp 1 on these bodies, as for HDR1.
+
+   *A saved session* names the lens option where it is not the body's default: `lens: "native"` on these six,
+   `"stand-in"` on the five others. `--replay` refuses the other option, as before.
+
+   *Run.* `emu/test/test_lens.mjs --session`: units 35/35; 22/22 on E139, E134, E137, E140 and E142, 23/23 on E125, E144
+   and E148; E143 37/37 and 23/23. `emu/test/test_focusbkt_old.mjs`: units 8/8; with `OM_EMU_LENS=native` 26/26 on E139,
+   E134, E125 and E137, 18/18 on E140 and E142; 26/26 on E144 and E148; 3/3 on E125 and E142 with S-LENS (the stop).
+   Since then the test runs each body under camapp 3 as well, and passes. Control: a lens that takes the drive and does
+   not move stops the series at its second picture. `test_focusbkt.mjs` on E143, E146 and E147: 20/20, 36/36 and 66/66.
+   `test_facts.mjs` 3423/3423 on the 19 bodies. `modelcheck.mjs` on E139, E134 and E125: ok on both displays.
+
+   **Golden.** Not run, and no move expected. It is E143's: its board and default lens are as they were, and no recorded
+   session turns Focus BKT or Focus Stacking on. The plan runs once more a frame in S-RELSEQ alone.
+
+   **Open.**
+   - Focus Stacking's merge on E125, E134, E137, E139, E144 and E148 (above).
+   - Native as the default on the six: the start's clock prompt and the focal length's overlay differ from S-LENS's
+     (4.4.21), so recorded sessions of these bodies would move.
+   - The lens drivers of the E118 family, E130 and E133.
+   - Focus BKT's charge time.
+   - Nothing here is compared with a camera; the lens's scale is A-LENSMCU-4.
+
+221. **What the other 13 older bodies' files say: TAKE's own fills there too, and a phone's position on three**
+   (2026-12-28; `src/fw/facts-takemid.mjs`, `src/lab/rec.mjs` `take_fills_old`; D unless tagged, addresses E144's).
+   Finding 211 ran TAKE's fills on E118, E120 and E122. On E144, E148, E139, E134, E137, E142, E140, E125, E130, E133,
+   E129, E132 and E145 the lens, the metering, the resolution and the maker note were still the template's.
+
+   *The file now* (X; read by `test_exifold.mjs`'s own reader; the clock not set, default settings, S-LENS's lens; "."
+   is still the template's value). ExposureTime, FNumber, ISO and FocalLength are as in finding 175:
+
+   | | E144, E148, E139, E134, E137, E142, E140, E125, E130, E133 | E129, E132, E145 |
+   |---|---|---|
+   | XResolution (was 0/0) | 350/1 | 314/1, E132 160/1 |
+   | MaxApertureValue | 761/256 (was 300/100) | 300/100, E145 200/100 (as before) |
+   | MeteringMode, maker note 0202 (were 0) | 5, 5 | 5, 5 |
+   | exposure mode 0200 (was 0) | 2 | 2 |
+   | DigitalZoomRatio (was 1/1); 0203 | 100/100; 0/100 | the same |
+   | LensSpecification (was 0/0) | 12/1 40/1 28/10 28/10 | no such tag |
+   | LensModel, Equipment 0203 (were empty) | 12-40mm F2.8 PRO | no such tag |
+   | Equipment 0201; 0205, 0206, 020a; 0207, 0208 | 0 0 19 10 0 0; 761; 12, 40 | no such tags |
+   | FocalLengthIn35mmFilm | not looked at | 25 (was 0) |
+   | picture mode 0520 (was 0 0) | 2 2, E142 12 2 | 2 2 |
+   | OffsetTime (was blank) | +09:00 on E144, E148, E139, E134; blank on E137, E142, E140, E130, E133; no tag on E125 | +09:00 |
+   | maker note's date 0908 (was empty) | E144 2021, E148 2024, E139 2019, E134 2018 (12:31 15:00:00); else 0000:00:00 | 2016, 2016, 2022 |
+   | roll and pitch 0903, 0904 | {0, 1}, E125 {0, 0} | {0, 1} |
+   | temperature, pressure, 9404 | E134 0/10, 0/1; others: not looked at | 199/10, 1013/1, 980665/1; E145 200/10, 1013/1, 979684/1 |
+   | Flash; 0529; gains 0100 | . 0; . 0 0 0 0; . 256 256 256 256 | the same |
+
+   The values follow the session: 0x9207 and 0202 are 2, 3 and 5 for centre-weighted, spot and ESP on all 16 older
+   bodies, and ExposureProgram and 0500 follow the mode dial (X: E144 at 2 and 3 gives 5; E145 at 3 gives 3, with 1/1000
+   and F2.0; E130 at 5 gives 1, at 1 and 3 gives 5).
+
+   *The fills.* `takeFillsMid` finds TAKE's functions by form, once on each of the 13, and skips the E118 family and the
+   OM-1s. The lab calls them in the states' order: Standby's entry `0x5029c5fb` and builder `0x502a3872`; the exposure
+   slot (`0x502a6a41`, `0x502aaad1`), the strobe request `0x502a424a` and the shot-record fill `0x502a72c1`; StlTake's
+   `0x502a81d8`, `0x502a6632`, the frame count and `0x502a7c7c`; the last three, `0x502a8412`, `0x502a875c` and
+   `0x502a8814`, which calls the EXIF set `0x5030b3cc`. What differs from finding 211:
+   - *Standby has two forms.* On eight bodies (E144 to E125) it copies the mode bytes from a record that RdyStart makes
+     from the packet; on E130, E133, E129, E132 and E145 it reads the settings itself.
+   - *The file type's copy is at +4.* On the E118 family it is the half word after the type (finding 211), on the 13 the
+     one after that; the one between is the second card's type. With the wrong one kept, a RAW + JPEG picture stopped
+     the session on E144 and E130 (X). `typeFill` now reads the place from the store.
+   - *The AE module's calculation.* On E144, E148, E139, E142 and E140 takepic's AF maker-note fill copies the row of
+     the AE module marked for the release (`0x50410f16`), and logs where none is. The lab marks the row the module's
+     index names, for the calls.
+   - *IMG_PRECON.* The ten with a mount have the init H-RECPRECON runs. On E129, E132 and E145 that init binds two
+     queues alone, and the white-balance preset table has a builder of its own (E129 and E132 `0x50259b4c`, E145
+     `0x5026a814`), which is run instead. What calls it is not in the main block (?).
+   - *The camera driver's block pools.* On E129, E132 and E145 Standby's builder plans a series' rate at Pro Capture
+     (E145 `0x5028456b`, `0x50139ff1`) and takes two blocks for it. The pools are made by the driver's first init (E129
+     `0x500fb2d9`, E132 `0x500fb295`, E145 `0x5010e2aa`, called at `0x501e4617`), which the lab did not run: a Pro
+     Capture picture ended with the log `0x0a163000` (X, the three). They are made once before the first fills now.
+   - *A setting that another task changes* while the fills run is read again, not taken for a fill's error (X, E144's
+     setting 534).
+
+   *Flash.* The Open item of finding 211 is answered (D): a camera does not write 0. The strobe sequence makes the tag
+   and the maker note's flash fields in a fill of its own, which the lab does not run on the 16. E144 `0x50162b2a`,
+   called in `0x5016babc` at `0x5016bae3`: the value (`0x50162a1c`) is fired | mode << 3 | red-eye << 6, the mode 2
+   where the strobe property is 0, else 1 with setting 16 at 1, 3 with it at 0, and 0 for the rest. E122 `0x502abfe6`,
+   called at `0x502b67f7`: mode 1 with setting 16 at 1, else 2. E118 and E120 (`0x50294fef`..`0x50295023`,
+   `0x5028a243`..`0x5028a277`): 8 with setting 16 at 1, else 24. The other 12 have the pair of stores of Flash and the
+   flash mode close together too (D, by the stores' form alone). So Flash is 8, 16 or 24 without a flash, as E143 has 8
+   (4.7.66). Called in a session, E144's own functions give Flash 8 and flash mode 2 with the default settings (X). The
+   flash mode, tag 0400, is made from settings alone (E144 `0x50162a74`), so 0 can be right there with others. The same
+   fill makes tags of the focus information, which are 0 in the file as well: 020f to 0213, 1200, 1201, 1208 and 1209
+   (D: the fill's stores on E144 and E122 against the bodies' tag lists; the 0 X on E144, E122, E130 and E145).
+   H-TAKEFILLS's text names all of these and the white balance gains, and `test_exifold.mjs` and `test_standins.mjs` pin
+   the values and the text.
+
+   *A position (4.3.98).* E144, E148 and E145 have the conversion and `set_locate` (E144 `0x514fac75`, `0x514fc15d`;
+   E148 `0x514fd6f1`, `0x514fecfa`; E145 `0x50bf0a77`, `0x5017cf29`), so S-PHONEPOS works there: the GPS IFD is as on
+   E143 (X), with GPSVersionID 2.4.0.0 and GPSAltitudeRef 2 on E148, and GPSAltitude 0/10 on E145. E145 shows a map pin
+   from switch-on, the same with and without a position (X). The other 13 older bodies have none of these functions, and
+   the input is refused by name.
+
+   *Run (X).* On all 16 older bodies `test_exifold.mjs --session` 6/6 and `--points` (the fills at every value of every
+   setting; E144, E148, E139, E142 and E140 4/4, the E118 family 6/6, the rest 3/3) and `test_raw_old.mjs --form` 5/5;
+   its `--session` 6/6 on 15. On E132, for which it is not registered, it is 2/3: the body has no RAW quality.
+   `test_position.mjs --session` 16/16 on E143 to E148. `test_procapold.mjs` on E139, E148 13/13, E134, E137, E129,
+   E132, E145 10/10. `test_exif_old.mjs` on the 13 and E118; `test_storage.mjs --session` on 14; and on some bodies each
+   `test_recimage_old`, `test_takeold`, `test_relseq --series`, `test_focusbkt_old`, `test_hdrbkt_old`, `test_livepic`
+   and `test_playinfo`. `test-pure.mjs`. Not run: `test-all.mjs`, `golden.mjs`, `modelcheck.mjs`.
+   **Golden.** Not run. No move is expected: E143's route is as before. **Open**
+   - The flash's tags: the strobe sequence's fill is not run, so Flash is 0 where a camera has 8, 16 or 24, and the
+     maker note's flash fields are 0 (named in H-TAKEFILLS's text).
+   - The white balance gains (0100) are REC_PREPRO's step (H-RECWB), which runs on E143, E146 and E147 alone.
+   - Who calls the preset table's builder on E129, E132 and E145 (?).
+   - The fills were also run once at every value of the drive on each of the 16, with no stop of theirs; no test keeps
+     that.
+
+222. **The older bodies' metering modes, spot, S1 hold and movie** (2026-12-28, `src/fw/facts-controls.mjs` aeMeterOld,
+   `src/lab/camapp.mjs` S-METER, S-AELOOP, A-AELOCKOLD; the 16 bodies before E143; D unless tagged). Finding 201 ran
+   their metering job with the spot in the middle and a movie on the still's grid; under S1 the plan followed the light.
+   - *What the modes weigh (X, cell by cell on E144, E118 and E145, one frame).* The centre-weighted plan uses the
+     grid's middle 14 x 14 cells in rings of about 1 : 1.6 : 3.1 : 3.4. The middle 4 x 4 have 17 % of its weight, in a
+     plain average 5 %. ESP has the same weights, not flatter ones, and adds a rise that grows with the contrast. The
+     plans with the middle 4 x 4 cells brighter or darker than the rest, at EV 12:
+
+   | Middle | Spot | Metering 0 | ESP |
+   | --- | --- | --- | --- |
+   | 3 EV brighter | 2304 | 1669 (E145 1950) | 1685 |
+   | 3 EV darker | 1536 | 2171 (E145 1890) | 2191 |
+   | 1 EV brighter | 1920 | 1708 (E145 1802) | 1708 |
+
+     The other bodies agree within the test's limits. ESP lies above the centre-weighted plan with both charts, by 16
+     and 20 of 256; an even metering would lie on the far side of it from the spot each time. Where in the job the rise
+     is made was not read. On E129, E132 and E145 metering 0 takes the inner zone (finding 201), of which the middle 4 x
+     4 are 54 %, so it lies between the spot and ESP.
+   - *The spot's place.* TAKE's readers of the metering mode and of the spot's kind (E144 `0x5044374b`, `0x5044378c`)
+     ask whether the camera is at its movie position (`0x50579cec`). The placer gives 8 bytes: a kind, x and y in
+     percent of half the frame. The job starts its 4 x 4 cells two before ((x + 100) x 18) / 200 (E144 `0x5040bcf5`,
+     E130 `0x503e875b`, E118 `0x5058f1ae`, E145 `0x503e052d`). On E118, E122, E130 and E133 the placer itself is asked
+     (E130 `0x50416dff`), on E125, E134, E137, E139, E140, E142, E144 and E148 the filler of the exposure block around
+     it (E144 `0x5044216e`). E120, E129, E132 and E145 have no placer (X, a byte scan): there the spot stays in the
+     middle.
+   - *The AF target.* The placer asks the AF task, whose state is not up in the lab. The lab answers from the two
+     settings the task reads: the AF area `0x84d1` (0, a single target) and the point `0x88b2`, whose place is in the
+     firmware's table (121 points, 81 on E118 and E122). It hands the place over as one of the user interface, for the
+     call alone. A place the interface has set goes first.
+   - *A movie.* EXP has a function for each read-out, with constants. Those with 18 x 14 cells are of 2296 x 1326, 4088
+     x 2348 and 5192 x 2800 pixels on E125, E134, E137, E139, E140, E142, E144 and E148; 2312 x 1330 and 4088 x 2348 on
+     E130 and E133; 1894 x 1080 and 3788 x 2156 on E129, E132 and E145; 1952 x 1104 on E118 and E120; 1926 x 1126 on
+     E122. The first is taken for Full HD, the second for 4K (resolution 8), the third for C4K (9) (E144 `0x5041ba0d`).
+     The capture mode tells the job to spread the 14 rows over its 18.
+   - *S1 (A-AELOCKOLD, I).* TAKE_EXPOSE, whose lock word holds the AE on E143, E146 and E147, does not run on these
+     bodies. S1 down is now the lock there, but not while a movie records. **This holds with every scene, not only with
+     `meter=frame`.** A session names A-AELOCKOLD once S1 has kept an exposure though the light had changed.
+   - *Assumptions (S-METER's text names them; I).* The cells cover all of a movie's read-out (E144 `0x5041de6e` works
+     out their size and was not followed). For 4K, E129, E130, E132, E133 and E145 take the second read-out: on E130 and
+     E133 a flag that is not read chooses (E133's is taken as E130's, `0x503f46bc`), on the TGs the choice was not
+     found. A high-speed movie has a grid of its own, which is not modelled; it is metered on the first read-out's.
+   - *Tests (X).* `test_meterold.mjs` passes on each of the 16 bodies (23 checks; 18 on E129, E132 and E145, 19 on
+     E120), five of them in `bin/test.mjs`: the table above, each mode following the light within 300 ms, S1's hold in
+     each, the spot at the target, in a dark quarter, with all targets on, with the link off and at the interface's
+     place, and a movie before and while it records. Controls: no-aelock, meter-centrespot, meter-stillgrid. The target
+     is moved by keys on E144, E139 and E118, by the two settings elsewhere. `test_aeloop.mjs` has the lock on E144 and
+     E118 too. `test_facts.mjs` has each body's values, checked in its disassembly, and five more refusals.
+   - *Golden.* Not run, and the scenarios were not gone through for this. A session on one of the 16 bodies that changes
+     the light while S1 is down plans another exposure than before.
+   - *Open.*
+     - The AEL/AFL setting, which can leave the AE to the release, and the AEL key.
+     - A-AELOCKOLD holds under camapp 3 too, where the application's own sequence runs. The lock was not checked against
+       that sequence.
+     - The lab plans nothing while the mode's name is shown, 3 s after a turn of the dial on E118, E130 and E145
+       (`SS_COMMON/ID_ST_CA_REQ_DISP_RES`, X). A light that changes then is metered after it.
+     - A REC pressed 200 ms after the dial went to MOVIE started on E144 only with the next key, at 1.5 s at once (X;
+       E139 did the same in the test). Whether the camera does so is ?. It is not of the metering.
+     - The job with the Hi and Sh spot; the second request (kind 1); the exposure of a movie that follows the light with
+       no input while it records (4.3.116 has it for E143, E146 and E147).
 
 ## Per-body status
 
@@ -6816,18 +7890,18 @@ reaches shooting without stepping over anything, and S-NOPOWEROFF (the call at `
 byte without it, and every running body's tft child was unchanged, X). `bin/modelcheck.mjs` passes on the TFT (S2's
 card image, playback `0x608` SS_PLAY_SINGLE/ID_ST_DISP_SIMPLE, INFO `0x60b`, back to `0x108`) and on the EVF, whose
 start powers the TFT down, the EVF up and runs the DISPLAY_CHANGE task natively, and whose frame is the 1024 x 768
-EVF shooting screen (finding 10, X). Since 2026-11-02 its menu shows its rows: its OSD planes are stacked the other
-way round from E139's (finding 66). The live view is on the TFT and the EVF since finding 169. Open: which register
-selects a kind-2 channel's timing bank is ?. Since 2026-11-11 its application's own Format and the card out and in run
-(S-MDAEND, S-MEDIA; findings 151 and 152), and Delete's eraseCurrent runs natively (finding 140).
+EVF shooting screen (finding 10, X). Since 2026-11-02 its menu shows its rows: its OSD1 and OSD3 hold the GUI layers
+the other way round from E139's (findings 66 and 96). The live view is on the TFT and the EVF since finding 169. Open:
+which register selects a kind-2 channel's timing bank is ?. Since 2026-11-11 its application's own Format and the card
+out and in run (S-MDAEND, S-MEDIA; findings 151 and 152), and Delete's eraseCurrent runs natively (finding 140).
 
 **E148 (OM-5 II).** Ported through E144 (the map pairs 9.5M instructions with E144's build against 2.47M with E143's;
 finding 65) and boots natively to its shooting screen; `bin/modelcheck.mjs` passes on the TFT and the EVF with the count
 probe and its card native, an 8 GiB SDHC card the firmware formats and counts 826 shots from (X). Its GUI is the ListMenu
 generation: the tab and page memories are 1909 and 1910, E147's ids, read at the settings object's vtable slot 8 where
 E143, E146 and E147 read slot 12 (`src/fw/facts.mjs` menuMemory; finding 65). Its menu runs in a play session since
-2026-11-02, as the family's (findings 66 to 68). Open: nav's own GUI bring-up reads unplaced data (0x62b3e364), as
-the family's stops at its checks (finding 68); 19 of E144's carried overrides fail
+2026-11-02, as the family's (findings 66 to 68). nav's own GUI bring-up, which stopped at unplaced data
+(0x62b3e364), passes since finding 160. Open: 19 of E144's carried overrides fail
 and 49 addresses stay unmapped (`port.json`; finding 65).
 Since 2026-11-11 Card Formatting and the card input run at E143's seams (finding 150), and Delete's eraseCurrent
 natively (finding 140).
@@ -6861,8 +7935,8 @@ synchronously to the touch task's queue 151 (the id word `0x60041972`, from `0x5
 running the touch task's loop for it (finding 11); `bin/modelcheck.mjs` passes on the EVF too (X), its frame the 1024 x
 768 EVF shooting screen with an orange 0 shots left, as E143's EVF, though S-CARD answered its application's query 4
 times (findings 15 and 16, X); since finding 18 it shows the first slot and 999 shots (X). Open: what S1 runs beyond the
-GUI state is not checked; the lab reads the touch I2C hooks' arguments in E143's layout, where E134's length is the
-caller's (4,sp) (D), so the i2c records are not trustworthy on ported bodies.
+GUI state is not checked. The lab reads the lengths of the touch I2C hooks, and the read's register address, at each
+body's own places (fact `touch_args`; E134's write length at (0x98,sp), D).
 Since 2026-11-11 its application's Format (after its card choice) and the card out and in run (findings 151 and 152),
 and Delete's eraseCurrent natively (finding 140).
 
@@ -6904,8 +7978,8 @@ Since finding 9, S2 takes its card image (X). PLAY after S2 stayed in shooting: 
 END_SHOOTING_PICTURE, which E142 numbers 369 (finding 12); with the ids read from its CBS table and the menu record
 observer on E143 alone, `bin/modelcheck.mjs` passes (2026-10-23, X; it has no EVF, so only the TFT is checked). Its
 screen showed "Card Full" from the start on; with its shots query placed at its application's (finding 15) it shows 999
-shots and passes the count probe (X). Open: S-TPREG serves touch data only for E143's controller (slave `0x70`, register
-2), where E142 polls slave `0x48`; its facts carry an EVF frame period word (`0x6222cd88`) from E144's, though the E-P7
+shots and passes the count probe (X). S-TPREG serves its touch controller (slave `0x48`) since finding 75. Open: its
+facts carry an EVF frame period word (`0x6222cd88`) from E144's, though the E-P7
 has no EVF (not checked).
 Since 2026-11-11 its application's Format and the card out and in run (findings 151 and 152), and Delete's
 eraseCurrent natively (finding 140).
@@ -6975,20 +8049,21 @@ store END_CHANGE_DISPLAY as the next event while they handle GUI_END_CHANGE_OUTP
 +184 of the object it stores the event in (`0x50cabb09..0x50cabb1e`), E145's does not (`0x50bfa53b..0x50bfa559`, D);
 that this word makes the main loop take the stored event ahead of the queue is I. With each OLY_USB_CONNECTED replaced
 by event 0, END_CTRL_THROUGH gives request `0xf9` (GUI `0xe75a`) and the GUI enters `0x1103`, a state the lab does not
-name (X). Who posts OLY_USB_CONNECTED is not known. Also open: why the TFT area is 1440 wide (AREA10 `0x2c05a0`, X); the
-IIC controller and its interrupt are not modelled; the state block save (E144's `block_save` code, D) is not covered by
-a rule. With finding 9 (no USB cable; its power key is a button, type 2, so the lever's state does not apply) its start
-ends in `0x1103`, the state the event-0 trial above reached, and S1 still stops at S-AFOSD's unplaced AF upload (X; that
-it no longer takes OLY_USB_CONNECTED is I, its events were not traced again); S-NOPOWEROFF is retired (its post is not
-reached, X). Its frame plane has no function of the AF upload's shape (finding 14), so S-AFOSD has nothing to call on
-it; what the TG-7 uploads its AF frame through is not read. `0x1103` is its date and time setting, which MENU cancels to
-`0x108` (finding 17, X); S1 then stopped at S-AFOSD. Since 2026-10-29 (finding 22) S-AFOSD gives it no upload (its frame
-plane has no mode 3, and nothing writes the mode-3 frames, D / X), S2's OSD format 1 is decoded and S-RELSEQ posts
-same-time callbacks together, and `bin/modelcheck.mjs` passes on the TFT (MENU after the start), the card's file system
-native and the count probe included (X). Its REC_FILE's form is read (2026-11-11, finding 136): the family's version
-with an inlined loop. Since 2026-11-16 REC_FILE's own task records S2's file natively by recFileQueue, which reads that
-loop, with the firmware's Exif header (Make `OM Digital Solutions`, Model `TG-7`, maker notes `OM SYSTEM`, XMP; finding
-156). Since 2026-11-16 its application's Format and the card out and in run (finding 157).
+name (X). Who posts OLY_USB_CONNECTED is not known. Why the TFT area is 1440 wide (AREA10 `0x2c05a0`, X) is in
+finding 22. Also open: the IIC controller's registers and its interrupt are not modelled (since finding 195 S-SIOIIC
+serves the sensors' transfers at the driver's transfer starts); the state block save (E144's `block_save` code, D) is
+not covered by a rule. With finding 9 (no USB cable; its power key is a button, type 2, so the lever's state does not
+apply) its start ends in `0x1103`, the state the event-0 trial above reached, and S1 still stops at S-AFOSD's unplaced
+AF upload (X; that it no longer takes OLY_USB_CONNECTED is I, its events were not traced again); S-NOPOWEROFF is retired
+(its post is not reached, X). Its frame plane has no function of the AF upload's shape (finding 14), so S-AFOSD has
+nothing to call on it; what the TG-7 uploads its AF frame through is not read. `0x1103` is its date and time setting,
+which MENU cancels to `0x108` (finding 17, X); S1 then stopped at S-AFOSD. Since 2026-10-29 (finding 22) S-AFOSD gives
+it no upload (its frame plane has no mode 3, and nothing writes the mode-3 frames, D / X), S2's OSD format 1 is decoded
+and S-RELSEQ posts same-time callbacks together, and `bin/modelcheck.mjs` passes on the TFT (MENU after the start), the
+card's file system native and the count probe included (X). Its REC_FILE's form is read (2026-11-11, finding 136): the
+family's version with an inlined loop. Since 2026-11-16 REC_FILE's own task records S2's file natively by recFileQueue,
+which reads that loop, with the firmware's Exif header (Make `OM Digital Solutions`, Model `TG-7`, maker notes
+`OM SYSTEM`, XMP; finding 156). Since 2026-11-16 its application's Format and the card out and in run (finding 157).
 
 **E130 (E-M10 III).** Ported through E142 (the map from E142 pairs 2.11M instructions against 1.02M from E143; through
 E142 118 overrides carry and 14 fail; through E145 the start stops earlier, at the settings store's unplaced init, X)
@@ -7002,8 +8077,8 @@ E130's image, a byte scan, X), and its EVF start sent cmd 5 to the touch task's 
 999 shots). Its board's DRAM is 512
 MiB (with E143's 384 MiB its application start faulted in a copy to `0xbfc59440`, X); that the GUI's first OSD bank ends
 at the DRAM's top is I. S-PANELDONE answers three panel-flag waits in its start (X); which waits these are is not read.
-Open: which touch controller it polls is not checked against S-TPREG's; its zoom table (+644) and lens buffer are the
-rules', not checked against a lens attach.
+Its touch controller is the E144 family's (slave `0x48`, finding 75). Open: its zoom table (+644) and lens buffer are
+the rules', not checked against a lens attach.
 Since 2026-11-11 REC_FILE's own task records S2's file natively, with the firmware's Exif header (Model
 `E-M10 Mark III`; findings 131 to 135), its application's Format and the card out and in run (findings 151 and
 152), and since the round's merge (2026-11-12) Delete's eraseCurrent runs natively (X, `test/test_erase.mjs`
@@ -7105,7 +8180,8 @@ Since findings 53 to 55 (2026-10-30) E120's TFT and EVF starts reach `0x0108` wi
 records and stop where E118's do, in the movie time's division, and E120's and E122's opens take under 0.4 s of lab
 time where they took 300 s and 500 s.
 Since findings 50 and 51 (2026-10-30) E118's card is native (its card line's request to the sub-CPU answered by
-S-SDSWITCH, its record time's division by S-MOVRATE, since finding 59 the DIVU by 0 alone) and E118 passes modelcheck on the TFT and the EVF; E120's card is
+S-SDSWITCH, its record time's division by S-MOVRATE, since finding 59 the DIVU by 0 alone, and since 2026-12-14 by
+A-CPU-DIV0) and E118 passes modelcheck on the TFT and the EVF; E120's card is
 native too. Both bodies' PLAY and INFO draw the picture's `100-0001` since finding 52. With findings 48 to 55 together
 E118 and E120 compose their shooting screens on both panels and pass modelcheck on the TFT and the EVF, the count
 probes expected failures, and are in its checked set with E122 (finding 56).
@@ -7159,6 +8235,5 @@ still not on the update server. Lens and accessory firmware are out of scope.
 Besides E143, E146 and E147, nine bodies pass the player with a picture (the shooting screen in their frame, S1 taken,
 the player settled running): E144, E139, E134, E137, E142, E140, E125, E130 and, after MENU at its date and time
 setting, E145 (finding 22). E133 passes modelcheck since 2026-10-29, E129 and E132 too (finding 24: E129 after MENU,
-E132 after its clock is set at its date and time setting); E122 and E118 pass it too (findings 47, 51), E120 stays at
-POWER_ON (finding 46). The next
-steps are in `ROADMAP.md` "Multi-model".
+E132 after its clock is set at its date and time setting); E122, E118 and E120 pass it too, on the TFT and the EVF
+(findings 47, 51 and 56). The next steps are in `ROADMAP.md` "Multi-model".

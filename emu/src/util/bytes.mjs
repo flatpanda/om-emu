@@ -14,10 +14,23 @@ export function pack32(...w) {
   return b;
 }
 export function cat(...parts) {
-  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-  let o = 0;
-  for (const p of parts) { out.set(p, o); o += p.length; }
+  let n = 0, o = 0;
+  for (let k = 0; k < parts.length; k++) n += parts[k].length;
+  const out = new Uint8Array(n);
+  for (let k = 0; k < parts.length; k++) {
+    const p = parts[k];
+    if (p.length > 32) out.set(p, o); else for (let i = 0; i < p.length; i++) out[o + i] = p[i];     // (set costs more for a few)
+    o += p.length;
+  }
   return out;
+}
+// Gives a buffer's memory back at once: the array has no bytes afterwards (its buffer is detached), so only its last
+// user calls this. A collector frees a large buffer some time after its last use, and until then a tab counts it; the
+// unpacking of a .BIN and the frames drawn leave hundreds of MB so. An array that is a part of a larger buffer is left
+// as it is, and where the engine cannot (before ArrayBuffer.prototype.transfer) the collector has it, as before.
+export function giveBack(bytes) {
+  const b = bytes?.buffer;
+  if (b instanceof ArrayBuffer && bytes.byteLength === b.byteLength && b.byteLength > 0 && typeof b.transfer === 'function') b.transfer(0);
 }
 // whether two Uint32Arrays hold the same first n words, and whether two Uint8Arrays of one length hold the same bytes
 // (word by word where both start on a word)

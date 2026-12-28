@@ -30,6 +30,7 @@ or its harness chooses to behave, treat it as the model's assumption, not as har
 | [om1-scpu-spec.md](om1-scpu-spec.md) | the sub-CPU's own firmware: MCU, image, the MN link from its side, peripherals, RTOS, console, the LLE plan |
 | [om1-input-spec.md](om1-input-spec.md) | keys, dials, switches and touch in the lab: UI_IN, the touch driver, the stand-ins |
 | [mcp.md](mcp.md) | the MCP server (`emu/bin/mcp.mjs`): driving a camera from an AI coding tool, one call at a time |
+| [owner-evidence.md](owner-evidence.md) | for camera owners: pictures and numbers that settle the lab's assumptions, and what not to send |
 | [om1-shutter-spec.md](om1-shutter-spec.md) | what S1, S2 and REC reach in the firmware, the image sensor stand-in (S-SCENE), and the camera application running natively |
 
 The emulator's own documents are in `emu/` ([README](../emu/README.md), [ARCHITECTURE](../emu/ARCHITECTURE.md),
@@ -48,7 +49,7 @@ Load-bearing claims carry a tag:
 - **I**: inference; how strong is said where it matters.
 - **?**: unknown.
 
-Some specs add their own labels: `A-*` and `A1`..`A19` are assumptions the lab makes, `H-*` harness choices, `S-*`
+Some specs add their own labels: `A-*` and `A1`..`A21` are assumptions the lab makes, `H-*` harness choices, `S-*`
 stand-ins for parts of the camera the lab does not run, `U*` and `B*` open questions; each spec lists its labels with
 their evidence.
 

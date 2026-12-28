@@ -1,8 +1,11 @@
 // Live ND in the live view (LV Simulation; src/lab/ndlive.mjs, docs/hle-gaps/4.2.md 4.2.20): the functions EXP asks a
-// frame's count with, and the properties it asks for it by. E143, E146 and E147 have the forms, each once; the bodies
-// before them have no Live ND, and E144's and E148's code has another form (X, a scan): undefined there. Asked when
-// the live view of a scene is first planned, so no table of bin/port.mjs holds them. The addresses in the comments
-// are E143's, D.
+// frame's count with, and the properties it asks for it by. E143, E146 and E147 have the forms, each once: undefined on
+// the others. E134, E139, E144 and E148 have Live ND and its LV Simulation too, in another form, not read here: the
+// settings take the same two properties one after the other (E134 0x504559f7, E139 0x5043e4ed, E144 0x50440f1b, E148
+// 0x50446958) into fields at one-byte offsets, and the request tests those (0x50447493, 0x50431d70, 0x5043454b,
+// 0x5043a075, D). No other body's code loads the two within 48 bytes of each other (X, a scan). Asked when the live view
+// of a scene is first planned, so no table of bin/port.mjs holds them. The addresses in the comments are E143's unless
+// named, D.
 import { hex8 as h8 } from '../util/hex.mjs';
 import { bytesAt, callAt } from './facts-scan.mjs';
 

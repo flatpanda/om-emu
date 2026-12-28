@@ -25,8 +25,8 @@ export async function lensfocusUnits() {
   const { FACTS } = await import('../src/fw/ports.mjs');
   const wrong = Object.entries(FACTS).filter(([, f]) => f.lens.focus !== (f.lens.mount ? FOCUS_AT : null)).map(([k, f]) => [k, f.lens.focus]);
   ok(wrong.length === 0 && FACTS.E118.lens.mount && !FACTS.E145.lens.mount, `the fact lens.focus is +8 with a lens mount, else null: ${J(wrong)}`);
-  const hand = Object.keys(MODELS).filter((k) => MODELS[k].lens_focus !== undefined);
-  ok(hand.length === 0, `no body gives lens_focus by hand: ${J(hand)}`);
+  const hand = Object.keys(MODELS).filter((k) => MODELS[k].lens?.focus !== undefined);
+  ok(hand.length === 0, `no body gives lens.focus by hand: ${J(hand)}`);
   return { checks, bad };
 }
 

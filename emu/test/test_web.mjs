@@ -52,10 +52,10 @@ import { PagePlayer } from '../web/page.mjs';
 import { fwPaths, synthBlock } from './test_unpack.mjs';
 import { Worker as NodeWorker } from 'node:worker_threads';
 import zlib from 'node:zlib';
-import { SdCard, SECTOR } from '../src/lab/sdcard.mjs';
+import { SdCard, SECTOR, cardImage } from '../src/lab/sdcard.mjs';
 import { jpegOfFrame } from '../src/lab/jpeg.mjs';
 import { bytesBase64, base64Bytes } from '../src/util/bytes.mjs';
-import { CARD_VIEW, cardList, cardFile, jpegRgba } from '../web/cardfiles.mjs';
+import { CARD_VIEW, cardList, cardFile, jpegRgba, keptCardOf } from '../web/cardfiles.mjs';
 import { jpegSegments } from '../refs/exif.mjs';
 import { browserNvram } from '../web/nvram.mjs';
 import * as OPFS from '../web/opfs.mjs';
@@ -63,12 +63,13 @@ import { playerArgs } from '../web/args.mjs';
 import { FakeDir, FakeFile, installFakeOpfs } from './fakeopfs.mjs';
 import { MODEL } from '../src/fw/model.mjs';
 import { pngRgba } from '../host/server.mjs';
-import { buildExfat } from './test_storage.mjs';
+import { buildExfat, buildFat32 } from './test_storage.mjs';
 import { MODELS } from '../src/fw/models.mjs';
 import { LENSES } from '../src/lab/lenses.mjs';
 import { binSettingNames } from '../web/setnames.mjs';
 import { nameTable, readNames, SettingNameError, NAME_RECORD } from '../src/fw/setnames.mjs';
 import { decodeBlock, walkBytes } from '../src/fw/olyfw.mjs';
+import { notRun } from './testrun.mjs';
 
 const REPO = path.resolve(new URL('../../', import.meta.url).pathname);
 const OUT = path.join(REPO, 'emu/out/test-web');
@@ -439,7 +440,18 @@ export async function pageTests() {
   PP4.message({ type: 'frame', seq: 2, device: 'evf', lab_ns: 1234567, sha16: 'y', w: 1, h: 1, rgba: new Uint8Array(4), t_post: 0 });
   const fh = await PP4.api('/api/frame?after=0').then((r) => `${r.status} ${r.headers.get('X-Device')} ${r.headers.get('X-Lab-Ns')} ${r.headers.get('X-Frame-Seq')}`, (e) => `rejected: ${e.message}`);
   if (fh !== '200 evf 1234567 2') bad.push(`page frame headers: ${fh}`);
-  return { checks: 4, bad };
+  // the page drew it and gave its RGBA back to the Worker: who asks for the frame again has its headers, as the node
+  // host answers, and no pixels
+  const back = [];
+  PP4.worker = { postMessage(m, transfer) { back.push([m.type, m.seq, m.rgba?.length, transfer.length]); } };
+  const pixels = async () => (await PP4.api('/api/frame?after=1')).frame?.rgba?.length ?? null, before = await pixels();
+  PP4.ackFrame(2);
+  const again = await PP4.api('/api/frame?after=0').then((r) => [r.status, ...['X-Frame-Seq', 'X-Device', 'X-Lab-Ns', 'X-Frame-Sha'].map((k) => r.headers.get(k)), r.frame], (e) => `rejected: ${e.message}`);
+  if (JSON.stringify([before, back, again]) !== '[4,[["frame-ack",2,4,1]],[200,"2","evf","1234567","y",null]]') bad.push(`page frame, asked for again once drawn: ${JSON.stringify([before, back, again])}`);
+  PP4.message({ type: 'stopped' });
+  const end = [await outcome(PP4.api('/api/frame?after=0')), await outcome(PP4.api('/api/frame?after=2'))];
+  if (JSON.stringify(end) !== '["200","rejected: /api/frame: the session has stopped"]') bad.push(`page frame, drawn, after stop: ${JSON.stringify(end)}`);
+  return { checks: 6, bad };
 }
 
 // ---- the Card panel and the session options without firmware
@@ -535,6 +547,11 @@ export async function cardTests() {
   ok(/no such file/.test(cardFile(read, 'NOPE.JPG').error) && /a directory/.test(cardFile(read, 'DCIM').error), 'cardFile refuses a missing file and a directory');
   const blank = new SdCard();
   ok(/boot signature/.test(cardList((lba, n) => blank.read(lba, n)).error ?? ''), `a blank card: ${JSON.stringify(cardList((lba, n) => blank.read(lba, n)))}`);
+  // a FAT32 card whose root directory's chain reaches a free entry (a lost FAT sector): refused, not listed in part
+  const cut = (to) => { const g = buildFat32(), k = new SdCard(); if (to !== null) g.setFat(2, to); for (let lba = 0; lba * 512 < g.disk.length; lba++) { const s = g.disk.subarray(lba * 512, lba * 512 + 512); if (s.some((b) => b)) k.data.set(lba, s.slice()); } return k; };
+  const lost = cut(0), whole = cut(null), keptSays = (k) => { try { keptCardOf(cardImage(k), 'here'); return 'taken'; } catch (e) { return e.message; } };
+  ok(/reaches 0, outside/.test(cardList((lba, n) => lost.read(lba, n)).error ?? '') && /holds no file system that can be read: .*reaches 0, outside/.test(keptSays(lost)), `a broken root chain: ${cardList((lba, n) => lost.read(lba, n)).error}; kept: ${keptSays(lost)}`);
+  ok(cardList((lba, n) => whole.read(lba, n)).files?.length === 2 && keptSays(whole) === 'taken', `control: the whole card is listed and kept: ${keptSays(whole)}`);
   // an exFAT volume (refs/volume.mjs picks refs/exfat.mjs): 992 one-sector clusters, 8 of them allocated
   const ex = buildExfat(), exList = cardList(ex.read);
   const exWant = [['DCIM', true], ['DCIM/P1010001.JPG', false], ['A Long Picture Name.jpg', false]];
@@ -679,7 +696,8 @@ export async function cardTests() {
   ok(same(kept.load().M, M) && kept.load().E === null && kept.load().clock_offset === 5 && kept.load().scpu === null, 'S-NVRAM: a kept document loads as host/nvram.mjs loads its file');
   // web/opfs.mjs on an OPFS in memory (test/fakeopfs.mjs): a patched build's document in its own directory, keyed by
   // its main block's sha256 as host/nvram.mjs keys play.mjs's file; the stock build's directory untouched by it (the
-  // control: the stock load finds nothing), and forgetting the settings removes both, nothing else
+  // control: the stock load finds nothing), and forgetting the settings removes both, nothing else (the control: the
+  // OPFS in memory keeps a directory with files that is removed without recursive, as a browser does)
   const fake = new FakeDir().seed({ [`firmware-${MODEL}/manifest.json`]: '{}', 'nvram-E999/nvram.json': '{}' }), restore = installFakeOpfs(fake);
   try {
     const build = 'ab'.repeat(32), pdir = OPFS.nvramDir(build);
@@ -688,6 +706,8 @@ export async function cardTests() {
     const lp = await OPFS.loadNvram(pdir), ls = await OPFS.loadNvram();
     ok(lp?.patched === true && ls === null && !fake.entries.has(OPFS.NVRAM_DIR), `the patched build's document kept apart: ${JSON.stringify(fake.dump())}`);
     await OPFS.storeNvram('{"version":1}');
+    const kept = await fake.removeEntry(pdir).then(() => null, (e) => e.name);
+    ok(kept === 'InvalidModificationError' && fake.entries.has(pdir), `control, a directory with files removed without recursive: ${kept}`);
     const gone = await OPFS.clearNvram();
     ok(JSON.stringify(gone) === JSON.stringify([OPFS.NVRAM_DIR, pdir]) && JSON.stringify(Object.keys(fake.dump())) === JSON.stringify([`firmware-${MODEL}/manifest.json`, 'nvram-E999/nvram.json']),
       `clearNvram: removed ${JSON.stringify(gone)}, left ${JSON.stringify(Object.keys(fake.dump()))}`);
@@ -743,8 +763,9 @@ export async function cardTests() {
   // before the extract kept Grainy Film's grain) counts as none, with no error, and store() replaces it; the control:
   // the same manifest with the digest of now is the cache
   {
+    const KEPT = { [`${OPFS.CARD_DIR}/card.omsd`]: 'a card', [`${OPFS.NVRAM_DIR}/nvram-1.json`]: '{}' };      // beside the cache: no store() touches them
     const M = MODELS[MODEL], man = (sha256) => JSON.stringify({ version: OPFS.VERSION, rom: { len: 1, sha256: M.rom_sha256 }, res: { len: 1, sha256: M.res_sha256 }, nand: M.res_nand ? { len: 1, sha256 } : null });
-    const root = new FakeDir().seed({ [`firmware-${MODEL}/manifest.json`]: man('7fd5aabf24eccbae6aa7df9ae969e1beea46b821612ce23a04b08032cd4cb5e8'), [`firmware-${MODEL}/nand.bin`]: 'old' }), back = installFakeOpfs(root);
+    const root = new FakeDir().seed({ [`firmware-${MODEL}/manifest.json`]: man('7fd5aabf24eccbae6aa7df9ae969e1beea46b821612ce23a04b08032cd4cb5e8'), [`firmware-${MODEL}/nand.bin`]: 'old', ...KEPT }), back = installFakeOpfs(root);
     try {
       const old = await OPFS.info(), loaded = await OPFS.load(nodeHash);
       ok(!!M.res_nand && old === null && loaded === null, `a cache with an older NAND extract is not used: ${JSON.stringify(old)} ${JSON.stringify(loaded)}`);
@@ -758,6 +779,53 @@ export async function cardTests() {
       delete res.getFileHandle;
       ok(failed === 'No space available' && await OPFS.info() === null, `a store of the cache that fails: ${failed}, ${JSON.stringify(await OPFS.info())}`);
       ok(now?.nand?.sha256 === M.res_nand?.extract_sha256 && root.dump()[`firmware-${MODEL}/nand.bin`] === '\x01\x02\x03', `store() puts the new extract in its place: ${JSON.stringify(now)}`);
+      const d = root.dump(), kept = Object.keys(d).filter((f) => !f.startsWith(`firmware-${MODEL}/`));
+      ok(JSON.stringify(kept.sort()) === JSON.stringify(Object.keys(KEPT).sort()) && kept.every((f) => d[f] === KEPT[f]), `the kept card and settings beside the cache as they were: ${JSON.stringify(kept.map((f) => [f, d[f]]))}`);
+    } finally { back(); }
+  }
+  // Forget the cached firmware, the kept settings: a directory another tab writes in stays (removeEntry's
+  // NoModificationAllowedError), and that is an error, not "gone"; one that is not there is none (the control). A damaged
+  // cache that cannot be removed is refused with its own reason, and so is a manifest that cannot be read
+  {
+    const M = MODELS[MODEL], F = `firmware-${MODEL}`, lock = (d) => { d.removeEntry = async () => { throw Object.assign(new Error('locked'), { name: 'NoModificationAllowedError' }); }; };
+    const man = (more = {}) => JSON.stringify({ version: OPFS.VERSION, rom: { len: 1, sha256: M.rom_sha256 }, res: { len: 1, sha256: M.res_sha256 }, nand: M.res_nand ? { len: 1, sha256: M.res_nand.extract_sha256 } : null, ...more });
+    const root = new FakeDir(), back = installFakeOpfs(root), why = (p) => p.then(() => null, (e) => e.message);
+    try {
+      ok(await why(OPFS.clear()) === null && await why(OPFS.clearNvram()) === null, 'control: nothing kept, nothing to forget');
+      root.seed({ [`${F}/manifest.json`]: man(), [`${F}/rom.bin`]: 'x', [`${F}/res.bin`]: 'x', [`${F}/nand.bin`]: 'x', [`${OPFS.NVRAM_DIR}/nvram.json`]: '{}' });
+      lock(root);
+      const got = [await why(OPFS.clear()), await why(OPFS.clearNvram())], bad = await why(OPFS.load(nodeHash));
+      ok(JSON.stringify(got) === JSON.stringify(['locked', `${OPFS.NVRAM_DIR}: locked`]), `forgetting what another tab writes: ${JSON.stringify(got)}`);
+      ok(/^OPFS cache: rom block does not match its manifest \(not cleared: locked; /.test(bad ?? ''), `a damaged cache that stays: ${bad}`);
+      delete root.removeEntry;
+      // the stock build's settings held by another tab: the patched build's go all the same
+      const kept = OPFS.NVRAM_DIR, patched = OPFS.nvramDir('0123456789abcdef'), remove = root.removeEntry;
+      root.seed({ [`${patched}/nvram.json`]: '{}' });
+      root.removeEntry = async (n, o) => { if (n === kept) throw Object.assign(new Error('locked'), { name: 'NoModificationAllowedError' }); return remove.call(root, n, o); };
+      ok(await why(OPFS.clearNvram()) === `${kept}: locked` && root.entries.has(kept) && !root.entries.has(patched), `one of two kept settings stays: ${[...root.entries.keys()].join()}`);
+      delete root.removeEntry;
+      const file = root.entries.get(F).entries.get('manifest.json');
+      file.getFile = async () => { throw Object.assign(new Error('unreadable'), { name: 'NotReadableError' }); };
+      ok([await why(OPFS.info()), await why(OPFS.load(nodeHash))].every((m) => m === `the cached firmware's OPFS ${F}/manifest.json cannot be read: unreadable`), `a manifest that cannot be read: ${await why(OPFS.info())}`);
+      delete file.getFile;
+      ok(/ \(cleared; /.test(await why(OPFS.load(nodeHash)) ?? '') && !root.entries.has(F), `control: the damaged cache cleared: ${JSON.stringify(Object.keys(root.dump()))}`);
+      root.seed({ [`${F}/manifest.json`]: '{"version":' });
+      ok(await OPFS.info() === null && await OPFS.outdated() === null, 'a manifest cut by the end of the tab is no cache');
+
+      // a cache under the older name, beside a directory a cut move left: an outdated one, removed by the next store and by
+      // clear(); another body's stays
+      const old = { 'om1-firmware/manifest.json': man({ version: 1, nand: undefined }), 'om1-firmware/rom.bin': 'x' }, dirs = () => [...root.entries.keys()].join(), b = new Uint8Array([1]);
+      root.entries.clear();
+      root.seed({ [`${F}/rom.bin`]: 'x', ...old });
+      ok(await OPFS.info() === null && /was updated/.test(await OPFS.outdated() ?? '') && dirs() === `${F},om1-firmware`, `an older name's cache: ${await OPFS.outdated()}, ${dirs()}`);
+      await OPFS.store(b, b, { bin: { name: M.bin, size: 1 } }, nodeHash, { rom: M.rom_sha256, res: M.res_sha256, nand: M.res_nand?.extract_sha256 }, b);
+      ok(dirs() === F && await OPFS.outdated() === null && await OPFS.info() !== null, `after a store: ${dirs()}`);
+      root.seed(old);
+      await OPFS.clear();
+      ok(dirs() === '', `after clear(): ${dirs()}`);
+      root.seed({ 'om1-firmware/manifest.json': man({ version: 1, rom: { len: 1, sha256: '0'.repeat(64) } }) });
+      await OPFS.clear();
+      ok(dirs() === 'om1-firmware' && await OPFS.outdated() === null, `control: another body's stays: ${dirs()}`);
     } finally { back(); }
   }
   ok(OPFS.unsupported() !== null, 'the fake OPFS taken away again');
@@ -777,7 +845,7 @@ export async function workerTests() {
   const seen = [];
   let wake = null;
   let lastFrame = null;
-  w.on('message', (m) => { if (m.type === 'frame') lastFrame = { device: m.device, lab_ns: m.lab_ns, seq: m.seq }; else if (m.type !== 'log') seen.push(m); if (wake) wake(); });
+  w.on('message', (m) => { if (m.type === 'frame') lastFrame = { device: m.device, lab_ns: m.lab_ns, seq: m.seq, digests: Object.keys(m).filter((k) => /sha/.test(k)).join() }; else if (m.type !== 'log') seen.push(m); if (wake) wake(); });
   w.on('error', (e) => { seen.push({ type: 'thread-error', message: String(e?.stack ?? e) }); if (wake) wake(); });
   const until = async (pred, ms) => {
     const end = performance.now() + ms;
@@ -882,6 +950,8 @@ export async function workerTests() {
         const fr = lastFrame;
         if (!st6 || st6.status !== 200 || !(st6.doc.last?.latency_ms > 1e12) || st6.doc.last?.input?.token !== 'STORE') bad.push(`worker: t_page as the input's t_wall: last ${JSON.stringify(st6?.doc?.last)?.slice(0, 200)}`);
         if (!fr || fr.device !== 'tft' || !(fr.lab_ns > 0) || !(fr.seq >= 1 && fr.seq <= st6?.doc?.frame_seq)) bad.push(`worker: frame message ${JSON.stringify(fr)} against the status's frame_seq ${st6?.doc?.frame_seq}`);
+        // (one digest a frame, the Player's own: a second one over the RGBA took the lab's thread some 30 ms a frame, X)
+        if (fr?.digests !== 'sha16') bad.push(`worker: the frame message's digests: ${fr?.digests}`);
         checks++;
         const inf = await req(3, 'POST', '/api/input?sync=1', { type: 'dial', id: 'main', detents: 'x' });
         if (!inf || inf.status !== 200 || !String(inf.doc.result?.error).includes('is not an integer')) bad.push(`worker: a refused dial: ${JSON.stringify(inf)?.slice(0, 300)}`);
@@ -966,14 +1036,14 @@ async function refusedOpfs(bin) {
   const end = new Promise((r) => {
     const t = setTimeout(r, 120000);
     w.on('error', (e) => { seen.push({ type: 'thread-error', message: String(e?.stack ?? e) }); clearTimeout(t); r(); });
-    w.on('message', (m) => { seen.push(m); if (m.type === 'boot-failed' || (m.type === 'status' && m.doc.phase === 'running')) { clearTimeout(t); r(); } });
+    w.on('message', (m) => { seen.push(m); if (m.type === 'boot-failed' || (m.type === 'status' && ['running', 'error'].includes(m.doc.phase))) { clearTimeout(t); r(); } });
   });
   try {
     w.postMessage({ type: 'cache-info' });
     w.postMessage({ type: 'boot', binPath: bin, args: { idle: 'off', nvram: true, card: true } });
     await end;
     const last = seen.at(-1), of = (stage) => seen.find((m) => m.type === 'progress' && m.stage === stage), re = /SecurityError: Security error when calling GetDirectory/;
-    if (last?.type !== 'status') return `the boot: ${JSON.stringify(last)?.slice(0, 300)}`;
+    if (last?.type !== 'status' || last.doc.phase !== 'running') return `the boot: ${JSON.stringify(last)?.slice(0, 300)}`;
     const said = { cache: of('cache')?.opfs, firmware: of('firmware')?.cache_error, settings: of('nvram-error')?.message, card: of('card-error')?.message };
     return Object.values(said).every((t) => re.test(t ?? '')) ? null : `running, and what it said: ${JSON.stringify(said)}`;
   } finally { await w.terminate(); }
@@ -1182,6 +1252,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   console.log(`sha256 (B2): ${s.checks - s.bad.length}/${s.checks} (${s.mbps} MB/s); ycc_to_rgb (B4): ${y.checks - y.bad.length}/${y.checks}; playui rows: ${c.checks - c.bad.length}/${c.checks}; driver (B3): ${d.checks - d.bad.length}/${d.checks}; ` +
     `request bodies: ${j.checks - j.bad.length}/${j.checks}; wait_result: ${rb.checks - rb.bad.length}/${rb.checks}; page after stop: ${p.checks - p.bad.length}/${p.checks}; card panel and session options: ${cd.checks - cd.bad.length}/${cd.checks}; setting names in the Worker: ${sn.checks - sn.bad.length}/${sn.checks}; ` +
     `worker host: ${w.checks - w.bad.length}/${w.checks}${w.skipped.length ? ` (${w.skipped.length} SKIPPED)` : ''}`);
+  w.skipped.forEach((x) => notRun('the Worker with E143', x));
+  w.not_run.forEach(([name, why]) => notRun(name, why));
   const all = [...s.bad, ...y.bad, ...c.bad, ...d.bad, ...j.bad, ...rb.bad, ...p.bad, ...cd.bad, ...sn.bad, ...w.bad];
   if (!process.argv.includes('--no-api')) {
     const a = await hostApiTests(), pi = await pageInputsTests();

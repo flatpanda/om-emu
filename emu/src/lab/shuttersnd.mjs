@@ -14,9 +14,11 @@
 // to 1 in its silent records (values 30, 32..35, 39..43; D, the group's records), and with it shutter_mode is 2 and
 // TAKE's rs_flg 1, at the other drives 0 (X). So at a release whose Standby ran, shutter_mode 0 is the mechanical
 // shutter (both clicks) and 2 the electronic one (no click, I: the mechanism does not move); another value stops the
-// session (its shutter is not decoded). A release without Standby (S-RELSEQ's own, camapp 1 or take_still off) keeps
-// the mechanical shutter, as before the decode (unread, counted). The word and the field are read by their
-// instructions on each body (shutterModeSite).
+// session (its shutter is not decoded). Standby runs once a take, not once a frame: from StlTake TAKE_MAIN goes on to
+// the next frame of a series without it (docs/hle-gaps/4.6.md 4.6.29), and nothing but Standby writes the word, so a
+// capture the still states ask for reads it at every frame. A release without Standby (S-RELSEQ's own, camapp 1 or
+// take_still off) keeps the mechanical shutter, as before the decode (unread, counted). The word and the field are read
+// by their instructions on each body (shutterModeSite).
 //
 // The clicks are procedural and deterministic (no audio asset, no host randomness): seeded noise and a low thump
 // through a few decaying resonators, under an exponential envelope; the close adds the charge, a short motor whir,
@@ -128,6 +130,7 @@ export class ShutterSound {
     this.before = before;
     this.mode = mode;
     this.standby = 0;            // TAKE_MAIN's Standby entries seen since the last release (attach)
+    this.known = false;          // Standby has run in this session: the word holds the last take's mode
     this.opened = 0;             // open clicks emitted (the player lists S-SHUTTERSND once one was)
     this.closed = 0;
     this.silent = 0;             // releases at the electronic shutter: no click
@@ -138,12 +141,13 @@ export class ShutterSound {
   // Standby's runs observed on the lab (only where the site was found)
   attach(lab) {
     if (this.mode?.site?.standby === undefined) return;
-    lab.observe(this.mode.site.standby, () => { this.standby += 1; }, 'S-SHUTTERSND (TAKE_MAIN Standby)');
+    lab.observe(this.mode.site.standby, () => { this.standby += 1; this.known = true; }, 'S-SHUTTERSND (TAKE_MAIN Standby)');
   }
-  // the exposure starts at lab time t_ns (S-RELSEQ's START_EXPOSE, S-TAKEPIC's capture start)
-  open(t_ns) {
+  // the exposure starts at lab time t_ns (S-RELSEQ's START_EXPOSE, S-TAKEPIC's capture start); native: TAKE_MAIN's
+  // still states asked for this capture, the first of its take or a further frame
+  open(t_ns, native = false) {
     let shutter = 'mechanical';
-    if (this.standby > 0 && this.mode?.site?.word !== undefined) {
+    if ((this.standby > 0 || (native && this.known)) && this.mode?.site?.word !== undefined) {
       const m = this.mode.read(this.mode.site.word);
       this.last_mode = m;
       if (!SHUTTER_MODES.has(m)) throw new FirmwareError(`S-SHUTTERSND: TAKE's shutter mode (${h8(this.mode.site.word)}) is ${m}: not decoded (0 mechanical, 2 electronic)`);

@@ -1,16 +1,15 @@
 // HDR bracketing on the bodies before the OM-1 (src/lab/camapp.mjs hdr_set, S-AEBKT, S-RELSEQ's series and
 // takepic_open_run; src/lab/drive.mjs; docs/model-survey.md finding 207):
 //   hdrOldUnits    (firmware-free) which bracket the settings are, its properties and place, and the series that runs
-//                  to its last frame after a short press; HDR1 and HDR2, and a bracketing the application has not
-//                  taken, refused
+//                  to its last frame after a short press; HDR1 and HDR2 where REC_IMAGE does not take their packet,
+//                  and a bracketing the application has not taken, refused
 //   hdrOldSession  (firmware: OM_EMU_MODEL, E144 by default) with MODE_BRACKET_HDR at 3, 5 and 7 frames of 2 EV and 3
 //                  of 3 EV one short press of S2 writes a file a frame, numbered one after the other, each at its own
 //                  exposure by the scene's capture and (to the Exif's thirds) by its Exif; S2 held takes no more; the
 //                  setting off, a single picture as before; PLAY; control camapp 3, where the body has it, the same
-//                  three files for a short press and a long one. HDR1 stops by name. On the bodies whose application
-//                  does not take the setting (E130, E133, E140, E142; E129, E132, E145) it stops by name with no file,
-//                  and on the first four HDR at the dial's AP, HDR1, stops by its name. Control: the mutant no-aebkt
-//                  takes the frames at one exposure
+//                  three files for a short press and a long one. On the bodies whose application does not take the
+//                  setting (E130, E133, E140, E142; E129, E132, E145) it stops by name with no file. Control: the
+//                  mutant no-aebkt takes the frames at one exposure (HDR1, HDR2: test/test_several_old.mjs)
 //   node emu/test/test_hdrbkt_old.mjs [--units]          (exit 1 on a failure)
 if (import.meta.url === `file://${process.argv[1]}`) process.env.OM_EMU_MODEL ??= 'E144';
 process.env.OM_EMU_CARD ??= 'off';
@@ -18,15 +17,13 @@ process.env.OM_EMU_CARD ??= 'off';
 // one body of each form: E144 (MODE_AUTOBKT), E148 (none, the drive an electronic one), E118 (the oldest GUI) and
 // E130 (the application does not take the setting)
 export const HDR_OLD_BODIES = ['E144', 'E148', 'E118', 'E130'];
-// HDR's place among the titles of the dial's AP, and AP's among the dial's positions
-const AP = { E130: 2, E133: 7, E140: 2, E142: 8 }, AP_HDR = 3;
 // the bodies that take pictures under control camapp 3 as well (S-TAKEPIC's own series)
-const TAKEPIC = ['E125', 'E134', 'E137', 'E139', 'E144', 'E148'];
+const TAKEPIC = ['E125', 'E134', 'E137', 'E139', 'E144', 'E148', 'E118', 'E120', 'E122'];
 const UNTAKEN = ['E130', 'E133', 'E140', 'E142', 'E129', 'E132', 'E145'];
 const J = JSON.stringify, MODE_RECVIEW = 19, MODE_AUTOBKT = 5, SHOOTING = /^SS_COMMON\//;
 const START_PROMPT = { E145: ['menu'], E129: ['menu'], E132: ['up', 'ok', 'up', 'ok', 'up', 'ok', 'up', 'ok', 'up', 'ok'] };
 // MODE_BRACKET_HDR's values: the frames' EV of more exposure than the first
-const SERIES = { 25: [0, -2, 2], 26: [0, -4, -2, 2, 4], 27: [0, -6, -4, -2, 2, 4, 6], 28: [0, -3, 3] }, HDR1 = 30;
+const SERIES = { 25: [0, -2, 2], 26: [0, -4, -2, 2, 4], 27: [0, -6, -4, -2, 2, 4, 6], 28: [0, -3, 3] };
 const CALLBACKS = 'START_SHOOTING_PICTURE,START_EXPOSE,START_THROUGH_IMAGE_PROCESS,END_EXPOSE,END_SHOOTING_PICTURE';
 
 export async function hdrOldUnits() {
@@ -117,20 +114,6 @@ export async function hdrOldSession() {
     try { hdr(x, 25); auto = x.s.lab.get(MODE_AUTOBKT); press(x, 40); } catch (err) { e = err.message; }
     ok(auto === 0 && /^S-RELSEQ: an HDR bracket \(MODE_BRACKET_HDR, setting \d+, at 25\) is not modelled$/.test(e ?? '') && x.cam.images.length === 0, `${MODEL}: the application leaves MODE_AUTOBKT at ${auto}, and S2 stops by name: ${String(e).slice(0, 300)}, ${x.cam.images.length} file(s)`);
     x.close();
-    if (AP[MODEL] !== undefined) {
-      const y = await open(undefined);
-      let stop = null, group = null;
-      try {
-        y.pl.run_input({ type: 'switch', id: 'mode_dial', value: AP[MODEL] }); y.idle(1500);
-        y.press('ok', 800);
-        for (let i = 0; i < AP_HDR; i++) y.press('right', 500);
-        y.press('ok', 900);
-        group = [y.s.lab.get(MODE_AUTOBKT), y.s.lab.get(y.ids.bracket.hdr.id)];
-        press(y, 40);
-      } catch (err) { stop = err.message; }
-      ok(J(group) === J([HDR1, 0]) && /^S-RELSEQ: HDR1 \(MODE_AUTOBKT, setting 5, at 30\) is not modelled$/.test(stop ?? '') && y.cam.images.length === 0, `${MODEL}: HDR at the dial's AP: MODE_AUTOBKT and MODE_BRACKET_HDR ${group}, ${String(stop).slice(0, 300)}, ${y.cam.images.length} file(s)`);
-      y.close();
-    }
     return u;
   }
   {
@@ -169,13 +152,6 @@ export async function hdrOldSession() {
       const last = press(x, 60, 1800);
       ok(last.length === 1 && Math.abs(ev(last, 'cap', one[0])[0]) < 0.05, `${MODEL}, control camapp 3, HDR off: ${text(last)}, ${ev(last, 'cap', one[0])} EV from ${text(one)}`);
     } catch (e) { ok(false, `${MODEL}, control camapp 3: ${String(e.stack).slice(0, 700)}`); }
-    x.close();
-  }
-  {
-    const x = await open(undefined);
-    let e = null;
-    try { hdr(x, HDR1); press(x, 40); } catch (err) { e = err.message; }
-    ok(/^S-RELSEQ: HDR1 \(MODE_BRACKET_HDR, setting \d+, at 30\) is not modelled$/.test(e ?? '') && x.cam.images.length === 0, `${MODEL}: HDR1 stops by name: ${String(e).slice(0, 300)}, ${x.cam.images.length} file(s)`);
     x.close();
   }
   {

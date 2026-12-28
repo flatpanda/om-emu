@@ -2,13 +2,13 @@
 // finding 209), on the older bodies that have it (E125, E129, E132, E134, E137, E139, E144, E145, E148):
 //   procapOldUnits    (firmware-free) the frames from S1 on by lab time alone: how many are kept at S2, which ones, the
 //                     frame under way, the frame limiter, S1 up without S2; the rate, the limit and the pre-shutter
-//                     frames by Pro Capture's own settings
+//                     frames by Pro Capture's own settings; each frame's scene is the one at its own time
 //   procapOldSession  (firmware: OM_EMU_MODEL, E139 by default) Pro Capture chosen (on E139 and E145 by the camera's own
 //                     keys): S1 alone writes nothing, S1 then S2 writes the pre-shutter frames and one more from before
 //                     S2, then those after it, numbered one after the other, in the sequential drive's callbacks; the
 //                     frame limiter ends it; then a single picture. Control: the mutant procap-no-pre (no frame before
-//                     S2) has none from before S2. Under camapp 3 S1 stops by name. On E139 (its drive) and E148 (its
-//                     menu setting) High Res Shot stops by name, under camapp 1 at S2 and under camapp 3 at its eight
+//                     S2) has none from before S2 (under camapp 3: test_takelive.mjs). On E139 (its drive) and E148
+//                     (its menu setting) High Res Shot stops by name, under camapp 1 at S2 and under camapp 3 at its eight
 //                     requests on a tripod and at S2 without one handheld, never with a single picture in its place
 //   node emu/test/test_procapold.mjs [--units]          (exit 1 on a failure)
 if (import.meta.url === `file://${process.argv[1]}`) process.env.OM_EMU_MODEL ??= 'E139';
@@ -55,6 +55,18 @@ export async function procapOldUnits() {
     }
     return c;
   };
+  // the scenes asked for, lab ms, by the release's own expose_release in slices longer than the interval
+  const late = stub(), scenes = [];
+  delete late.expose_release;
+  late.s.scene_capture = (n, camera, ns) => { scenes.push((ns ?? late.t.now) / 1e6); return null; };
+  late.procap_start();
+  for (const ms of [250, 500]) { late.t.now = ms * 1e6; late.procap_run(); }
+  late.s.pressed.add('s2');
+  const kept = late.procap;
+  late.procap = null;
+  late.series_start(late.release_series(), kept);
+  for (const ms of [750, 1000]) { late.t.now = ms * 1e6; late.series_run(); }
+  ok(scenes.length > 8 && scenes.every((ms, i) => ms === 100 * i), `in slices of 250 ms, each frame's scene is the one at its own time: ${J(scenes)}`);
   const at = (c) => J(c.shots.map(([, ms]) => ms));
   const a = run(1050, 1250, 1500);
   ok(at(a) === '[700,800,900,1000,1100,1200]', `10 a second, 3 pre-shutter frames, S2 from 1050 to 1250 ms: four from before it, then those after: ${at(a)}`);
@@ -154,19 +166,9 @@ export async function procapOldSession() {
     ok(l.length > 0 && l.before === 0 && l.kept === 0, `${MODEL}, the mutant procap-no-pre: ${l.text}`);
   } catch (e) { ok(false, `${MODEL}, the mutant procap-no-pre: ${e.message.slice(0, 400)}`); }
   y.close();
-  const z = await openRelease(undefined, { camapp: '3' });
-  let e = null;
-  try {
-    for (const k of START_PROMPT[MODEL] ?? []) z.press(k, 700);
-    setGroup(z.s, z.cam.drive_ids?.drive ?? driveIds(z.s.lab.image).drive, PROCAP_HIGH); z.cam.pump(); z.idle(500);
-    z.press('menu', 1200); z.press('menu', 1500);                                   // (the application reads the drive again)
-    z.pl.run_input({ type: 'key', id: 's1', action: 'down' }); z.idle(1500);
-  } catch (err) { e = err.message; }
-  ok(/S-TAKEPIC: .* Pro Capture .* is not modelled under control camapp 3/.test(e ?? ''), `${MODEL}, camapp 3: S1 stops by name: ${String(e).slice(0, 300)}`);
-  z.close();
   if (!HIGHRES[MODEL]) return u;
   const { settingIds } = await import('../src/lab/drive.mjs');
-  for (const [camapp, hand, want] of [['1', 0, /S-RELSEQ: High Res Shot .* is not modelled/], ['3', 0, /S-TAKEPIC: TAKE_EXEC .* cmd 11 .*High Res Shot .* is not modelled under control camapp 3/],
+  for (const [camapp, hand, want] of [['1', 1, /S-RELSEQ: High Res Shot .* is not modelled in its handheld form/], ['3', 0, /S-TAKEPIC: TAKE_EXEC .* cmd 11 .*High Res Shot .* is not modelled under control camapp 3/],
     ['3', 1, /S-TAKEPIC: S2: High Res Shot .* asked for no picture/]]) {
     const h = await openRelease(undefined, { camapp });
     let why = null;

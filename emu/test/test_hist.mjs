@@ -31,6 +31,8 @@
 //                  first: DISPLAY cmd 15 waits for the run that is on, which ends on the TFT still open (the same end
 //                  branch with the device open, no errlog), and only then does TRA 588 open the EVF
 //   node emu/test/test_hist.mjs [live|info|evf]
+import { partNamed } from './testrun.mjs';
+
 const h8 = (v) => '0x' + (v >>> 0).toString(16);
 const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 
@@ -363,6 +365,7 @@ export async function histEvfSession() {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const which = process.argv[2] ?? 'all';
+  partNamed(which, ['all', 'live', 'info', 'evf']);
   let failed = 0;
   for (const [name, fn, title] of [['live', histLiveSession, 'the live histogram'], ['info', histInfoSession, 'playback\'s histogram'], ['evf', histEvfSession, 'the EVF switch under a run']]) {
     if (which !== 'all' && which !== name) continue;

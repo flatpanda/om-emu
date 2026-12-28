@@ -21,8 +21,8 @@ const J = path.resolve(new URL('..', import.meta.url).pathname);
 const VALUE_TO_FUNCTION = 0x5104BE42, RAW_GET = 0x503EE3BF;
 // |o|'s function property, the property whose rule writes it, and the rule's value: no function
 const LVKEY_FUNCTION = 1256, LVKEY_RULE = 678, NO_FUNCTION = 3200, LVKEY_DEFAULT = 452;
-// [control, the button setting's default value (|o|: the store's, read at the start), the GUI state the press leaves (null: +/-, by the lens)]
-const KEYS = [['iso', 6, 0x0414], ['exp', 3341, null], ['drive', 3412, 0x0202], ['afmeter', 3413, 0x0202],
+// [control, the button setting's default value (|o|: the store's, read at the start), the GUI state the press leaves]
+const KEYS = [['iso', 6, 0x0414], ['exp', 3341, 0x0202], ['drive', 3412, 0x0202], ['afmeter', 3413, 0x0202],
   ['afon', 69, 0x0108], ['lvkey', 452, 0x0108], ['front1', 84, 0x0108], ['front2', 106, 0x0108]];
 
 export async function fnKeySessions() {
@@ -46,17 +46,18 @@ export async function fnKeySessions() {
   const press = (k) => { s.key(k, 'down'); s.camapp.pump(); s.idle_slice(lab.lab_time() + 150e6); s.key(k, 'up'); s.camapp.pump(); s.idle_slice(lab.lab_time() + 1200e6); };
   const gui = () => `0x${lab.state().toString(16)}`;
   ok(lab.state() === 0x0108, `the session starts on the shooting screen: GUI ${gui()}`);
+  ok(Boolean(s.lens), 'the lens on the mount is not native, E143\'s default');
+  if (!s.lens) return { checks, bad };                                                       // (+/- opens nothing then)
   const raw = (id) => lab.call(RAW_GET, { d0: id }, null, null, 200000).d0 >>> 0;
   const lv = raw(LVKEY_FUNCTION), rule = raw(LVKEY_RULE);
   // (the normal start's: 678 at 0, so its rule leaves 1256 at its default; NO_FUNCTION and 1 at the selfie start)
   ok(lv === LVKEY_DEFAULT && rule === 0, `|o|'s property ${LVKEY_FUNCTION} ${lv} (want ${LVKEY_DEFAULT}; ${NO_FUNCTION} at the selfie start), ${LVKEY_RULE} ${rule} (want 0)`);
   for (const [k, def, want] of KEYS) {
     const value = k === 'lvkey' ? lv : def;
-    const state = want ?? (s.lens ? 0x0202 : 0x0108);
     values.length = 0;
     press(k);
     ok(values.includes(value), `${k}: the mapping reads ${value}: ${JSON.stringify([...new Set(values)])}`);
-    ok(lab.state() === state, `${k}: GUI ${gui()}, want 0x${state.toString(16)}`);
+    ok(lab.state() === want, `${k}: GUI ${gui()}, want 0x${want.toString(16)}`);
     if (lab.state() !== 0x0108) { press('s1'); ok(lab.state() === 0x0108, `${k}: a half press closes it: GUI ${gui()}`); }
   }
   for (const k of ['ael', 'bkt']) {

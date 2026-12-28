@@ -3,7 +3,8 @@
 //   dspengUnits  (firmware-free) S-DSPENG's register file, driven as the firmware's driver does: a run of an allowed
 //                program ends after RUN_NS with status bit 0 and IRQ 307 + channel under the enable, the parameters
 //                as written; the status is write 1 to clear; an abort ends a run with status bit 1, which the driver's
-//                timeout waits for; a program allowed with an output writes it at its channel's end; refused: a program
+//                timeout waits for; a program allowed with an output writes it at its channel's end, also after a
+//                machine snapshot of the run restored; refused: a program
 //                not allowed, a second go in a run, an unknown offset, a halfword and a debugger write; and the
 //                setter's program form (setterProgram)
 //   CASES        (E143) one session each, --case NAME:
@@ -83,6 +84,14 @@ export function dspengUnits() {
     u.write(0x800000 + 0x10, PROGRAM + 0x300, 4, false); u.bus = { write: () => {} }; wr(0, 16); const none = rd(0x8628, 2); clock.advance(clock.t + RUN_NS, false); u.bus = ram;
     ok(none === 0 && rd(0x8628, 2) === 0x0807 && u.read(0x8628, 2, false) === 0, `a result in the window at the run's end: ${none}, ${rd(0x8628, 2)}, another channel's ${u.read(0x8628, 2, false)}`);
     ok(early === 0 && JSON.stringify(got) === '[[0,5,16384],[1,6,16384]]' && JSON.stringify(wrote) === '[[4096,[1,2]]]', `an output is written once, at channel 0's end: ${JSON.stringify([early, got, wrote])}`); }
+  // a machine snapshot taken during a run: restored, the run ends with its program's output (the allowed programs are
+  // built afresh there)
+  { const AT = 0xA0000100, held = () => { const b = new Uint8Array(2); u.bus.read(AT, b); return b.join(); };
+    u.allow(PROGRAM + 0x400, 'one with an output, across a snapshot', () => [AT, Uint8Array.of(5, 6)]);
+    wr(0x54, 3); start(PROGRAM + 0x400);
+    const snap = m.snapshot(), ends = [];
+    for (let k = 0; k < 2; k++) { if (k) m.restore(snap); const before = held(); clock.advance(clock.t + RUN_NS, false); ends.push(before, held(), rd(0x54)); }
+    ok(ends.join(' ') === '0,0 5,6 1 0,0 5,6 1', `a run restored from a snapshot writes its output as the first did: ${ends.join(' ')}`); }
   ok(refused(() => wr(0x20, 0)) && refused(() => rd(0x7ffc)) && refused(() => rd(0xc000)) && refused(() => wr(0x10, 0, 2)) && refused(() => u.write(CH, 2, 4, true)), 'an unknown offset, a halfword and a debugger write are refused');
   const form = [0xFC, 0xCC, 0x80, 0xDE, 0x0B, 0xA5, 0xF8, 0x10, 0x10];
   ok(setterProgram(Uint8Array.from([0, ...form, 0])) === PROGRAM && setterProgram(Uint8Array.from([...form, ...form])) === null && setterProgram(Uint8Array.from(form.slice(1))) === null, 'a setter\'s program: one of the form, not two, not none');

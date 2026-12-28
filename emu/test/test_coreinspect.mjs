@@ -4,11 +4,11 @@
 //                       alone, with its registers; a plain one every core's; two cores at one pc and one instruction
 //                       count are two hits; a stop a core's handler lets run is a pc hit and one it answers a hook,
 //                       its registers those before the handler; the probed run's cores, memory and lab time those of
-//                       the unprobed one (control: 1 instruction more told apart); MachineTime.now commits nothing; the
-//                       ops' and tokens' refusals
+//                       the unprobed one (control: 1 instruction more told apart); MachineTime.now
+//                       commits nothing, next is kept until an event may move; the ops' and tokens' refusals
 //   coreInspectSession  E143 through bin/session.mjs: core:1..3, and a flow with a probe on each of cores 1, 2 and 3 equal
 //                       to the flow without, the cores' instructions, turns and registers at its end among it (control: a
-//                       flow 10 ms shorter told apart); the halt pcs' hits on a core its wakes
+//                       flow 100 ms shorter told apart by either); the halt pcs' hits on a core its wakes
 //   node emu/test/test_coreinspect.mjs [--units]
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -33,7 +33,7 @@ export async function coreInspectUnits() {
   // cores 2 and 3 run the same code: their number into d0 (P), its store to local RAM (P + 3), inc d1 (P + 9), then
   // inc d0 and a branch back to it (P + 10); P + 9 is a stop of both
   const build = (time) => {
-    const m = createMachine({ rom: new Uint8Array(0x1000), insnLimit: 0, cores: { second: 2, more: [3], quantum: 100 }, ...(time ? { time: { nsPerInsn: 2, quantum: 64 } } : {}) });
+    const m = createMachine({ rom: new Uint8Array(0x1000), insnLimit: 0, cores: { second: 2, more: [3], quantum: 100 }, time: time ? { nsPerInsn: 2, quantum: 64 } : null });
     m.dbgWrite(P0, Uint8Array.from([...ID, ...ST(OUT), 0x44, 0xCA, 0xFF]));
     m.dbgWrite(P, Uint8Array.from([...ID, ...ST(0x50002000), 0x44, 0x40, 0xCA, 0xFF]));
     const r = m.getRegs(); r[9] = P0; r[10] = 0; r[15] = 0; m.setRegs(r);
@@ -50,6 +50,7 @@ export async function coreInspectUnits() {
     const what = time ? 'machine time' : 'lab time';
     const plain = build(time); go(plain);
     const want = state(plain), loops = plain.cores.state(3).insns - 2;
+    ok(('sched' in plain.devices) === time && (plain.devices.clock.t > 0) === time, `${what}: a scheduler ${'sched' in plain.devices}, the lab clock at ${plain.devices.clock.t}`);
     const longer = build(time); go(longer, 1001);
     ok(state(longer) !== want, `${what}: control: a run 1 instruction longer is told apart`);
     const run = (pcs) => {
@@ -82,6 +83,20 @@ export async function coreInspectUnits() {
     const n = mt.now(), t0 = clock.t;
     mt.sync();
     ok(n === 114 && t0 === 100 && fired === 1 && clock.t === 114 && mt.now() === 114, `MachineTime.now ${n}, the clock ${t0} after it, ${clock.t} after sync (${fired} fired)`);
+  }
+  // MachineTime.next: the clock's sources asked once, and again after what may move an event: a device access, an event
+  // fired, a new run, a stop handler of another core (forget)
+  {
+    let insns = 0, asked = 0, due = 1000, fired = [];
+    const clock = { t: 0, next: () => { asked += 1; return due; }, advance(to) { fired.push(due); due += 1000; this.t = to; } }, mt = new MachineTime(clock, {}, () => insns);
+    const seen = [], look = (what) => { const a = asked; seen.push(`${what} ${mt.budget(1000)} ${asked - a}`); };
+    mt.begin(); look('begin'); insns = 10; mt.sync(); look('kept');
+    due = 520; look('moved unseen'); mt.access(); look('access');                    // (the access commits by the kept event)
+    due = 220; mt.forget(); look('forget');
+    insns = 120; mt.sync(); look('fired');
+    due = 440; mt.begin(); look('begin');
+    ok(seen.join('; ') === 'begin 500 1; kept 490 0; moved unseen 490 0; access 250 1; forget 100 1; fired 490 1; begin 100 1' && fired.join() === '220',
+      `MachineTime.next: ${seen.join('; ')}; fired ${fired}`);
   }
   // the ops
   {
@@ -129,13 +144,16 @@ export async function coreInspectSession() {
     return { rc: r.status, steps: lines.filter((x) => !x.summary), sum: lines.find((x) => x.summary) ?? null, err: r.stderr ?? '' };
   };
   const HALT = '0x50038b09', DF = '0x5100d153', HALT1 = '0x500159f3';   // the idle loop's halt, DISP_FRAME's wait, the idle TCB's
-  const CORES = ['core:1', 'core:2', 'core:3'], FLOW = (ms) => [...CORES, `wait:${ms}`, 's1:down', 'wait:300', 's1:up', 'wait:100', ...CORES];
+  const CORES = ['core:1', 'core:2', 'core:3'], FLOW = (ms) => [...CORES, 'wait:200', 's1:down', `wait:${ms}`, 's1:up', 'wait:100', ...CORES];
   const TRACE = `trace:${HALT1}@1,${HALT}@1,${HALT}@2,${HALT}@3,${DF}@3`;
-  const base = cli(FLOW(200)), tr = cli([TRACE, ...FLOW(200)]), short = cli(FLOW(190));
+  const base = cli(FLOW(300)), tr = cli([TRACE, ...FLOW(300)]), short = cli(FLOW(200));
   const shape = (r) => js(r.steps.filter((x) => x.token !== TRACE).map((x) => [x.token, x.lab_ns, x.frame, x.core ?? null]));
   ok(base.rc === 0 && tr.rc === 0 && short.rc === 0, `the runs: rc ${base.rc} ${tr.rc} ${short.rc} ${tr.err.slice(-300)}`);
   ok(shape(base) === shape(tr), 'the flow with probes on cores 1, 2 and 3 is the flow without: every lab time, frame and core record');
-  ok(shape(base) !== shape(short), 'control: a flow 10 ms shorter is told apart');
+  // (without the token, which differs by itself, and the frames, a still screen's; the wait after S1 is the shorter
+  // one, since the first wait ends with the start's first picture, 217 ms on, whether it is 100, 190 or 200 ms: X)
+  const column = (r, f) => js(r.steps.filter((x) => x.token !== TRACE).map(f));
+  for (const [what, f] of [['lab times', (x) => x.lab_ns], ['core records', (x) => x.core ?? null]]) ok(column(base, f) !== column(short, f), `control: the ${what} tell a flow 100 ms shorter apart`);
   ok(js(tr.steps[1]?.armed?.trace?.pcs) === js(TRACE.slice(6).split(',')), `the armed set: ${js(tr.steps[1]?.armed)}`);
   const at = (r, n) => r.steps.filter((x) => x.token === `core:${n}`).map((x) => x.core);
   for (const n of [1, 2, 3]) {

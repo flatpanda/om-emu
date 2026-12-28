@@ -17,6 +17,7 @@ import zlib from 'node:zlib';
 import { settingsChain, propStore, SETTINGS_CHAIN_E143 } from '../src/fw/facts.mjs';
 import { MODELS, romPath } from '../src/fw/models.mjs';
 import { expandImage } from '../src/fw/expand.mjs';
+import { notRun } from './testrun.mjs';
 
 const EMU = path.resolve(new URL('..', import.meta.url).pathname), REPO = path.dirname(EMU);
 const tester = () => {
@@ -150,7 +151,7 @@ export async function setchainSession() {
 if (import.meta.url === `file://${process.argv[1]}`) {
   const all = !process.argv.includes('--units') && !process.argv.includes('--session');
   let bad = 0;
-  const report = (name, r) => { console.log(`${name}: ${r.checks - r.bad.length}/${r.checks}`); r.bad.forEach((x) => console.log('  ', x)); bad += r.bad.length; };
+  const report = (name, r) => { console.log(`${name}: ${r.checks - r.bad.length}/${r.checks}`); r.bad.forEach((x) => console.log('  ', x)); (r.not_run ?? []).forEach(([what, why]) => notRun(what, why)); bad += r.bad.length; };
   if (all || process.argv.includes('--units')) report('settings init chain: the rule', setchainUnits());
   if (all || process.argv.includes('--session')) report(`settings init chain in a session (${process.env.OM_EMU_MODEL ?? 'E143'})`, await setchainSession());
   process.exit(bad ? 1 : 0);

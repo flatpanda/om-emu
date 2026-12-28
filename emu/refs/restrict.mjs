@@ -33,7 +33,13 @@ const MOVIE = 44, MODE_CAMERA = 26, SHOOTING_MODE = 24, SHUTTER = 4, DISPLAY = 4
 
 // The inputs that are camera state, not settings: [tag of what the entry says, what it is].
 export const CAMERA_STATE = {
-  properties: ['D', 'Map of property id -> raw value (0x503ee3bf) for the ids outside the settings: 3000..9999 and 15000 up (the rows of tabs 1..7 read 3008, 3031, 3034, 3255, 3271, 4513, 15205, 15209, 15258, 15261, 15262, 15265, 15272, 15276, 15280, 15281, 15286), and 10021, whose data object is in none of the image\'s lists. 4513 is the output device; what writes the others is not read here'],
+  properties: ['D', 'Map of property id -> raw value (0x503ee3bf) for the ids outside the settings: 3000..9999 and 15000 up (the rows of tabs 1..7 read 3008, 3031, 3034, 4513, 15205, 15209, 15258, 15261, 15262, 15265, 15272, 15276, 15280, 15281, 15286), and 10021, whose data object is in none of the image\'s lists. 4513 is the output device; what writes the others is not read here. The ids of COMPUTED are no properties: the terms below'],
+  term_3255: ['D', "0x5040f75d's answer (0x503d21c9)"],
+  term_3271: ['D', "0x504159af's answer (0x503d21bf)"],
+  term_3326: ['D', "0x503c77f4's answer, the halfword (0x62a568d4) (0x503d22bb)"],
+  term_3393: ['D', '1 where 0x50413862 answers 2, else 0 (0x503d21d3)'],
+  term_3397: ['D', '1 where 0x5040f79d answers 1, else 0 (0x503d21e8)'],
+  term_3407: ['D', '1 where 0x50414b6a answers 3, else 0 (0x503d21fc)'],
   busy: ['D', 'the word (0x6035e8a0) (0x50ab3e20), condition 1; what sets it is not read'],
   play_word: ['D', 'the word (0x6035e9d4) (0x50ab5683): 1 picks the play medium by 1129 / 1130 / 1132 (0x50b80b4e), else 1135; non-zero opens condition 100\'s chain; what sets it is not read'],
   media_status: ['D', '[slot 1, slot 2]: the HLS media status words (0x60360bec), (0x60360be4), or the override (0x60360bf0) for both while it is not 0xffff (0x50aca556)'],
@@ -49,6 +55,9 @@ export const CAMERA_STATE = {
   date_5041d661: ['D', "the status word +8 of 0x5041d661's 10-byte record, condition 45 (non-zero restricts)"],
   date_5041fb85: ['D', "the status word +8 of the date 0x5041fb85 fills (section 18), condition 135 (non-zero restricts)"],
 };
+// Rule terms 0x503d217f takes from camera functions (0x503d23ff..0x503d2457), never from the property read: their ids
+// have no property slot (0x503ee4f0), so 0x503ee3bf answers 0 for them whatever the term is.
+const COMPUTED = new Map([3255, 3271, 3326, 3393, 3397, 3407].map((id) => [id, `term_${id}`]));
 export const isStateProperty = (id) => (id >= 3000 && id < 10000) || id >= 15000;
 
 // The settings store as raw property values: the blank-store defaults of `settings` (refs/settings.mjs) under
@@ -94,8 +103,8 @@ export function blank_state(settings, given = {}) {
 // The camera state of the menu sessions of src/lab/menu.mjs (X: test/test_canexec.mjs reads each of these from the
 // lab and compares): no camera component runs there, both slots are unmounted and hold no image. An observed input.
 export const menu_state = (settings) => blank_state(settings, {
-  properties: new Map([[4513, 1], ...[3008, 3255, 3271, 10021, 15265, 15272, 15276, 15280, 15281, 15286].map((id) => [id, 0])]),
-  media_bits: [0x8600, 0x8600], image_total: [0, 0], image_count: [0, 1].map(() => new Map([[1, 0], [5, 0], [14, 0]])),
+  properties: new Map([[4513, 1], ...[3008, 10021, 15265, 15272, 15276, 15280, 15281, 15286].map((id) => [id, 0])]),
+  term_3255: 0, term_3271: 0, media_bits: [0x8600, 0x8600], image_total: [0, 0], image_count: [0, 1].map(() => new Map([[1, 0], [5, 0], [14, 0]])),
   api_5041342a: 0x21, api_503efc6d: 0, api_50424ff1: 3, api_5041fdff: 0 });
 
 // Conditions whose two slots' answers come from function lists (0x50b7f1ec: four functions, the first non-zero answer):
@@ -194,6 +203,7 @@ export class Restrictions {
     if (id === 3439) return this.high_speed();
     if (id === 3440) return this.live_composite();
     if ([3324, 3325, 3441, 3442, 3445].includes(id)) throw refuse(`rule term ${id}: computed by 0x503d217f, not decoded`);
+    if (COMPUTED.has(id)) return this.given(COMPUTED.get(id));
     return this.raw(id);
   }
   // 0x503d754f: with neither 44 nor 15209 at 1, setting 1838 where 535 and 1304 are 1, else 1837 (535 0 or 1)

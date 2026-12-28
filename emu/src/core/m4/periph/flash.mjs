@@ -19,7 +19,8 @@
 // bytes are the factory's (read protection level 0, no WRP or PCROP area) or a board's (optionBytes), loaded at reset;
 // the option registers take writes only with OPTLOCK clear, and programming them (OPTSTRT) or reloading them
 // (OBL_LAUNCH) stops the run (Unmodelled), as does a page number beyond the array. OPTVERR is never set (valid option
-// bytes), RDERR never (nothing reads a PCROP area), and ECCR shows no ECC error.
+// bytes), RDERR never (nothing reads a PCROP area), and ECCR shows no ECC error. A wrong key sequence locks CR (KEYR) or
+// the option registers (OPTKEYR) until the next reset; the bus error the part may give with it is not modelled (?).
 import { PlainRegs, Unmodelled, merge } from './regs.mjs';
 
 export const ACR = 0x00, PDKEYR = 0x04, KEYR = 0x08, OPTKEYR = 0x0c, SR = 0x10, CR = 0x14, ECCR = 0x18, OPTR = 0x20,
@@ -63,6 +64,7 @@ export class FlashInterface extends PlainRegs {
     this.loaded = { ...FACTORY_OPTIONS, ...this.optionBytes };      // the option bytes in effect since the last load
     for (const [o, v] of Object.entries(this.loaded)) this.set(Number(o), v);
     this.keyStep = 0; this.optStep = 0;
+    this.keyDead = false; this.optDead = false;     // a wrong sequence was written: no key is taken until a reset
     this.busyEv = this.sched ? this.sched.cancel(this.busyEv) : null;
     this.dw = null;                                 // the double word being written: {off, lo}
     this.row = null;                                // the fast-programming row being written: {off, words}
@@ -80,14 +82,18 @@ export class FlashInterface extends PlainRegs {
     switch (off) {
       case ACR: { const nv = merge(this.get(ACR), v, mask, 0x7f07); this.set(ACR, nv & ~0x1800); return; }   // ICRST / DCRST self-clear (I)
       case KEYR:
+        if (this.keyDead) return;
         if (this.keyStep === 0 && v === KEY1) this.keyStep = 1;
         else if (this.keyStep === 1 && v === KEY2) { this.keyStep = 0; this.set(CR, cr & ~LOCK); }
-        else { this.keyStep = 0; this.set(CR, cr | LOCK); }         // a wrong sequence locks until reset (RM 3.3.5)
+        else { this.keyDead = true; this.set(CR, cr | LOCK); }      // a wrong sequence locks until reset (RM 3.3.5)
         return;
       case OPTKEYR:
+        if (this.optDead) return;
         if (this.optStep === 0 && v === OPTKEY1) this.optStep = 1;
-        else if (this.optStep === 1 && v === OPTKEY2 && !(cr & LOCK)) { this.optStep = 0; this.set(CR, cr & ~OPTLOCK); }
-        else this.optStep = 0;
+        else if (this.optStep === 1 && v === OPTKEY2) {
+          this.optStep = 0;
+          if (!(cr & LOCK)) this.set(CR, cr & ~OPTLOCK);            // the right pair while CR is locked: no effect (?)
+        } else { this.optDead = true; this.set(CR, cr | OPTLOCK); }   // as KEYR's
         return;
       case PDKEYR: return;
       case SR: this.set(SR, this.get(SR) & ~(v & mask & 0xc3fb)); this.update(); return;    // write 1 to clear; BSY is read-only

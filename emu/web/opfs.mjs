@@ -19,7 +19,8 @@
 // from the .BIN alone.
 import { checkFirmware } from '../src/fw/labfw.mjs';
 import { isTailOf } from '../src/fw/olyfw.mjs';
-import { bytesHex, hexBytes } from '../src/util/bytes.mjs';
+import { bytesHex, hexBytes, giveBack } from '../src/util/bytes.mjs';
+import { partSpans } from '../src/lab/sdcard.mjs';
 import { MODEL, MODEL_INFO } from '../src/fw/model.mjs';
 
 export const DIR = `firmware-${MODEL}`;
@@ -32,8 +33,9 @@ export const VERSION = 2;
 // new extract in its place.
 const current = (m) => m?.version === VERSION && (m.nand?.sha256 ?? null) === (MODEL_INFO.res_nand?.extract_sha256 ?? null);
 // The directories of the cache before it was named by model alone (E143's was om1-firmware, another model's
-// om1-firmware-<code>): one whose manifest has this model's digests is moved to DIR the first time DIR is missing, so
-// the rename neither asks for the .BIN again nor strands its blocks in OPFS; one with another body's is left to it.
+// om1-firmware-<code>). Every one is of version 1, which this page does not boot from: one whose manifest has this
+// model's digests counts as an outdated cache (outdated) and is removed by the next store() or clear(), so that its
+// blocks do not stay in OPFS for good; one with another body's is left to it.
 const LEGACY = [`om1-firmware-${MODEL}`, 'om1-firmware'];
 
 // Why this browser has no OPFS to keep the cache in, or null when it has one (whether it works shows at its first use).
@@ -54,22 +56,31 @@ async function root() {
   return navigator.storage.getDirectory();
 }
 
-async function dir(create) {
-  const top = await root();
-  try { return await top.getDirectoryHandle(DIR); } catch (e) { if (e?.name !== 'NotFoundError') throw e; }
-  for (const name of LEGACY) {
-    let old, m;
-    try {
-      old = await top.getDirectoryHandle(name);
-      m = JSON.parse(new TextDecoder().decode(await get(old, FILES.manifest)));
-      checkFirmware(m.rom?.sha256, m.res?.sha256);
-    } catch { continue; }                            // none there, or not this model's
-    const d = await top.getDirectoryHandle(DIR, { create: true });
-    for (const f of [FILES.rom, FILES.res, ...(m.nand ? [FILES.nand] : []), FILES.manifest]) await put(d, f, await get(old, f));       // the manifest last
-    await top.removeEntry(name, { recursive: true });
-    return d;
+const dir = async (create) => (await root()).getDirectoryHandle(DIR, { create });
+// The manifest in the directory name, or null where there is none; one that is not JSON is a store that was cut, so no
+// cache. Any other failure of the read is an error that names the file
+async function manifestIn(name) {
+  let text;
+  try { text = new TextDecoder().decode(await get(await (await root()).getDirectoryHandle(name), FILES.manifest)); } catch (e) {
+    if (e?.name === 'NotFoundError') return null;
+    throw new Error(`the cached firmware's OPFS ${name}/${FILES.manifest} cannot be read: ${e?.message ?? e}`);
   }
-  return top.getDirectoryHandle(DIR, { create });
+  try { return JSON.parse(text); } catch { return null; }
+}
+// This model's caches under the older names (LEGACY): [name, manifest]
+async function legacy() {
+  const out = [];
+  for (const name of LEGACY) {
+    const m = await manifestIn(name);
+    if (!m) continue;
+    try { checkFirmware(m.rom?.sha256, m.res?.sha256); } catch { continue; }          // another model's
+    out.push([name, m]);
+  }
+  return out;
+}
+async function dropLegacy() {
+  const r = await root();
+  for (const [name] of await legacy()) await r.removeEntry(name, { recursive: true }).catch(absent);
 }
 async function put(d, name, bytes) {
   const fh = await d.getFileHandle(name, { create: true });
@@ -100,12 +111,13 @@ export async function store(rom, res, meta, createHash, sha = {}, nand = null, r
   await put(d, FILES.res, res);
   if (nand) await put(d, FILES.nand, nand);
   await put(d, FILES.manifest, new TextEncoder().encode(JSON.stringify(manifest)));
+  await dropLegacy().catch(() => {});                    // (the new cache is whole; one that stays goes with the next store or clear)
   return manifest;
 }
-async function manifest() {
-  try { return JSON.parse(new TextDecoder().decode(await get(await dir(false), FILES.manifest))); } catch { return null; }
-}
-// The manifest, or null when nothing is cached that this page boots from (current).
+// (an OPFS that is not there or does not open keeps nothing: refused() has its reason)
+const manifest = async () => (await refused() ? null : manifestIn(DIR));
+// The manifest, or null when nothing is cached that this page boots from (current); a manifest that is there and cannot
+// be read is an error.
 export async function info() {
   const m = await manifest();
   return current(m) ? m : null;
@@ -113,7 +125,8 @@ export async function info() {
 // What to tell the user of a cache made before this page read what it reads now (current), or null: why the .BIN is asked
 // for again, and that what is kept in the other directories stays
 export async function outdated() {
-  const m = await manifest();
+  if (await refused()) return null;
+  const m = await manifest() ?? (await legacy())[0]?.[1];
   return m && !current(m) ? `OM-Emu was updated and now uses a part of the camera's firmware that was not kept in this browser. Choose ${MODEL_INFO.bin} once more: it is read here, and nothing is uploaded. Your card and the camera's settings stay as they are.` : null;
 }
 // {rom, romTail, res, nand, manifest} from the cache, verified, or null when nothing (or an older cache, info) is
@@ -124,23 +137,25 @@ export async function outdated() {
 export async function load(createHash) {
   const m = await info();
   if (!m) return null;
-  try { checkFirmware(m.rom?.sha256, m.res?.sha256); } catch (e) { await clear(); throw new Error(`OPFS cache: ${e.message} (cleared)`); }
+  const drop = () => clear().then(() => 'cleared', (e) => `not cleared: ${e.message}`);       // (its failure does not hide the reason)
+  try { checkFirmware(m.rom?.sha256, m.res?.sha256); } catch (e) { throw new Error(`OPFS cache: ${e.message} (${await drop()})`); }
   const d = await dir(false);
   const rom = await get(d, FILES.rom), res = await get(d, FILES.res), nand = m.nand ? await get(d, FILES.nand) : null;
   for (const [k, b] of [['rom', rom], ['res', res], ...(nand ? [['nand', nand]] : [])]) {
     if (b.length !== m[k].len || hex(createHash, b) !== m[k].sha256) {
-      await clear();
-      throw new Error(`OPFS cache: ${k} block does not match its manifest (cleared; load the .BIN again)`);
+      throw new Error(`OPFS cache: ${k} block does not match its manifest (${await drop()}; load the .BIN again)`);
     }
   }
   const romTail = m.rom_tail ? hexBytes(m.rom_tail) : null;
-  if (romTail && !isTailOf(romTail, rom)) { await clear(); throw new Error('OPFS cache: the main code block\'s container tail does not match the block (cleared; load the .BIN again)'); }
+  if (romTail && !isTailOf(romTail, rom)) throw new Error(`OPFS cache: the main code block's container tail does not match the block (${await drop()}; load the .BIN again)`);
   return { rom, romTail, res, nand, manifest: m };
 }
+// Forget this model's cached firmware; a directory that stays (another tab writes in it) is an error
 export async function clear() {
   if (unsupported()) return;                         // nothing kept
   const r = await root();
-  try { await r.removeEntry(DIR, { recursive: true }); } catch { /* nothing cached */ }
+  await r.removeEntry(DIR, { recursive: true }).catch(absent);
+  await dropLegacy();
 }
 
 // S-NVRAM's document for the browser player (web/nvram.mjs: the camera's settings stores, the SCPU's backed-up words
@@ -192,15 +207,17 @@ export async function storeNvram(text, dir = NVRAM_DIR) {
   for (const [, was] of old) await d.removeEntry(was).catch(() => {});      // (one that stays is older than this one: the next save's)
 }
 // Forget this model's kept documents: the stock build's and every patched build's (the page does not know the build
-// before a boot); returns the directories removed
+// before a boot); returns the directories removed. One that stays (another tab's save) is an error,
+// once the others are removed
 export async function clearNvram() {
   if (unsupported()) return [];                      // none kept
   const r = await root(), gone = [];
-  const names = [];
+  const names = [], stay = [];
   for await (const name of r.keys()) if (OWN_DIR.test(name)) names.push(name);
   for (const name of names.sort()) {
-    try { await r.removeEntry(name, { recursive: true }); gone.push(name); } catch { /* gone meanwhile */ }
+    try { await r.removeEntry(name, { recursive: true }); gone.push(name); } catch (e) { if (e?.name !== 'NotFoundError') stay.push(`${name}: ${e?.message ?? e}`); }
   }
+  if (stay.length) throw new Error(stay.join('; '));
   return gone;
 }
 
@@ -215,9 +232,13 @@ const OWN_CARD = new RegExp(`^${CARD_DIR}(-[0-9a-f]{8})?$`);
 const SLOTS = ['a', 'b'], cardFile = (s) => `card-${s}.omsd`, cardManifest = (s) => `card-${s}.json`;
 const sha256 = async (b) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', b))].map((x) => x.toString(16).padStart(2, '0')).join('');
 
-// {bytes, slot, save}: the newest whole save in dir, or null when none is kept; one that does not match its manifest
-// is an error that names it, and nothing is removed
-export async function loadCard(dir = CARD_DIR) {
+// The image goes in and out in parts of some 8 MiB (src/lab/sdcard.mjs), each with a sha256 of its own in the manifest
+// (version 2: parts, [bytes, sha256] in order), so no more than one of them is in memory beside the card. A manifest of
+// version 1 has one sha256 of the whole image, which is then read whole.
+// {slot, save, and what make gives} of the newest whole save in dir, or null when none is kept; one that does not match
+// its manifest is an error that names it, and nothing is removed. make(length): {take(part), done()}, given the image's parts in
+// order, each checked before; without one, bytes: the image
+export async function loadCard(dir = CARD_DIR, make = null) {
   if (unsupported()) return null;
   let d, best = null, broken = null;
   try { d = await (await root()).getDirectoryHandle(dir); } catch (e) { absent(e); return null; }
@@ -231,20 +252,55 @@ export async function loadCard(dir = CARD_DIR) {
     } catch (e) { broken = `OPFS ${dir}/${cardManifest(slot)}: ${e.message}`; }
   }
   if (best === null) { if (broken) throw new Error(`the kept card ${broken}`); return null; }
-  const where = `OPFS ${dir}/${cardFile(best.slot)}`;
-  let bytes;
-  try { bytes = await get(d, cardFile(best.slot)); } catch (e) { absent(e); throw new Error(`the kept card ${where} is missing`); }
-  if (bytes.length !== best.m.len || await sha256(bytes) !== best.m.sha256) throw new Error(`the kept card ${where} is damaged: it does not match its manifest`);
-  return { bytes, slot: best.slot, save: best.m.save };
+  const where = `OPFS ${dir}/${cardFile(best.slot)}`, { m } = best, damaged = () => new Error(`the kept card ${where} is damaged: it does not match its manifest`);
+  let file;
+  try { file = await (await d.getFileHandle(cardFile(best.slot))).getFile(); } catch (e) { absent(e); throw new Error(`the kept card ${where} is missing`); }
+  if (file.size !== m.len) throw damaged();
+  const out = make ? make(m.len) : wholeImage(m.len), slice = async (at, n) => new Uint8Array(await file.slice(at, at + n).arrayBuffer());
+  if (m.version === 2) {
+    let at = 0;
+    for (const [n, sha] of m.parts) {
+      const b = await slice(at, n);
+      if (b.length !== n || await sha256(b) !== sha) throw damaged();
+      out.take(b);
+      giveBack(b);
+      at += n;
+    }
+    if (at !== m.len) throw damaged();
+  } else {
+    const b = await slice(0, m.len);
+    if (await sha256(b) !== m.sha256) throw damaged();
+    for (const [at, n] of partSpans(m.len)) out.take(b.subarray(at, at + n));
+  }
+  return { ...out.done(), slot: best.slot, save: m.save };
 }
-// Keep a card's image in dir; last: what loadCard or the last storeCard returned (null: none kept). Returns the new one
-export async function storeCard(bytes, last, dir = CARD_DIR) {
+function wholeImage(length) {
+  const bytes = new Uint8Array(length);
+  let at = 0;
+  return { take(b) { bytes.set(b, at); at += b.length; }, done: () => ({ bytes }) };
+}
+// Keep a card's image in dir: its bytes, or {length, parts()} (src/lab/sdcard.mjs cardFrozen); last: what loadCard or
+// the last storeCard returned (null: none kept). Returns the new one
+export async function storeCard(image, last, dir = CARD_DIR) {
+  const { length, parts } = image instanceof Uint8Array ? { length: image.length, parts: () => [image] } : image;
   const d = await (await root()).getDirectoryHandle(dir, { create: true });
-  const slot = last?.slot === 'a' ? 'b' : 'a', save = (last?.save ?? 0) + 1;
+  const slot = last?.slot === 'a' ? 'b' : 'a', save = (last?.save ?? 0) + 1, sums = [];
   const drop = async (name) => { try { await d.removeEntry(name); } catch (e) { absent(e); } };
   await drop(cardManifest(slot));
-  await put(d, cardFile(slot), bytes);
-  await put(d, cardManifest(slot), new TextEncoder().encode(JSON.stringify({ version: 1, save, len: bytes.length, sha256: await sha256(bytes) })));
+  const h = await (await d.getFileHandle(cardFile(slot), { create: true })).createSyncAccessHandle();
+  try {
+    h.truncate(0);
+    let at = 0;
+    for (const b of parts()) {
+      const n = h.write(b, { at });
+      if (n !== b.length) throw new Error(`OPFS ${cardFile(slot)}: wrote ${at + n} of ${length} bytes`);
+      sums.push([b.length, await sha256(b)]);
+      at += n;
+      if (b !== image) giveBack(b);
+    }
+    h.flush();
+  } finally { h.close(); }
+  await put(d, cardManifest(slot), new TextEncoder().encode(JSON.stringify({ version: 2, save, len: length, parts: sums })));
   if (last) { await drop(cardManifest(last.slot)); await drop(cardFile(last.slot)); }
   return { slot, save };
 }

@@ -24,6 +24,8 @@
 //                  each value of the two lock settings and of the starry sky AF's, the half release setting, MF;
 //                  S-SEQSTANDBY's rest test (no shutter stage held, no release callback pending, no recording)
 //   node emu/test/test_fnlever.mjs [lever|sequence|units]
+import { partNamed } from './testrun.mjs';
+
 const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 
 // The lever read (OlyHfwOpeCamCom 0x50abdd4b: 0 API_LEVER_SW_1, 1 API_LEVER_SW_2), the property getter and the
@@ -270,6 +272,7 @@ export async function fnLeverUnits() {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const only = process.argv[2];
+  partNamed(only, ['lever', 'sequence', 'units']);
   const run = async (name, fn) => (!only || only === name ? fn() : { checks: 0, bad: [] });
   const l = await run('lever', fnLeverSession), q = await run('sequence', fnLeverSequenceSession), u = await run('units', fnLeverUnits);
   console.log(`the Fn lever and the AF mode: ${l.checks - l.bad.length}/${l.checks}; the sequence's StartFocus by the focus mode: ${q.checks - q.bad.length}/${q.checks}; the S1 rule and the rest test: ${u.checks - u.bad.length}/${u.checks}`);

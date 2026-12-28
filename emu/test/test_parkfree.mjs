@@ -5,7 +5,7 @@
 //   parkUnits (pure)  the units of the scene and of its subjects pass with other drawings in the park's place
 //                     (testscene.mjs swapPark), which change its frame and its light (the control), and the park is
 //                     whole again after them; and no test names the preset static, but test_scene.mjs, which compares
-//                     two renderers' frames of it
+//                     two renderers' frames of it, and test_park.mjs, whose subject is the park
 // The sessions have no gate of their own: run one with NODE_OPTIONS="--import $PWD/emu/test/otherpark.mjs".
 //   node emu/test/test_parkfree.mjs
 import fs from 'node:fs';
@@ -15,7 +15,7 @@ import { otherPark } from './testscene.mjs';
 import { sceneUnits, renderUnits } from './test_scene.mjs';
 import { subjectUnits } from './test_subject.mjs';
 
-const OWN = new Set(['test_scene.mjs', 'test_parkfree.mjs']), NAMED = /preset(?:=|: ?)['"`]?static\b/;
+const OWN = new Set(['test_scene.mjs', 'test_park.mjs', 'test_parkfree.mjs']), NAMED = /preset\\?['"`]?\s*[=:]\s*\\?['"`]?static\b/;
 
 export function parkUnits() {
   const bad = [];
@@ -35,7 +35,7 @@ export function parkUnits() {
   const dir = fileURLToPath(new URL('.', import.meta.url));
   const names = fs.readdirSync(dir).filter((f) => /\.mjs$/.test(f) && !OWN.has(f) && NAMED.test(fs.readFileSync(dir + f, 'utf8')));
   ok(!names.length, `tests that name the park (preset static), for which a fixed scene is there: ${names.join(', ')}`);
-  ok(["preset: 'static'", 'scene:preset=static'].every((x) => NAMED.test(x)) && !["preset: 'chart'", 'the preset static to moving'].some((x) => NAMED.test(x)), 'the control: both forms of the name are seen');
+  ok(["preset: 'static'", 'scene:preset=static', '{"preset":"static"}', '{\\"preset\\":\\"static\\"}', "preset = 'static'"].every((x) => NAMED.test(x)) && !["preset: 'chart'", 'the preset static to moving'].some((x) => NAMED.test(x)), 'the control: every form of the name is seen');
   return { checks, bad };
 }
 

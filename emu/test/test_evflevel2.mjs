@@ -13,9 +13,13 @@
 //                      application of both bodies fixes the monitor for the menu (docs/hle-gaps/4.9.md 4.9.13), so
 //                      the menu is on the EVF with the mutant menu-keeps-evf alone, S-OUTDISP's old answer. Without it
 //                      MENU goes from the EVF to the monitor, at 0x100, and back to the EVF's level at its close. The
-//                      TFT: every level 0x100, the menu's frame the same without the opt-in, no label
+//                      TFT: every level 0x100, the menu's frame the same without the opt-in, no label. On both
+//                      displays' menu also the debug tokens WINDOWS and WINDOWS:800: their rows are the ones at the
+//                      address and stride of the compositor's own plane records (the canvas is 896 wide on E122, 1152 on
+//                      E144; the control reads rows of E143's 1664), and WINDOWS:900 is refused where it is narrower
 //   node emu/test/test_evflevel2.mjs [--units] [--session]       (OM_EMU_MODEL=E144)
 import { spawnSync } from 'node:child_process';
+import zlib from 'node:zlib';
 
 const SELF = new URL(import.meta.url).pathname;
 const A_LEVEL = 32, OSD7 = 0x2E0;
@@ -97,13 +101,36 @@ async function child() {
   return { checks: t.checks, bad: t.bad };
 }
 
+// the WINDOWS tokens of a session whose menu is shown (src/lab/windows.mjs osd_fetches, displayed_windows)
+function windowTokens(s, ok) {
+  const stride = { E122: 896, E144: 1152 }[process.env.OM_EMU_MODEL];
+  const layers = (tok) => Object.values(s.debug_token(tok).info.layers).map((l) => ({ w: l.w, h: l.h, data: zlib.inflateSync(Buffer.from(l.z, 'base64')) }));
+  const plain = layers('WINDOWS'), wide = layers('WINDOWS:800'), drawn = s.last_planes.planes;
+  let rows = 0, other = 0, control = 0;
+  plain.forEach((p, k) => {
+    const w = Math.min(p.w, 800), { base, stride: step } = drawn[`OSD${k + 1}`];
+    for (let y = 1; y < Math.min(p.h, 600); y++) {
+      const want = Buffer.from(s.lab.sim.read(base + y * step, w));
+      if (!w || want.every((b) => b === want[0])) continue;              // a row of one colour shows no shear
+      rows++;
+      if (want.compare(p.data, y * p.w, y * p.w + w) || want.compare(wide[k].data, y * 800, y * 800 + w)) other++;
+      if (want.compare(s.lab.sim.read(base + y * 1664, w))) control++;
+    }
+  });
+  ok(rows > 100 && other === 0 && control > rows / 2, `WINDOWS and WINDOWS:800 on the ${s.device}: ${other} of ${rows} rows are not the drawn planes' (at a stride of 1664: ${control}), ${plain.map((p) => `${p.w} x ${p.h}`)}`);
+  let said = null;
+  try { said = layers('WINDOWS:900').map((l) => `${l.w} x ${l.h}`).join(); } catch (e) { said = `${e.constructor.name}: ${e.message}`; }
+  const high = { E122: 600, E144: 768 }[process.env.OM_EMU_MODEL];
+  ok(stride < 900 ? said === `ValueError: a 900 x 600 window: the GUI canvas is ${stride} x ${high} on this body` : said === '900 x 600,900 x 600,900 x 600', `WINDOWS:900 on a canvas ${stride} wide: ${said}`);
+}
+
 export async function evfLevel2Session() {
   const { MODEL } = await import('../src/fw/model.mjs');
   const t = tester(`${MODEL} OSD level`), { ok } = t;
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
-  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, deflate: (b, l) => new Uint8Array(zlib.deflateSync(b, { level: l })), wallClock: () => performance.now() / 1000 };
   for (const [device, mutant] of [['evf', 'menu-keeps-evf'], ['evf', null], ['tft', null]]) {
     const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true, device, ...(mutant ? { x_mutant: mutant } : {}) }, env);
     try {
@@ -155,6 +182,7 @@ export async function evfLevel2Session() {
           `EVF, ${k ?? 'open'}: levels ${now.map(h)}, ${wrong.length} of ${opaque.length} covered pixels not at the level, ${bright.length} bright ones at ${ratio.toFixed(3)} of full (want ${(l / 256).toFixed(3)}), '${used}'`);
         if (k === 'menu' && MODEL === 'E122') ok(l === 0xB2, `E122's EVF menu at ${h(l)}`);
       }
+      windowTokens(s, ok);
       console.log(`${MODEL} ${device}: ${seen.join(', ')}`);
     } catch (e) { t.bad.push(`${MODEL} ${device}: ${e.stack.slice(0, 800)}`); }
     finally { try { pl.close_session(); } catch { /* the session stopped */ } }
@@ -165,6 +193,7 @@ export async function evfLevel2Session() {
 if (process.argv[2] === '--child') {
   try { console.log(JSON.stringify(await child())); } catch (e) { console.log(e.stack); process.exit(1); }
 } else if (import.meta.url === `file://${process.argv[1]}`) {
+  (await import('./testrun.mjs')).partNamed(process.argv.slice(2), ['--units', '--session']);
   process.env.OM_EMU_MODEL ??= 'E122';                                   // before src/ is imported, which fixes the model
   const only = process.argv.slice(2), runs = [['--units', 'the kind-2 and kind-3 OSD level', evfLevel2Units], ['--session', 'the OSD level in play', evfLevel2Session]];
   let bad = 0;

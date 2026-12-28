@@ -699,7 +699,7 @@ export async function patchModelSession() {
       ok(pl.lines.some((l) => l.startsWith('play: patch audit: 1 patched range(s) where the boot does not load')), `${MODEL} play's start line on the unloaded tail: ${pl.lines.join(' | ')}`);
       const rd = await pl.json('POST', '/api/debug', { id: 1, op: 'read', addr: hx(run), size: 16 });
       const rf = await pl.json('POST', '/api/debug', { id: 2, op: 'read', addr: hx(flash), size: 16 });
-      ok(rd.ok && rd.hex === stale && rf.ok && rf.hex === NEW.toString('hex') && st.stand_ins?.includes('S-STALERAM') && st.stand_ins.includes('S-SECLOADED'),
+      ok(rd.ok && rd.hex === stale && rf.ok && rf.hex === NEW.toString('hex') && ['S-STALERAM', 'S-SECLOADED', 'S-NVRAM'].every((x) => st.stand_ins?.includes(x)),
         `${MODEL} the live route: the run's DRAM ${rd.hex} (S-STALERAM), its flash view ${rf.hex}; stand-ins ${st.stand_ins}`);
     } finally {
       const rc = await pl.close();
@@ -708,6 +708,9 @@ export async function patchModelSession() {
     let sj = null;
     try { sj = JSON.parse(fs.readFileSync(path.join(pl.out, 'session.json'), 'utf8')); } catch { /* reported below */ }
     ok(summaryOk(sj?.patch, file, 1) && JSON.stringify({ ...sj.patch_audit, unloaded: sj.patch_audit?.unloaded?.length }) === '{"hooks":[],"ported":[],"unloaded":1,"tasks":[]}', `${MODEL} session.json: ${JSON.stringify(sj?.patch)?.slice(0, 300)} ${JSON.stringify(sj?.patch_audit)}`);
+    let kept = null;
+    try { kept = JSON.parse(fs.readFileSync(nvFile, 'utf8')); } catch { /* reported below */ }
+    ok(kept?.model === MODEL, `${MODEL}: the patched build's state is in its own file: ${kept?.model}`);
     ok(!fs.existsSync(path.join(home, '.om-emu', `nvram-${MODEL}.json`)), `${MODEL}: the stock default state file untouched`);
 
     // play.mjs --main: the same block, the same summary but its file; then the refusals

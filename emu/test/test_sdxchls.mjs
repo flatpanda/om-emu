@@ -3,10 +3,11 @@
 // process), then the card out and in, each on a blank 64 GiB card the insertion formats (exFAT), with the checks
 // test_storage.mjs's 8 GiB HLS run makes (the volume formatted again and consistent, the counts reset; the card out:
 // unmounted, the camera's no-card state; back in: mounted without a format, the count back).
-//   sdxcHls   (firmware) the above on OM_EMU_MODEL; refused where src/fw/models.mjs card_fs runs no HLS side
+//   sdxcHls   (firmware) the above on OM_EMU_MODEL; refused where src/fw/models.mjs card_fs runs no HLS side. The volume is
+//             exFAT after each, on 64 GiB with 4.8.19's clusters
 //   node emu/test/test_sdxchls.mjs [GiB]
 import { SdCard, cardSectors } from '../src/lab/sdcard.mjs';
-import { hlsFormat, hlsOutIn } from './test_storage.mjs';
+import { exfatLayout, hlsFormat, hlsOutIn } from './test_storage.mjs';
 
 export async function sdxcHls(gib = 64) {
   const bad = [], notes = [];
@@ -16,8 +17,11 @@ export async function sdxcHls(gib = 64) {
   const { STORAGE } = await import('../src/lab/storage.mjs');
   if (!STORAGE?.hls) return { checks: 1, bad: [`${MODEL}: src/fw/models.mjs card_fs runs no HLS media side`], notes };
   const tag = `${MODEL} ${gib} GiB`;
-  await hlsFormat(new SdCard({ sectors: cardSectors(gib) }), tag, ok, bad, notes);
-  await hlsOutIn(new SdCard({ sectors: cardSectors(gib) }), tag, ok, bad, notes);
+  for (const [what, run] of [['formatted from the menu', hlsFormat], ['out and in', hlsOutIn]]) {
+    const card = new SdCard({ sectors: cardSectors(gib) });
+    await run(card, tag, ok, bad, notes);
+    exfatLayout(card, gib, `${tag}, ${what}`, ok);
+  }
   return { checks, bad, notes };
 }
 

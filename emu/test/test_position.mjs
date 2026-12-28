@@ -1,8 +1,8 @@
 // The position a phone sends and the camera's attitude in a picture's file (S-PHONEPOS, src/lab/phonepos.mjs;
-// docs/hle-gaps/4.3.md 4.3.98), E143, E146 and E147:
+// docs/hle-gaps/4.3.md 4.3.98), E143, E146 and E147, and since 2026-12-27 E144, E148 and E145 (docs/model-survey.md finding 221):
 //   positionUnits    (no firmware) the packet of a position, its rounding, the refused inputs
-//   positionRules    (the blocks of the three bodies, E122's) phonePosition's places on each; controls: no conversion on
-//                    E122, and in an image without one; two conversions and a changed end are refused
+//   positionRules    (the blocks) phonePosition's places on each of the six; controls: no conversion on the other 13,
+//                    and in an image without one; two conversions and a changed end are refused
 //   positionSession  (the process's model) pictures in one session, each file's GPS IFD: without a position GPSVersionID
 //                    alone; switched on and none there yet, the status V alone; a position, the references, degrees,
 //                    minutes, seconds and the status A, in both signs; after `off` the version alone again. By
@@ -11,7 +11,7 @@
 //                    and PitchAngle (CameraSettings 0x0903, 0x0904: {0.1 degree, valid}) level, tilted, tilted the other
 //                    way. The live view's satellite sign, with a position alone. The control: a position whose
 //                    conversion is not run leaves the file as before
-//   node emu/test/test_position.mjs [--units] [--session]      (OM_EMU_MODEL=E143 | E146 | E147)
+//   node emu/test/test_position.mjs [--units] [--session]      (OM_EMU_MODEL=E143 | E146 | E147 | E144 | E148 | E145)
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -44,7 +44,11 @@ const PLACES = {
   E143: { convert: 0x518f61b3, check: 0x518f6115, set: 0x518f7ed4, on: 0xa32121fc, packet: 0xa32121ee, block: 0xa33f17ac },
   E146: { convert: 0x51908de6, check: 0x51908d48, set: 0x5190af12 },
   E147: { convert: 0x51911012, check: 0x51910f74, set: 0x5191325e },
+  E144: { convert: 0x514fac75, check: 0x514fabd7, set: 0x514fc15d, on: 0xa25fc460, packet: 0xa25fc452, block: 0xa272ee94 },
+  E148: { convert: 0x514fd6f1, check: 0x514fd653, set: 0x514fecfa, on: 0xa264aa68, packet: 0xa264aa5c, block: 0xa277e774 },
+  E145: { convert: 0x50bf0a77, check: 0x50bf09d9, set: 0x5017cf29, on: 0xa21415a8, packet: 0xa214159a, block: 0x61cd3628 },
 };
+const NONE = ['E118', 'E120', 'E122', 'E125', 'E129', 'E130', 'E132', 'E133', 'E134', 'E137', 'E139', 'E140', 'E142'];
 const imageOf = async (m) => {
   const { MODELS, romPath } = await import('../src/fw/models.mjs');
   const file = path.join(new URL('../../', import.meta.url).pathname, romPath(MODELS[m]));
@@ -57,15 +61,14 @@ export async function positionRules() {
     const img = await imageOf(m);
     if (!img) continue;
     const f = phonePosition(img);
-    ok(f && Object.entries(want).every(([k, v]) => f[k] === v) && [f.on, f.packet, f.block].every((a) => a >>> 24 === 0xa3), `${m}: ${J(f, (k, v) => (typeof v === 'number' ? hex(v) : v))}`);
+    ok(f && Object.entries(want).every(([k, v]) => f[k] === v) && [f.on, f.packet].every((a) => a >>> 29 === 5), `${m}: ${J(f, (k, v) => (typeof v === 'number' ? hex(v) : v))}`);
     if (m !== 'E143') continue;
     const c = f.convert - 0x50000000, with_ = (edit) => { const b = img.slice(); edit(b); return b; };
     ok(phonePosition(with_((b) => { b[c] = 0; })) === undefined, 'control: an image without the conversion');
     ok(/2 conversions/.test(thrown(() => phonePosition(with_((b) => b.copyWithin(0x1000, c, c + 0x100))))), 'control: two conversions');
     ok(/set_locate/.test(thrown(() => phonePosition(with_((b) => { b[f.set - 0x50000000] = 0; })))), 'control: an end that is not set_locate');
   }
-  const old = await imageOf('E122');
-  if (old) ok(phonePosition(old) === undefined, 'E122 has no such conversion');
+  for (const m of NONE) { const old = await imageOf(m); if (old) ok(phonePosition(old) === undefined, `${m} has no such conversion`); }
   return t;
 }
 
@@ -79,8 +82,10 @@ function tagsOf(b, L) {
   }));
   return { gps: ifd(L.lists.gps.at, 0), cam: ifd(L.lists.cam.at, note) };
 }
-// GPSVersionID and GPSAltitudeRef, the template's (E147's is Exif 3.0's)
-const VERSION = { E143: '2,3,0,0', E146: '2,3,0,0', E147: '2,4,0,0' }, ALTITUDE_REF = { E143: '0', E146: '0', E147: '2' };
+// GPSVersionID and GPSAltitudeRef, the template's (E147's and E148's are Exif 3.0's)
+const VERSION = (m) => (m === 'E147' || m === 'E148' ? '2,4,0,0' : '2,3,0,0'), ALTITUDE_REF = (m) => (m === 'E147' || m === 'E148' ? '2' : '0');
+// GPSAltitude without one: 0/0, E145's 0/10 (X)
+const ALTITUDE = (m) => (m === 'E145' ? '0,10' : '0,0');
 
 export async function positionSession() {
   const t = tester(), { ok } = t;
@@ -99,10 +104,10 @@ export async function positionSession() {
       return tagsOf(vol.data(vol.find(images[0].file.path.split('\\').slice(1).join('/'))), L);
     };
     const gps = (what, o, want) => {
-      const got = J([...o.gps].map(([k, v]) => [hex(k), v])), w = J([['0', VERSION[MODEL]], ...want]);
+      const got = J([...o.gps].map(([k, v]) => [hex(k), v])), w = J([['0', VERSION(MODEL)], ...want]);
       ok(got === w, `${what}: ${got}, want ${w}`);
     };
-    const place = (ns, lat, ew, lon, status) => [['1', ns], ['2', lat], ['3', ew], ['4', lon], ['5', ALTITUDE_REF[MODEL]], ['6', '0,0'], ['9', status]];
+    const place = (ns, lat, ew, lon, status) => [['1', ns], ['2', lat], ['3', ew], ['4', lon], ['5', ALTITUDE_REF(MODEL)], ['6', ALTITUDE(MODEL)], ['9', status]];
     const used = () => s.player.stand_ins_in_use().includes('S-PHONEPOS');
     const angles = (o) => `${o.cam.get(0x903)} / ${o.cam.get(0x904)}`;
     const level = shoot();
@@ -139,9 +144,9 @@ export async function positionSession() {
     gps('an empty longitude reference', shoot(), [['9', 'A']]);
     step('position:off');
     gps('switched off', shoot(), []);
-    // the display: the firmware's own satellite sign, with a position alone
+    // the display: the firmware's own satellite sign, with a position alone; E145's is a map pin and there from the switch on (X)
     const screen = (x) => { step(x); return step('wait:1500').frame; }, off = screen('wait:1500'), search = screen('position:search'), on = screen('position:lat=35.5,lon=139.5'), after = screen('position:off');
-    ok(off && search === off && on !== off && after === off, `the display: off ${off}, switched on ${search}, a position ${on}, off again ${after}`);
+    ok(off && search === (MODEL === 'E145' ? on : off) && on !== off && after === off, `the display: off ${off}, switched on ${search}, a position ${on}, off again ${after}`);
     // the control: the packet and the switch written, and the conversion not run
     lab.hook(F.convert, (h, q) => h.finish(q, {}), 'test: the conversion not run');
     step('position:lat=1,lon=1');

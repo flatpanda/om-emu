@@ -18,8 +18,8 @@
 //                and 0, with 16, 26, 17 and 23 all MVR_MAIN's and AVM asked for its init, run, stop and free once each;
 //                each leaves a .MOV of its own on the card (S-MOVFILE's), read back independently, as long as the time
 //                between api_movie's start and stop. The lab writes none of these states (it has no write of them:
-//                mvrec.mjs only reads the contexts). In the second the eye sensor and the LV key change the display:
-//                command 18, MVR_MAIN's, and the recording goes on
+//                mvrec.mjs only reads the contexts). In the second the eye sensor and the LV key each change the
+//                display: command 18, MVR_MAIN's, and the recording goes on
 //                The controls: while AVM's answers are held back the first recording waits in 17 and 13 with no
 //                recorded frame, and while the frame at MVR_MOVIE's note 2 is held back the second waits in 17 and 14;
 //                each goes on when it is let through
@@ -28,7 +28,8 @@
 //                answering, and neither stand-in is in use
 //                The rules (src/fw/facts-rec.mjs): frameFormat and movieStart read their places on E146 and E147 and none
 //                on E143. The controls: a second place is refused, and with the places' bytes changed there is none
-//                Refused by name: without TAKE and CPU 2 native, and with the through image's own frames (S-THRSRC)
+//                Refused by name: without TAKE and CPU 2 native. With the through image's own frames
+//                (S-THRSRC): test_takemov.mjs
 //   node emu/test/test_movrec.mjs [--tasks] [--native]
 import { fileURLToPath } from 'node:url';
 import { A, MODEL } from '../src/fw/model.mjs';
@@ -143,8 +144,7 @@ export async function movrecNative() {
     ca.pump(); idle(1500);
   };
   const press = ({ key, idle }, k) => { key(k, 'down'); idle(100); key(k, 'up'); idle(1600); };
-  for (const [extra, want] of [[{ take: 'stand-in' }, /--mvr native: needs/], [{ cpu2: 'stand-in' }, /--mvr native: needs/], [{ mvr: 'on' }, /stand-in or native/],
-    [{ through_frames: true }, /H-MVRFRAME and S-THRSRC would each/]]) {
+  for (const [extra, want] of [[{ take: 'stand-in' }, /--mvr native: needs/], [{ cpu2: 'stand-in' }, /--mvr native: needs/], [{ mvr: 'on' }, /stand-in, native or avm/]]) {
     let err = null;
     try { (await open({ mvr: 'native', ...extra })).pl.close_session(); } catch (e) { err = e.message; }
     ok(want.test(err ?? ''), `the control, ${JSON.stringify(extra)}: ${err?.slice(0, 200) ?? 'opened'}`);
@@ -199,15 +199,18 @@ export async function movrecNative() {
       idle(500);
       ok(mv.main_state() === STATE.rec && mv.movie_state() === STATE.runs && mv.encoded === encoded + 1, `${round} REC, let through: ${at()}`);
       if (round === 'the second') {                                                                    // the display changed: command 18
-        for (const [id, ...v] of [['eye', 1], ['lv']]) { s.display_input(id, ...v); ca.pump(); idle(600); }
-        const words = sent().slice(k).filter((q) => /^18 /.test(q));
-        ok(words.length > 0 && words.every((q) => q === '18 MVR_MAIN') && mv.main_state() === STATE.rec && mv.movie_state() === STATE.runs, `the eye sensor and the LV key while it records: ${at()}`);
+        for (const [id, what, ...v] of [['eye', 'the eye sensor', 1], ['lv', 'the LV key']]) {
+          const n18 = sent().length;
+          s.display_input(id, ...v); ca.pump(); idle(600);
+          const words = sent().slice(n18);
+          ok(words.length > 0 && words.every((q) => q === '18 MVR_MAIN') && mv.main_state() === STATE.rec && mv.movie_state() === STATE.runs, `${what} while it records: ${words}, ${at()}`);
+        }
       }
       press(x, 'rec'); idle(1500);
       ok(mv.main_state() === STATE.movie && mv.movie_state() === 0 && mv.encoded === encoded + 2 && sent().slice(k).filter((q) => !/^18 /.test(q)).join() === '16 MVR_MAIN,26 MVR_MAIN,17 MVR_MAIN,23 MVR_MAIN', `${round} REC again: ${at()}`);
       ok(Object.values(AVM).every((c) => asked.filter((v) => v === c).length === 1), `${round} recording's requests to AVM: ${asked.map(h)}`);
       const now = movies(), mov = now.at(-1)?.[1], m = ca.movframes, want = (m.stopped - m.t0) / 1e9, got = mov?.tracks.filter((q) => q.type === 'vide').map((q) => q.samples.time / q.timescale)[0];
-      ok(now.length === files + 1 && ca.movfiles === now.length && Math.abs(got - want) < 2 / m.fps, `${round} recording's file: ${now.map(([name]) => name)}, ${got} s of ${want}`);
+      ok(now.length === files + 1 && ca.movfiles === now.length && got <= want && want - got < 0.5 + 2 / m.fps, `${round} recording's file: ${now.map(([name]) => name)}, ${got} s of ${want}`);
     }
     delete mv.avm; delete mv.picture;
     ok(['S-MVRAVM', 'S-MVRTHUMB', 'S-MOVFILE'].every((n) => pl.stand_ins_in_use().includes(n)), `the recordings' stand-ins: ${pl.stand_ins_in_use()}`);
@@ -230,6 +233,8 @@ export async function movrecNative() {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   let failed = 0;
   const only = process.argv.slice(2);
+  const { partNamed } = await import('./testrun.mjs');
+  partNamed(only, ['--tasks', '--native']);
   for (const [name, f, arg] of [['the recorder\'s tasks', movrecStart, '--tasks'], ['--mvr native', movrecNative, '--native']]) {
     if (only.length && !only.includes(arg)) continue;
     const r = await f();

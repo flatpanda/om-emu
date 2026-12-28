@@ -31,7 +31,7 @@
 //                    made with bin/card.mjs new and put starts it (Card file), is played and kept; a damaged one is
 //                    refused with the kept card as it was; with a card kept it asks: kept, or saved and replaced;
 //                    Forget the kept card saves it first when asked to
-//   node emu/test/test_photoput.mjs [--session] [--browser] [--move]
+//   node emu/test/test_photoput.mjs [--session] [--browser] [--move]      (no part named: the units)
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -53,6 +53,7 @@ import { notRun } from './testrun.mjs';
 import { buildFat32, buildExfat } from './test_storage.mjs';
 import { picture, expectedView, rows420 } from './test_imgpipe.mjs';
 import { encodeJpeg } from './test_playphoto.mjs';
+import { testCards } from '../checks/lib/cardenv.mjs';
 
 export const EMU = path.resolve(new URL('..', import.meta.url).pathname);
 export const tester = () => { const bad = []; let checks = 0; return { bad, notes: [], get checks() { return checks; }, ok: (c, what) => { checks++; if (!c) bad.push(what); return !!c; } }; };
@@ -235,6 +236,7 @@ export async function photoputSession() {
 // ---- the pages in Chrome ----------------------------------------------------------------------------------------------
 // What both pages' tests use: Chrome, a server of the repository's emu/ for index.html, and a page with
 //   drop(files)       the files dropped on the page as the browser delivers a drag from outside
+//   shows(rgba, w, h) seen, waited for until it is the picture (30 s at most)
 //   seen(rgba, w, h)  the largest difference of the screen's pixels from the picture's at its fields' middles, the
 //                     picture fitted into the 900 x 600 frame
 export async function pagesHost(R, name) {
@@ -252,8 +254,10 @@ export async function pagesHost(R, name) {
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const chrome = await startChrome({ chrome: exe, prof, name: `test_${name}`, onCleanup: () => server.close() });
+  const pages = [];
   const open = async (url) => {
     const page = await openPage(chrome, url, { waitLoad: true });
+    pages.push(page);
     const until = async (x, ms = 120000) => { const end = Date.now() + ms; for (;;) { const v = await page.ev(x).catch(() => null); if (v) return v; if (Date.now() > end) return null; await sleep(200); } };
     const drop = async (files) => {
       const data = { items: [], files, dragOperationsMask: 1 }, at = { x: 300, y: 300 };
@@ -264,12 +268,17 @@ export async function pagesHost(R, name) {
       const s = Math.min(900 / w, 600 / h), spots = [1, 3].flatMap((a) => [1, 3].map((b) => [w * a / 4, h * b / 4])), [cw, ch, got] = await pixels(spots.map(([x, y]) => [(450 + (x - w / 2) * s) / 900, (300 + (y - h / 2) * s) / 600]));
       return Math.max(...spots.flatMap(([x, y], i) => got[i].map((v, k) => Math.abs(v - rgba[4 * (y * w + x) + k]))), cw === 0 || ch === 0 ? 999 : 0);
     };
+    // seen, once it is at most 14 (the page gets a frame some time after the lab has it), else as it is after ms
+    const shows = async (rgba, w, h, ms = 30000) => { for (const end = Date.now() + ms; ;) { const d = await seen(rgba, w, h); if (d <= 14 || Date.now() > end) return d; await sleep(200); } };
     const added = () => page.ev(`document.getElementById('card-added').textContent`);
     const settled = () => until(`(() => { const t = document.getElementById('card-added').textContent; return t !== '' && !/^(reading|putting) .*…$/m.test(t) && !document.getElementById('card-add').disabled; })()`);
-    return { ...page, until, drop, seen, added, settled, listed: () => page.ev(`[...document.querySelectorAll('#card-files td:nth-child(2)')].map((x) => x.textContent).filter((x) => !x.endsWith('/'))`),
+    return { ...page, until, drop, seen, shows, added, settled, listed: () => page.ev(`[...document.querySelectorAll('#card-files td:nth-child(2)')].map((x) => x.textContent).filter((x) => !x.endsWith('/'))`),
       choose: async (sel, files) => { const { root } = await page.S('DOM.getDocument'), { nodeId } = await page.S('DOM.querySelector', { nodeId: root.nodeId, selector: sel }); await page.S('DOM.setFileInputFiles', { files, nodeId }); } };
   };
-  return { tmp, bin: fs.realpathSync(bin), base: `http://127.0.0.1:${server.address().port}`, open, close: () => { chrome.cleanup(); fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } };
+  return { tmp, bin: fs.realpathSync(bin), base: `http://127.0.0.1:${server.address().port}`, open, close: () => {
+    for (const { thrown } of pages) R.ok(thrown.length === 0, `thrown on a page, caught by nothing: ${J(thrown)}`);
+    chrome.cleanup(); fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  } };
 }
 // The files a page's downloads leave in dir: next(re) the newest whose name matches, once it is whole
 export function downloads(page, dir) {
@@ -307,8 +316,7 @@ async function pageAdds(ok, page, pics, what, input) {
   await press('play');
   for (const [i, p] of [[2, pics[2]], [1, pics[1]], [0, pics[0]]]) {
     if (i < 2) await press('left');
-    await page.until(`true`); await sleep(1500);
-    const off = await page.seen(p.rgba, w, h), other = await page.seen(pics[(i + 1) % 3].rgba, w, h);
+    const off = await page.shows(p.rgba, w, h), other = await page.seen(pics[(i + 1) % 3].rgba, w, h);
     ok(off <= 14 && other > 60, `${what}: PLAY shows ${p.name}: its colours ${off} levels off at most (control: another picture's ${other})`);
   }
   await press('play');
@@ -332,7 +340,7 @@ export async function photoputBrowser() {
   try {
     const pics = pictureFiles(H.tmp), card = path.join(H.tmp, 'card.omsd');
     // play.html, on a kept card of the test's own
-    const play = (tag, ...args) => Play.open(`photoput-${tag}-${process.pid}`, args, { env: { ...process.env, OM_EMU_CARD: '' }, cardFromEnv: true });
+    const play = (tag, ...args) => Play.open(`photoput-${tag}-${process.pid}`, args, { env: { ...testCards(), OM_EMU_CARD: '' }, cardFromEnv: true });
     let pl = await play('one', '--card', card), log = null;
     try {
       const page = await H.open(`${pl.base}/?t=${pl.token}`);
@@ -411,6 +419,8 @@ export async function cardmoveUnits() {
   const self = { env: { card: { torn: false } } }, st = { rest: false, settled() { return this.rest; } }, part = (id, at) => card_part.call(self, { type: 'cardfiles', op: 'part', id, at });
   ok(/writing to the card/.test(card_copy.call(self, st, card).busy) && /ended while/.test(card_copy.call({ env: { card: { torn: true } } }, null, card).busy) && /no longer held/.test(part(1, 0).error), 'no copy while the camera writes, or of a torn card');
   st.rest = true;
+  const none = said(() => { const r = card_copy.call(self, st, { data: { size: 2 ** 40 } }); ok(/^no copy of the card could be made: /.test(r.error ?? '') && self.copy === null, `no memory for the copy: ${J(r)}`); });
+  ok(none === 'no error', `no memory for the copy: thrown ${none}`);
   const image = cardImage(card), c = card_copy.call(self, st, card), got = [];
   card.data.clear();                              // (what comes later is not in it)
   ok(/none at/.test(part(c.id, c.size).error) && /none at/.test(part(c.id, 1.5).error) && /no longer held/.test(part(c.id + 1, 0).error), 'a part that is not there');
@@ -419,7 +429,7 @@ export async function cardmoveUnits() {
   return t;
 }
 
-const tool = (name, args, env = {}) => { const r = spawnSync(process.execPath, [path.join(EMU, `bin/${name}`), ...args], { encoding: 'utf8', env: { ...process.env, OM_EMU_CARD: 'off', ...env }, timeout: 300000, maxBuffer: 1 << 28 }); return { status: r.status, text: `${r.stdout}${r.stderr}` }; };
+const tool = (name, args, env = {}) => { const r = spawnSync(process.execPath, [path.join(EMU, `bin/${name}`), ...args], { encoding: 'utf8', env: { ...testCards(), ...env }, timeout: 300000, maxBuffer: 1 << 28 }); return { status: r.status, text: `${r.stdout}${r.stderr}` }; };
 // The card downloaded from a page whose camera has the pictures n on its card: the zip, and the whole card
 async function pageSaves(ok, page, dl, files, what, dir, read) {
   const press = async (id) => { await page.until(`!document.getElementById('${id}').disabled`); await page.ev(`document.getElementById('${id}').click(), true`); };
@@ -428,7 +438,8 @@ async function pageSaves(ok, page, dl, files, what, dir, read) {
   const want = []; for (const p of files) want.push([p, await read(p)]);
   ok(z.length === files.length && z.every((f, i) => f.name === want[i][0] && f.crc && same(f.bytes, want[i][1])), `${what}: Download all: ${zip && path.basename(zip)}, ${J(z.map((f) => [f.name, f.bytes.length, f.crc]))}, the files as /api/card/file gives them`);
   const u = spawnSync('unzip', ['-tq', zip ?? ''], { encoding: 'utf8' });
-  if (!u.error) ok(u.status === 0, `${what}: unzip -t: ${u.status} ${u.stdout}${u.stderr}`);
+  if (u.error?.code === 'ENOENT') notRun(`${what}: unzip -t of the zip`, 'no unzip on this computer');
+  else ok(!u.error && u.status === 0, `${what}: unzip -t: ${u.error?.message ?? u.status} ${u.stdout}${u.stderr}`);
   await page.settled();
   ok((await page.added()).startsWith(`Saved ${path.basename(zip ?? '')}: ${files.length} file(s)`), `${what}: its line: ${await page.added()}`);
   await press('card-save');
@@ -497,8 +508,8 @@ export async function cardmoveBrowser() {
     ok(oldLs.status === 0 && oldQ.includes(path.basename(old ?? '?')) && two.every((f) => oldLs.text.includes(path.basename(f))), `the kept card saved before it is replaced: ${oldLs.status} ${oldLs.text.slice(0, 300)}`);
     await page.until(`window.__playPage?.status?.phase === 'running'`);
     ok(J(await listed()) === J([mine]) && /started with the card made\.omsd, which this browser now keeps/.test(await text('optnote')), `the card file in the slot: ${J(await listed())}; ${await text('optnote')}`);
-    await input({ type: 'token', token: 'WAIT:1500' }); await input({ type: 'key', id: 'play', action: 'down' }); await input({ type: 'key', id: 'play', action: 'up' }); await input({ type: 'token', token: 'WAIT:2500' }); await sleep(1500);
-    const off = await page.seen(pics[1].rgba, w, h), other = await page.seen(pics[0].rgba, w, h);
+    await input({ type: 'token', token: 'WAIT:1500' }); await input({ type: 'key', id: 'play', action: 'down' }); await input({ type: 'key', id: 'play', action: 'up' }); await input({ type: 'token', token: 'WAIT:2500' });
+    const off = await page.shows(pics[1].rgba, w, h), other = await page.seen(pics[0].rgba, w, h);
     ok(off <= 14 && other > 60, `PLAY shows its picture: ${off} levels off at most (control: another's ${other})`);
     await reload(); await start(); await settledStart();
     ok(J(await listed()) === J([mine]), `and it is the kept card after a reload: ${J(await listed())}`);
@@ -527,7 +538,8 @@ export async function cardmoveBrowser() {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const parts = [['units', photoputUnits, true], ['the pages\' conversion', addphotoUnits, true], ['session', photoputSession, process.argv.includes('--session')], ['the pages', photoputBrowser, process.argv.includes('--browser')], ['the card as a file', cardmoveUnits, true], ['the card as a file, in the pages', cardmoveBrowser, process.argv.includes('--move')]];
+  const only = ['--session', '--browser', '--move'].some((x) => process.argv.includes(x));
+  const parts = [['units', photoputUnits, !only], ['the pages\' conversion', addphotoUnits, !only], ['session', photoputSession, process.argv.includes('--session')], ['the pages', photoputBrowser, process.argv.includes('--browser')], ['the card as a file', cardmoveUnits, !only], ['the card as a file, in the pages', cardmoveBrowser, process.argv.includes('--move')]];
   for (const [name, fn, on] of parts) {
     if (!on) continue;
     const r = await fn();

@@ -8,10 +8,19 @@
 //     - a file dropped on the Patch input is the patch (control: dropped beside it, it is the firmware)
 //     - a click and a drag on the monitor of a body with a 720 x 480 one (E144): the touches the page sends are in that
 //       panel's pixels, as the page takes its size from the model's document; control: the same places on E143
+//     - another model or another lens picked with a session running: the page goes once the session has stopped; with
+//       files on a card in memory only it asks first, and stays on a no (controls: a card this browser keeps, and one
+//       without a file, are not asked about; before a start a model is loaded at once); the start options the other
+//       body does not take stay behind, and are off on it; Back after it gives a page that can start
 //     - the eye button with the monitor shown throughout, as in a menu that stays there: lit while the eye is at the
 //       finder, and the next click takes it away
 //     - the wheel over the screen and over a dial
 //     - the layers' sliders after a Restart and from the preset static to moving, whose layers have the same names
+//     - a file dropped on an enabled file input of the running page is that input's (control: beside it, the page takes it)
+//     - the scene set before the start: nothing sent, then sent in order once the session runs, the first input's cseq 1;
+//       Add subject says that there is no session; what the query has other than 0 and 1 goes to the Worker as it is
+//     - a key held by Shift + click: not drawn as held after a Restart; its up is sent before the power's off
+//     - a second finger on the monitor, and on the picture's box, is not sent
 //     - the tilt sliders after a Restart, after a refused tilt, and in a status of a tilt the page did not send
 //   node emu/test/test_pagectl.mjs [--units] [--browser]
 import fs from 'node:fs';
@@ -67,10 +76,12 @@ export async function pagectlBrowser() {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const patch = path.join(tmp, 'patch.json'), good = path.join(tmp, 'FW.BIN'), refused = path.join(tmp, 'bad.BIN');
   fs.writeFileSync(good, 'x'); fs.writeFileSync(refused, 'x');
+  const pages = [];
   try {
     const open = async (query = '') => {
       const chosen = [];                       // the file dialogs the page opened: the input's node
       const p = await openPage(c, `http://127.0.0.1:${server.address().port}/web/index.html${query}`, { waitLoad: true, onEvent: (m) => { if (m.method === 'Page.fileChooserOpened') chosen.push(m.params.backendNodeId); } });
+      pages.push(p);
       await p.S('Page.setInterceptFileChooserDialog', { enabled: true });
       const until = async (x, ms = 20000) => { for (const end = Date.now() + ms; ;) { const v = await p.ev(x).catch(() => null); if (v) return v; if (Date.now() > end) return null; await sleep(50); } };
       const at = (sel) => p.ev(`(() => { const e = document.querySelector(${J(sel)}); e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
@@ -157,6 +168,52 @@ export async function pagectlBrowser() {
       ok(got.length === 3 && got.every(([a, x, y], i) => a === want[i][0] && Math.abs(x - want[i][1]) <= per && Math.abs(y - want[i][2]) <= per), `${model}, the monitor at 1/16, 3/4 to 15/16, 1/4 of ${box.slice(2)}: ${J(got)} (want ${J(want)}, ${per} px)`);
       await p.close();
     }
+    // ---- another model, another lens
+    {
+      const pick = (p, id, v) => p.ev(`(() => { const e = document.getElementById(${J(id)}); e.value = ${J(v)}; e.dispatchEvent(new Event('change')); return 0; })()`);
+      const watch = (p) => p.ev(`(() => { window.__old = true; sessionStorage.removeItem('left'); addEventListener('pagehide', () => sessionStorage.setItem('left', String(window.__player.stopped))); return 0; })()`);
+      const gone = (p, until) => until(`!window.__old && window.__player && document.getElementById('model').value !== '' && [sessionStorage.getItem('left'), new URLSearchParams(location.search).get('model'), new URLSearchParams(location.search).get('lens_model'), ['hdmi', 'usb', 'sleep'].map((k) => new URLSearchParams(location.search).get(k)).join()]`, 8000);
+      const LENS = 'olympus-45-1.8', opts = '&hdmi=on&usb=host&sleep=on';
+      for (const [what, q, id, v, answer, want] of [
+        ['a model, no file on the card', `?model=E143${opts}`, 'model', 'E148', null, ['true', 'E148', null, ',,on']],
+        ['a model, back to one that takes all', `?model=E143${opts}`, 'model', 'E146', null, ['true', 'E146', null, 'on,host,on']],
+        ['a model, the card kept', '?model=E143&mock=kept', 'model', 'E118', null, ['true', 'E118', null, ',,']],
+        ['a model, files on a card in memory', '?model=E143&mock=pictures', 'model', 'E118', 'go', ['true', 'E118', null, ',,']],
+        ['a model, answered no', '?model=E143&mock=pictures', 'model', 'E118', 'no', null],
+        ['a lens, no file on the card', '?model=E143&mock=cached', 'opt-lensmodel', LENS, null, ['true', 'E143', LENS, ',,']],
+        ['a lens, files on a card in memory', '?model=E143&mock=cached,pictures', 'opt-lensmodel', LENS, 'go', ['true', 'E143', LENS, ',,']],
+        ['a lens, answered no', '?model=E143&mock=cached,pictures', 'opt-lensmodel', LENS, 'no', null],
+      ]) {
+        const { p, until, start } = await open(q);
+        await start(good); await until(`!document.getElementById('opt-lensmodel').disabled`); await watch(p);
+        await pick(p, id, v);
+        const both = await p.ev(`['model', 'opt-lensmodel'].map((x) => document.getElementById(x).disabled).join()`).catch(() => null);
+        if (answer) {
+          const text = await until(`document.getElementById('ask').open && document.getElementById('ask-text').textContent`, 5000);
+          ok(/^This session's card is in memory only: the 2 files on it are gone after this/.test(text ?? ''), `${what}: the question: ${text}`);
+          await p.ev(`document.querySelector('#ask-answers [data-answer=${answer}]')?.click(), 0`);
+        }
+        if (want) { const got = await gone(p, until); ok(both === 'true,true' && J(got) === J(want), `${what}: ${both}, [stopped when it left, model, lens, options] ${J(got)} (want ${J(want)})`); }
+        else {
+          await sleep(1200);
+          const got = await p.ev(`[window.__old === true, window.__player.stopped, document.getElementById('model').value, document.getElementById('opt-lensmodel').value, document.getElementById('model').disabled, document.getElementById('opt-lensmodel').disabled]`);
+          ok(J(got) === J([true, false, 'E143', '', false, false]), `${what}, the session goes on: ${J(got)}`);
+        }
+        await p.close();
+      }
+      const { p, until } = await open(`?model=E143${opts}`), off = () => p.ev(`['opt-hdmi', 'opt-usb', 'opt-sleep'].map((x) => document.getElementById(x).disabled || document.getElementById(x).closest('label').hidden).join()`), all = await off();
+      await watch(p); await pick(p, 'model', 'E118');
+      const got = await gone(p, until), none = await off();
+      ok(J(got) === J(['false', 'E118', null, ',,']) && all === 'false,false,false' && none === 'true,true,true', `before a start, a body without them: ${J(got)}, the options off ${all}, then ${none}`);
+      await p.close();
+      // Back to a page whose session was stopped so: it can start again
+      const b = await open('?model=E143');
+      await b.start(good); await b.until(`!document.getElementById('opt-lensmodel').disabled`); await watch(b.p); await pick(b.p, 'model', 'E118'); await gone(b.p, b.until);
+      await b.p.ev(`setTimeout(() => history.back(), 100), 0`);
+      const back = await b.until(`new URLSearchParams(location.search).get('model') === 'E143' && !window.__old && window.__player && !window.__player.stopped && document.getElementById('model').value !== '' && [document.getElementById('model').value, document.getElementById('model').disabled, document.getElementById('fwfile').disabled]`, 8000);
+      ok(J(back) === J(['E143', false, false]), `Back after a model change: the page is ready for a start: ${J(back)}`);
+      await b.p.close();
+    }
     // ---- the eye button
     {
       const { p, until, start } = await open(), seen = [];
@@ -170,6 +227,69 @@ export async function pagectlBrowser() {
         seen.push(await look());
       }
       ok(J(seen) === J([['tft', 'tft', false, 'EVF'], ['evf', 'tft', true, 'EVF'], ['tft', 'tft', false, 'EVF']]), `the eye button, the monitor shown throughout: ${J(seen)}`);
+      await p.close();
+    }
+    // ---- the scene before the start
+    {
+      const { p, until, start } = await open('?model=E143&nvram=off&card=1&debug_api=0');
+      const set = (sel, v, types = ['input', 'change']) => p.ev(`(() => { const e = document.querySelector(${J(sel)}); e.value = ${J(String(v))}; for (const t of ${J(types)}) e.dispatchEvent(new Event(t, { bubbles: true })); return 0; })()`);
+      await p.ev(`(() => { const w = window.__player.worker, post = w.postMessage.bind(w); window.BOOT = null; w.postMessage = (m, t) => { if (m.type === 'boot') window.BOOT = m.args; return post(m, t); }; return 0; })()`);
+      for (const [sel, v] of [['#sc-ev', 7], ['#sc-ev', 5], ['#sc-preset', 'chart'], ['#sc-lv', 1]]) { await set(sel, v); await sleep(250); }
+      await p.ev(`document.getElementById('sc-subadd').click(), 0`); await sleep(100);
+      const before = await p.ev(`[window.__player.sent.length, document.getElementById('sc-subnote').textContent]`);
+      ok(J(before) === J([0, 'no session yet']), `before the start, [inputs sent, Add subject's line]: ${J(before)}`);
+      await start(refused); await until(`!document.getElementById('fwfile').disabled`);
+      await start(good);
+      await until(`window.__playPage.status?.scene?.liveview`, 5000);
+      await sleep(300);
+      const sent = await p.ev(`window.__player.sent.map((b) => [b.cseq, b.change])`), shown = await p.ev(`['sc-ev', 'sc-preset', 'sc-lv'].map((id) => document.getElementById(id).value)`);
+      ok(J(sent) === J([[1, { ev: 5 }], [2, { preset: 'chart' }], [3, { liveview: true }]]), `and once the session runs: ${J(sent)}`);
+      ok(J(shown) === J(['5', 'chart', '1']), `the controls then: ${J(shown)}`);
+      await set('#sc-ev', 9); await sleep(300);
+      ok(J(await p.ev(`(({ cseq, change }) => [cseq, change])(window.__player.sent.at(-1))`)) === J([4, { ev: 9 }]), `control: a change after that is sent at once: ${J(await p.ev('window.__player.sent.at(-1)'))}`);
+      const boot = await p.ev('[window.BOOT.nvram, window.BOOT.card, window.BOOT.debug_api ?? null]');
+      ok(J(boot) === J(['off', true, null]), `nvram=off, card=1 and debug_api=0 for the Worker, which refuses the first (test_web_args.mjs): ${J(boot)}`);
+      await p.close();
+    }
+    // ---- a drop on a file input, a held key, a second finger, on a running session
+    {
+      const { p, until, start, drop } = await open('?model=E143');
+      await start(good);
+      await until(`document.querySelector('[data-ctl="menu"].wired')`);
+      await p.ev(`(() => { const i = document.createElement('input'); i.type = 'file'; i.id = 'own-file'; document.getElementById('scene').before(i); document.getElementById('cardpanel').open = false; return 0; })()`);
+      await drop('#own-file', patch);
+      await until(`document.getElementById('own-file').files.length === 1`, 3000);
+      const file = () => p.ev(`[[...document.getElementById('own-file').files].map((f) => f.name).join(), document.getElementById('cardpanel').open, document.body.classList.contains('dropping')]`), own = await file();
+      ok(J(own) === J(['patch.json', false, false]), `a file dropped on a file input, [its file, the card panel open, drawn as a drop]: ${J(own)}`);
+      await drop('#tabs', patch); await sleep(200);
+      ok(J((await file()).slice(1)) === J([true, false]), `control: dropped beside it, the page takes it: ${J(await file())}`);
+
+      const count = () => p.ev('window.__player.sent.length'), since = (n) => p.ev(`window.__player.sent.slice(${n}).map((b) => [b.type, b.op ?? b.id, b.action ?? b.value].filter((x) => x !== undefined).join(' '))`);
+      const hold = () => p.ev(`(() => { for (const type of ['pointerdown', 'pointerup']) document.querySelector('[data-ctl="menu"]').dispatchEvent(new PointerEvent(type, { pointerId: 31, button: 0, shiftKey: true, bubbles: true, cancelable: true })); return 0; })()`);
+      const drawn = () => p.ev(`['latched', 'down'].filter((k) => document.querySelector('[data-ctl="menu"]').classList.contains(k)).join()`);
+      await hold();
+      const held = await drawn();
+      await p.ev(`document.getElementById('restart').click(), 0`); await sleep(200);
+      ok(held === 'latched,down' && await drawn() === '', `MENU held, drawn ${J(held)}; after a Restart ${J(await drawn())}`);
+      const n = await count();
+      await hold();
+      await p.ev(`(() => { for (const type of ['pointerdown', 'pointerup']) document.getElementById('powerbtn').dispatchEvent(new PointerEvent(type, { pointerId: 32, button: 0, bubbles: true, cancelable: true })); return 0; })()`); await sleep(200);
+      ok(J(await since(n)) === J(['key menu down', 'key menu up', 'control power 0']) && await drawn() === '', `MENU held, then the power's off: ${J(await since(n))}, drawn ${J(await drawn())}`);
+
+      const fingers = (sel, steps) => p.ev(`(async () => { const e = document.querySelector(${J(sel)}), r = e.getBoundingClientRect(); for (const [type, pointerId, x, y] of ${J(steps)}) { e.dispatchEvent(new PointerEvent('pointer' + type, { pointerId, pointerType: 'touch', button: 0, clientX: r.left + x * r.width, clientY: r.top + y * r.height, bubbles: true, cancelable: true })); await new Promise((d) => setTimeout(d, 50)); } return 0; })()`);
+      const m = await count(), touches = () => p.ev(`window.__player.sent.slice(${m}).filter((b) => b.type === 'touch').map((b) => [b.action, Math.round(b.x / 90), Math.round(b.y / 60)])`);
+      await fingers('#cv', [['down', 41, 0.2, 0.2], ['down', 42, 0.8, 0.8], ['move', 42, 0.7, 0.7], ['move', 41, 0.3, 0.3], ['up', 42, 0.7, 0.7], ['move', 41, 0.4, 0.4], ['up', 41, 0.4, 0.4], ['down', 43, 0.5, 0.5], ['cancel', 43, 0.5, 0.5]]);
+      const want = [['down', 2, 2], ['move', 3, 3], ['move', 4, 4], ['up', 4, 4], ['down', 5, 5], ['up', 5, 5]];
+      ok(J(await touches()) === J(want), `a second finger during a touch, [action, x, y in tenths]: ${J(await touches())} (want ${J(want)})`);
+
+      await p.ev(`(async () => { document.getElementById('scene').open = true; const c = document.createElement('canvas'); c.width = 64; c.height = 48; const b = await new Promise((r) => { c.getContext('2d').fillRect(0, 0, 9, 9); c.toBlob(r, 'image/png'); }), d = new DataTransfer(), i = document.getElementById('sc-photofile'); d.items.add(new File([b], 'a.png', { type: 'image/png' })); i.files = d.files; i.dispatchEvent(new Event('change')); return 0; })()`);
+      ok(await until(`!document.getElementById('sc-markbox').hidden`, 10000), `the picture's copy to draw on: ${await p.ev(`document.getElementById('sc-photonote').textContent`)}`);
+      const k = await count();
+      await p.ev(`document.getElementById('sc-mark').scrollIntoView({ block: 'center' }), 0`);
+      await fingers('#sc-mark', [['down', 51, 0.2, 0.2], ['down', 52, 0.9, 0.9], ['move', 52, 0.8, 0.8], ['up', 52, 0.8, 0.8], ['up', 51, 0.5, 0.6]]);
+      await sleep(200);
+      const boxes = await p.ev(`window.__player.sent.slice(${k}).map((b) => b.change?.subject?.box?.map((v) => Math.round(v * 10)))`);
+      ok(J(boxes) === J([[2, 2, 5, 6]]), `a second finger while a box is drawn, the boxes in tenths: ${J(boxes)}`);
       await p.close();
     }
     // ---- the wheel and the sliders, on a running session
@@ -223,6 +343,7 @@ export async function pagectlBrowser() {
       await tiltIs([-20, 10], 'after a tilt the page\'s sliders did not send');
       await p.close();
     }
+    for (const p of pages) ok(p.thrown.length === 0, `thrown on the page, caught by nothing: ${J(p.thrown)}`);
   } catch (e) {
     ok(false, `${e.stack || e}`.slice(0, 600));
   } finally { c.cleanup(); fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }

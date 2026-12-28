@@ -142,7 +142,12 @@ export class SlaveFile {
     const lab = this.lab, sim = lab.sim, a = r.a0 >>> 0;
     const master = sim.u32(a) >>> 0, slave = sim.u32(a + 4) >>> 0, n = sim.u32(a + 8) >>> 0, cb = sim.u32(a + 12) >>> 0, arg = sim.u32(a + 16) >>> 0;
     if (!this._inside(slave, n)) throw new SlaveFileError(`S-SASICFILE: a CCI ${out ? 'write to' : 'read from'} the slave's ${h8(slave)} (${n} bytes) from ${where(r.mdr)}: not the card information nor a buffer of the master's table`);
-    if (out) this._write(slave, sim.read(master, n)); else sim.write(master, this._read(slave, n));
+    // (the master's buffer is a bus address: MM's pool of a High Res Shot's file, past the DRAM, is on the bus alone, as
+    // for the SD host's DMA in storage.mjs)
+    const dma = sim.m?.devices.bus, bus = dma?.backs(master) && dma.span(master, n) ? dma : null;
+    if (!out) (bus ?? sim).write(master, this._read(slave, n));
+    else if (bus) { const b = new Uint8Array(n); bus.read(master, b); this._write(slave, b); }
+    else this._write(slave, sim.read(master, n));
     this.transfers[out ? 1 : 0] += 1;
     this.pending.push(() => lab.calls(disasm(cb), { a0: arg, d0: 0 }, ISR_SP, ISR_CALLER, 2000000));
     return h.finish(r, { d0: 0 });

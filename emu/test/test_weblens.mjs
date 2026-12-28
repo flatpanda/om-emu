@@ -84,6 +84,7 @@ async function hands(chrome, url) {
     setting: (id) => p.ev(`(async () => (await (await window.__player.api('/api/debug', { op: 'setting', setting: ${id} })).json()).setting?.value ?? null)()`, 60000),
     // the page of the next session: the one marked is gone, and the camera runs
     restarted: () => until(`!window.__old && ${RUNNING}`, 240000),
+    ready_again: () => until(`!window.__old && !!window.__playPage && document.readyState === 'complete'`, 60000),
     mark: () => p.ev('window.__old = true'),
   };
   return h;
@@ -198,11 +199,13 @@ const GROUPS = {
     await change(PRIME, `the prime ${PRIME}`);
     await change(null, 'none asked for');
     const last = await change(K.LUMIX, 'the Lumix 12-60');
-    // the page loaded by hand is a plain start: no carry left, nothing starts by itself
-    await p.goto(await p.ev('location.href') + '&x=1');
-    await sleep(1500);
-    const v = await p.seen();
-    ok(last && v.phase === null && !differs(v, K.LUMIX), `loaded again by hand it waits for a start, with the lens: ${v.phase} ${differs(v, K.LUMIX)}`);
+    // the page loaded again by hand, at the same address (a carry is for its own address alone), is a plain start: no
+    // carry left, and nothing starts by itself (a start has the file input off before the page is complete)
+    await p.mark();
+    await p.S('Page.reload');
+    ok(await p.ready_again(), 'the page loaded again by hand');
+    const v = await p.seen(), left = await p.ev(`[sessionStorage.getItem('om-emu-lens-carry'), document.getElementById('fwfile').disabled]`);
+    ok(last && J(left) === J([null, false]) && v.phase === null && !differs(v, K.LUMIX), `loaded again by hand it waits for a start, with the lens: carry and file input off ${J(left)}, ${v.phase} ${differs(v, K.LUMIX)}`);
   },
 
   async refuse({ page, base, ok }) {

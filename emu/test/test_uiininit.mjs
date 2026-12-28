@@ -28,7 +28,14 @@
 //                    start codes those of the control with MENU held (no-uiininit, --held menu); these runs with
 //                    ioexp_task off, and MENU held once more with the expander's own task (the default): the same
 //                    answer read from the chip
-//   node emu/test/test_uiininit.mjs [units|session]
+//   producerGroupSession  the producer's group after a cable's report: the group's own switch (E143's and E146's grip 2
+//                    switch, E147's 0x1519) moved with the USB cable in gives its own code alone, no 0x0400, as
+//                    does E147's key 0x2202, and the unplug's report leaves the switch where it is (the control
+//                    producer-unread). On the three bodies also the Fn lever across the power lever's off: a power-on
+//                    starts it where it was left
+//   node emu/test/test_uiininit.mjs [units|session|producer]
+import { partNamed } from './testrun.mjs';
+
 const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 
 // Per body (D): UI_IN's module init and its calls; its two stores; the offset of its ret; the SCPU init's factor for
@@ -157,7 +164,7 @@ async function startAndKeys(mutant, usb, B, held = null, ioexp_task = 'off') {
         const inp = step.type === 'wait' ? { type: 'token', token: `WAIT:${step.ms}` } : step;
         const seq = pl.submit(inp); pl.tick();
         const res = pl.pop_result(seq);
-        if (res?.error) throw new Error(`${k}: ${JSON.stringify(inp)}: ${res.error}`);
+        if (!res || res.error) throw new Error(`${k}: ${JSON.stringify(inp)}: ${res?.error ?? 'no result after its tick'}`);
       }
       pl.publish_status?.();
       r.states.push(at());
@@ -256,10 +263,53 @@ export async function uiinInitSession() {
   return t;
 }
 
+export async function producerGroupSession() {
+  const t = tester(), { ok } = t;
+  const { MODEL } = await import('../src/fw/model.mjs');
+  if (!BODIES[MODEL]) return t;
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true }, env);
+  pl.open_session();
+  const id = MODEL === 'E147' ? 'fw_1519' : 'fw_2003', code = 0x02020000 | parseInt(id.slice(3), 16), USB = 0x02020000 | USB_SWITCH;
+  const s = () => pl.session, idle = (ms) => s().idle_slice(s().lab.lab_time() + ms * 1e6);
+  const codes = (inp) => { const n = s().lab.uiin_codes.length; pl.run_input(inp); idle(300); return s().lab.uiin_codes.slice(n).map(([, c]) => c >>> 0); };
+  try {
+    const at = s().bit_of(id), plug = codes({ type: 'usb', action: 'plug' }), moved = codes({ type: 'switch', id, value: 1 - at });
+    ok(plug.includes(USB) && moved.join() === String(code) && s().usb_cable_in(), `${MODEL}: ${id} with the cable in: codes ${moved.map(h8)} (want ${h8(code)} alone), the plug's ${plug.map(h8)}`);
+    // E147's group has a key too, 0x2202 (key(), where the switch goes through switch_input)
+    if (MODEL === 'E147') {
+      const key = ['down', 'up'].map((action) => codes({ type: 'key', id: 'fw_2202', action }).join());
+      ok(key.join('/') === `${0x02002202}/${0x02012202}` && s().bit_of(id) === 1 - at, `E147: fw_2202 with the cable in: ${key} (want ${0x02002202} and ${0x02012202}, each alone), ${id} ${s().bit_of(id)}`);
+    }
+    const out = codes({ type: 'usb', action: 'unplug' });
+    ok(out.includes(USB) && !out.includes(code) && s().bit_of(id) === 1 - at, `${MODEL}: the unplug after it: codes ${out.map(h8)}, ${id} ${s().bit_of(id)} (want ${1 - at})`);
+    const lever = s().bit_of('lever');
+    pl.run_input({ type: 'switch', id: 'lever', value: 1 - lever }); idle(500);
+    pl.power('off');
+    pl.control({ type: 'control', op: 'power', value: 1 });
+    ok(s().bit_of('lever') === 1 - lever && s().status().carried?.lever === 1 - lever, `${MODEL}: the Fn lever over a power-off: ${s().bit_of('lever')} (want ${1 - lever}), carried ${JSON.stringify(s().status().carried)}`);
+  } finally { pl.close_session(); }
+  // the control, on the two bodies without H-G4SET: the producer's image not read back, the switch gives the cable's code too
+  if (MODEL !== 'E143') {
+    pl.a.x_mutant = 'producer-unread';
+    pl.open_session();
+    try {
+      codes({ type: 'usb', action: 'plug' });
+      const moved = codes({ type: 'switch', id, value: 1 - s().bit_of(id) });
+      ok(moved.includes(USB) && moved.includes(code), `${MODEL}: the control producer-unread: codes ${moved.map(h8)} (want ${h8(USB)} among them)`);
+    } finally { pl.close_session(); }
+  }
+  return t;
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   const which = process.argv[2] ?? 'all';
+  partNamed(which, ['all', 'units', 'session', 'producer']);
   let failed = 0;
-  for (const [name, fn] of [['units', uiinInitUnits], ['session', uiinInitSession]]) {
+  for (const [name, fn] of [['units', uiinInitUnits], ['session', uiinInitSession], ['producer', producerGroupSession]]) {
     if (which !== 'all' && which !== name) continue;
     const r = await fn();
     console.log(`UI_IN's module init, ${name}: ${r.checks - r.bad.length}/${r.checks}`);

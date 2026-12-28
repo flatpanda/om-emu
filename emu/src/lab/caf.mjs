@@ -122,7 +122,8 @@ const block = (n) => new DataView(new ArrayBuffer(n));
 // turns a distance into a focus position (no firmware in it).
 //   still:MS      the subject stays; to:MM:MS  it moves evenly to MM in MS; jump:MM  the AF area now sees MM (another
 //   subject, or the same one after a cut); block:MM:MS  something at MM covers it for MS, then the subject is back
-// A block does not stop the subject: a `to` after it starts where the subject was.
+// A block does not stop the subject: a `to` after it starts where the subject was. A jump takes no time: something must
+// follow it (checkTrack).
 export function parseTrack(text) {
   const items = String(text).trim().split(/\s+/).filter(Boolean).map((t) => {
     const [kind, ...v] = t.split(':'), n = v.map(Number), want = { still: 1, to: 2, jump: 1, block: 2 }[kind];
@@ -145,6 +146,26 @@ export function trackAt(items, start, ms) {
   return { subject: mm, seen: mm };
 }
 export const trackMs = (items) => items.reduce((s, i) => s + i.ms, 0);
+// the times of a track's frames, ms
+const frameTimes = (items, fps) => {
+  if (!(fps > 0 && fps <= 240)) throw new RangeError(`${fps} frames a second: want 1..240`);
+  const out = [], end = trackMs(items);
+  for (let k = 0; k * 1000 / fps < end; k++) out.push(k * 1000 / fps);
+  return out;
+};
+// Refuses a distance no frame sees: a jump with no frame before the next one or the track's end, or with a block over
+// all of them, and a block between two frames. The run would read as if the lock-on had not answered it
+export function checkTrack(items, fps) {
+  const frames = frameTimes(items, fps), seen = new Set();
+  // the items a frame sees: the block it is in, else the last jump before it
+  let t = 0, k = 0, jump = null;
+  for (const i of items) {
+    if (i.kind === 'jump') jump = i;
+    for (t += i.ms; k < frames.length && frames[k] < t; k++) seen.add(i.kind === 'block' ? i : jump);
+  }
+  const lost = items.find((i) => (i.kind === 'jump' || i.kind === 'block') && !seen.has(i));
+  if (lost) throw new RangeError(`the track's ${lost.kind}:${lost.mm}${lost.kind === 'block' ? `:${lost.ms}` : ''}: no frame sees it at ${fps} frames a second${lost.kind === 'jump' ? ' (add still:MS after it)' : ''}`);
+}
 
 // A-CAFOPT: the image distance's change from infinity, f^2 / (u - f), in pulses of 1 um, larger for a nearer subject
 // (nearIsLarger false turns that round: which way a camera's pulses count is not read, ?); the focus depth F x 15 um
@@ -164,12 +185,12 @@ export function optics({ focal = 40, fnumber = 2.8, nearIsLarger = true } = {}) 
 // A track run at a level: every frame's {ms, subject, seen, lens (its position before the drive), drive, status, name}
 export function runTrack(bench, { level = 0, track, start = 3000, fps = 30, lens = {} }) {
   const items = typeof track === 'string' ? parseTrack(track) : track, o = optics(lens), out = [];
-  if (!(fps > 0 && fps <= 240)) throw new RangeError(`${fps} frames a second: want 1..240`);
+  checkTrack(items, fps);
   bench.depth(o.depth);
   const settings = bench.start(level);
   let at = o.position(start);
-  for (let k = 0; k * 1000 / fps < trackMs(items); k++) {
-    const ms = k * 1000 / fps, { subject, seen } = trackAt(items, start, ms), measured = o.position(seen);
+  for (const ms of frameTimes(items, fps)) {
+    const { subject, seen } = trackAt(items, start, ms), measured = o.position(seen);
     const r = bench.frame({ ms: ms + 1000, measured, lens: at });
     out.push({ ms, subject, seen, lens: at, ...r });
     at += r.drive;

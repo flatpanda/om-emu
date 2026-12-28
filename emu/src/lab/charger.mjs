@@ -52,6 +52,7 @@ export const SMBUS_CHARGER_ADDRESS = 0x09;
 export class SmbusCharger {
   constructor() {
     this.label = 'S-SMBCHARGER';
+    this.address = SMBUS_CHARGER_ADDRESS;   // its controller is the eye sensor's chip's too (src/lab/sio.mjs)
     this.regs = new Map();                // register -> the 16-bit word last written
     this.ptr = null;                      // the register a following read answers
     this.log = [];                        // [op, register, word]

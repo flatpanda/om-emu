@@ -197,6 +197,8 @@ export async function ptpCardSession() {
 export const PTP_PICTURE = { units: ptpPictureUnits, rules: ptpPictureRules, pc: ptpPcSession, cancel: ptpCancelSession, none: ptpNoneSession, both: ptpBothSession, multi: ptpMultiSession, card: ptpCardSession };
 if (import.meta.url === `file://${process.argv[1]}`) {
   const which = process.argv.slice(2);
+  const { partNamed } = await import('./testrun.mjs');
+  partNamed(which, Object.keys(PTP_PICTURE));
   let checks = 0, bad = [];
   for (const [name, fn] of Object.entries(PTP_PICTURE)) {
     if (which.length && !which.includes(name)) continue;

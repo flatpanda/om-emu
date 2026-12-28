@@ -292,6 +292,8 @@ export async function usbDpsSession(leverOff) {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const asked = process.argv.slice(2), one = (name) => !asked.length || asked.includes(name);
+  const { partNamed } = await import('./testrun.mjs');
+  partNamed(asked, ['control', 'host', 'dps', 'exit', 'units', 'screen', 'evf', 'playoff']);
   let checks = 0, bad = [];
   if (one('units')) { const r = await usbModeUnits(); checks += r.checks; bad = bad.concat(r.bad); }
   for (const host of [false, true]) {

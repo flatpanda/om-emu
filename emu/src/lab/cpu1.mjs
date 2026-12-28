@@ -40,8 +40,8 @@
 //                  only a write back to the block (read, and / or, write: 0x50039259, 0x5003946c, 0x500390fc..,
 //                  D; E146 and E147 have a later version of these functions, which takes a semaphore of CPU 0's and
 //                  whose reads feed only writes too, D, 4.6.27), so the lab sees no value of it; what the regions do
-//                  (a check of accesses to the code from segment 8's start to segment 10's end, I) is not modelled.
-//                  The window is closed after the step
+//                  (a check of accesses to the segments not loaded yet, from segment 9's start to segment 10's end, I)
+//                  is not modelled. The window is closed after the step
 //   A-CA53PWR      the A53's power domain and reset words as a device (src/dev/ca53.mjs): SYS_CA53_PWR_MNG's init
 //                  0x5003cc38, run on CPU 0, switches the domain off (0x50064057(2, 0) -> 0x5006425d: bit 6 into
 //                  0x98808048, then a loop while bit 6 of 0x9880804c is set, 0x5006426f..0x5006427b, no timeout, D):
@@ -213,7 +213,8 @@ export class Cpu1 {
     if (!session.cpu2 && new.target !== Cpu1Alone) throw new FirmwareError('--cpu1 native: CPU 2 is not native (--cpu2 native): CPU 1\'s release and its link to CPU 0 follow CPU 2\'s');
     this.log = [];                   // [kind, detail]
     this.started = [];               // core 1's task starts [entry, name]
-    this.posts = [];                 // core 1's cross-core calls (sys_callrequest, CREQ, cpu_conn)
+    this.posts = [];                 // core 1's cross-core calls (sys_callrequest, CREQ, cpu_conn), the last ones (PlaySession.trim)
+    this.posts_n = 0;                // the posts, all of them
     this.devices = [];               // core 1's first device accesses [R/W, address, value, size, region, pc]
     this.run_devices = new Map();    // and after its boot, by context: {n, first}
     this.run_locks = new Map();      // the kernel's ISC lock byte's accesses after its boot, by context: count
@@ -266,6 +267,7 @@ export class Cpu1 {
     t.set(D(0x50017B86), ['kbreak', (api) => api.park(`core 1: kernel break(${api.R[0]}) from ${h8(disasm(api.R[11]))}`)]);
     t.set(D(0x5001258B), ['xcpu_wait', (api) => api.park(`core 1: inter-CPU handshake with CPU ${api.R[0]} from ${h8(disasm(api.R[11]))}`)]);
     const post = (name, fmt) => (api) => {
+      self.posts_n += 1;
       self.posts.push({ path: name, ...fmt(api), caller: h8(disasm(api.R[11] >>> 0)), task: self.current_task(api), insns: api.insns(), lab_ns: self.lab.lab_time() });
       return 'step';
     };
@@ -295,9 +297,9 @@ export class Cpu1 {
   trace_run(dir, a, v, w, name, cpu, err) {
     const cores = this.cores;
     if (cores.cur !== CORE || cpu !== 0) return;
-    const sim = this.lab.sim, nest = sim.read(sim.u32(KCB1 + 28), 1)[0];
+    const sim = this.lab.sim, nest = sim.u8(sim.u32(KCB1 + 28));
     const tcb = nest ? 0 : sim.u32(sim.u32(KCB1 + 96));
-    const key = nest ? 'interrupt' : tcb ? '0x' + (sim.read(tcb + 16, 2).reduce((x, y, k) => x | y << 8 * k, 0)).toString(16) : '0x0';
+    const key = nest ? 'interrupt' : tcb ? '0x' + (sim.u8(tcb + 16) | sim.u8(tcb + 17) << 8).toString(16) : '0x0';
     if (a >>> 0 === ISC_LOCK && this.lock_pcs.includes(cores.regs(CORE)[9] >>> 0)) { this.run_locks.set(key, (this.run_locks.get(key) ?? 0) + 1); return; }
     let e = this.run_devices.get(key);
     if (!e) this.run_devices.set(key, e = { n: 0, first: [] });
@@ -356,7 +358,7 @@ export class Cpu1 {
     this.note('boot', `idle at ${h8(disasm(r.pc))} after ${st.insns} instructions`);
     this.lab.lt.idle_steps.push(() => this.idle_step());
     // cpu2.run_trace is the hook the next core's (cpu3.mjs, when it boots after this one) chains, so it is ours now
-    const run = (...x) => { if (prev) prev(...x); this.trace_run(...x); };
+    const run = (dir, a, v, w, name, cpu, err) => { if (prev) prev(dir, a, v, w, name, cpu, err); this.trace_run(dir, a, v, w, name, cpu, err); };
     cpu2.run_trace = run;
     m.setMmioTrace(run, true);
   }
@@ -575,7 +577,7 @@ export class Cpu1 {
   }
   status() {
     const st = this.cores.state(CORE), e = this.lab.sim.m.devices.intc.secOf(CORE);
-    return { ...st, pc: h8(disasm(st.pc)), boot: this.boot_result, started: this.started, posts: this.posts.length, idle_runs: this.idle_runs,
+    return { ...st, pc: h8(disasm(st.pc)), boot: this.boot_result, started: this.started, posts: this.posts_n, idle_runs: this.idle_runs,
       presented: e.log.presented, accepted: e.log.accepted, polled: this.polled, seg8: this.seg8.length, tasks: this.tasks_started, av_tasks: this.av_tasks.length, flushes: this.flushes.length };
   }
 }
@@ -646,7 +648,7 @@ export class Cpu1Alone extends Cpu1 {
     });
     at(A(0x50017B86), (api) => api.park('CPU 1 kernel break'));
     at(A(0x5001258B), (api) => api.park('unexpected CPU 1 cross-core wait'));
-    at(K_CFLUSH, (api) => { this.flushes.push(api.R[11]); return this.finish(api); });
+    at(K_CFLUSH, (api) => { if (this.flushes.length < 64) this.flushes.push(api.R[11]); return this.finish(api); });
     at(A(0x50011825), (api) => {
       const entry = disasm(api.R[6]), name = (this.tasks ??= this.own_tasks()).get(entry) ?? this.on_demand.get(entry);
       if (!name) return api.park('unknown CPU 1 task ' + h8(entry));

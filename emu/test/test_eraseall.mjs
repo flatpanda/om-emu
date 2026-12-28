@@ -19,9 +19,9 @@
 //                    the firmware's own DCF edit (OBJ_RATING, the test's own action, the Exif Rating tag 0x4746 read
 //                    back as 3 by refs/exif.mjs, the rest of the file unchanged), and Erase All, Save and Yes: the
 //                    rating-exclusive erase all (command 6) natively, the rated file kept with its bytes, the other
-//                    erased; the firmware's count 1 (on a body not in RATING_ERASE, Save is refused at S-MDACTRL
-//                    with the command named and both files kept). On a body without the native erase all (no S-MDACTRL, or no
-//                    erase-all call read: ERASE_ALL has the others) the session is not run.
+//                    erased; the firmware's count 1. Last a start with a command S-MDACTRL does not stand in for:
+//                    refused with the command named, the card unchanged. On a body without the native erase all (no
+//                    S-MDACTRL, or no erase-all call read: ERASE_ALL has the others) the session is not run.
 //   node emu/test/test_eraseall.mjs   (with OM_EMU_MODEL=E146 etc.; exit 1 on a failure)
 import { createHash } from 'node:crypto';
 import zlib from 'node:zlib';
@@ -30,14 +30,13 @@ import zlib from 'node:zlib';
 // ways: the media control's command 3 (models.mjs card_fs.hls.ctrl.erase_all: E143's start table, and the same
 // command from the menu on E146, E147 and E148, X) and the picture file API's erase all the rule reads (src/fw/facts.mjs
 // pictureErase's erase_all, the call each body's executeEraseAllStart makes, D: E146 0x50cfc463, E147 0x50d07a2c,
-// E148 0x50a6c105). The other bodies have no S-MDACTRL (their application runs the media control itself, S-MDAEND)
+// E148 0x50a6c105). They run its rating-exclusive erase all (Erase All's Save, command 6, card_fs.hls.ctrl.rating_erase)
+// too (X, 2026-11-22; E146 and E147 since 2026-12-01: their DCF edit's buffer 0xbc849400 lay past the lab's 384 MiB
+// DRAM until 2026-11-23, docs/hle-gaps/4.8.md 4.8.16). The other bodies have no S-MDACTRL (their application runs the
+// media control itself, S-MDAEND)
 export const ERASE_ALL = new Set(['E143', 'E146', 'E147', 'E148']);
 export const ERASE_ALL_BODIES = ['E146', 'E147', 'E148', 'E144', 'E122'];
-// the bodies whose rating-exclusive erase all (Erase All's Save, command 6) runs natively (X, 2026-11-22; models.mjs
-// card_fs.hls.ctrl.rating_erase); on E146 and E147 since 2026-12-01 (X: their DCF edit's buffer 0xbc849400 lay past
-// the lab's 384 MiB DRAM until 2026-11-23 and is inside the E143 family's 512 MiB now, docs/hle-gaps/4.8.md 4.8.16)
-export const RATING_ERASE = new Set(['E143', 'E146', 'E147', 'E148']);
-const DCFED_OBJ_LOCK = 0x23, DCFED_OBJ_UNLOCK = 0x24, DCFED_OBJ_RATING = 0x2b, READ_ONLY = 0x01, ERASE_ALL_CMD = 3, UNLOCK_ALL_CMD = 5, SAVE_CMD = 6, MAX_TABS = 8;
+const DCFED_OBJ_LOCK = 0x23, DCFED_OBJ_UNLOCK = 0x24, DCFED_OBJ_RATING = 0x2b, READ_ONLY = 0x01, ERASE_ALL_CMD = 3, UNLOCK_ALL_CMD = 5, SAVE_CMD = 6, NO_CMD = 0x7F, MAX_TABS = 8;
 // the DCF edit's OBJ_RATING block (dcfedit.c op 6, E143 0x508744e4, D): +2 the drive, +4 the fnode, +20 the rating,
 // +24 a buffer of RATING_BUF bytes holding the file's head, which the edit's Exif rating set (0x5042aade) changes and
 // its sector write (0x50873f37, dosfile operation 4, RATING_BUF >> 9 sectors from the file's first cluster) puts back
@@ -183,16 +182,8 @@ export async function eraseAllSession() {
     const diff = d2 ? [...d2].reduce((n, b, k) => n + (b !== two2[k]), 0) : -1, xmp = d2 ? Buffer.from(d2).includes(`xmp:Rating="${RATING}"`) : false;
     ok(rate === 0 && rating === RATING && xmp && d2.length === two2.length && diff === 2 && (r2.attr & READ_ONLY) === 0,
       `${MODEL}: the DCF edit's rating of ${p2.name}: status ${rate}, its Exif Rating ${rating} (${RATING} expected), the XMP's ${xmp ? '' : 'not '}${RATING}, ${diff} byte(s) changed (2 expected)`);
-    // Erase All, Save, Yes: the rating-exclusive erase all (command 6), natively where RATING_ERASE has the body, else
-    // refused at S-MDACTRL with the command named and nothing erased
-    ok(!!media.f.ctrl.rating_erase === RATING_ERASE.has(MODEL), `${MODEL}: the rating-exclusive erase all ${media.f.ctrl.rating_erase ? 'stood in' : 'refused'}, ${RATING_ERASE.has(MODEL) ? 'stood in' : 'refused'} expected (RATING_ERASE)`);
-    if (!RATING_ERASE.has(MODEL)) {
-      let refusal = null;
-      try { toEraseAll('Save'); } catch (e) { refusal = e.message; }
-      ok(refusal !== null && new RegExp(`S-MDACTRL: the media control's command ${SAVE_CMD} \\(media 0\\)`).test(refusal) && card().files.size === 2,
-        `${MODEL}: Erase All, Save, Yes: ${refusal ? refusal.slice(0, 200) : 'no refusal'}; ${card().files.size} file(s) on the card`);
-      return { checks, bad };
-    }
+    // Erase All, Save, Yes: the rating-exclusive erase all (command 6)
+    ok(media.f.ctrl.rating_erase === SAVE_CMD, `${MODEL}: the rating-exclusive erase all's command ${media.f.ctrl.rating_erase} (${SAVE_CMD} expected)`);
     const go6 = toEraseAll('Save');
     ok(go6.confirm.includes('Yes') && media.started?.cmd === SAVE_CMD && media.started.media === 0 && go6.running,
       `${MODEL}: Erase All, Save, Yes: the media control's start ${JSON.stringify(media.started)} (command ${SAVE_CMD}, media 0 expected), ${go6.running ? 'running' : 'not running'} at OK's press`);
@@ -201,6 +192,14 @@ export async function eraseAllSession() {
     ok(media.erases === 3 && media.ctrl === null && saved.files.size === 1 && k2?.sha === sha(d2) && k2.cluster === p2.cluster && gone1 && gone1.tail === p1.name.slice(1),
       `${MODEL}: the rating-exclusive erase all: ${JSON.stringify(media.status())}, on the card ${[...saved.files.keys()].join(' ')} (${p2.name} kept${k2?.sha === sha(d2) ? ' with its bytes' : ', bytes changed'}), ${p1.name} ${gone1 ? 'deleted' : 'not deleted'}`);
     ok(cam.card_images() === 1 && name() === MENU, `${MODEL}: after Save ${cam.card_images()} counted, ${name()}`);
+    // a start S-MDACTRL does not stand in for
+    const c = media.f.ctrl, req = lab.alloc(new Uint8Array(c.option + 2), 4);
+    lab.sim.write(req + c.cmd, Uint8Array.of(NO_CMD));
+    let refusal = null;
+    try { media.control(req); } catch (e) { refusal = e.message; }
+    const left = card();
+    ok(new RegExp(`S-MDACTRL: the media control's command ${NO_CMD} \\(media 0\\): only .* are stood in`).test(refusal ?? '') && media.ctrl === null && left.files.size === 1 && left.files.get(p2.name)?.sha === k2?.sha && left.free === saved.free,
+      `${MODEL}: the command ${NO_CMD}: ${refusal ?? 'no refusal'}; ${left.files.size} file(s) on the card`);
   } catch (e) { checks++; bad.push(`${MODEL}: ${e.message.slice(0, 800)}`); }
   return { checks, bad };
 }

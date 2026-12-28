@@ -35,7 +35,7 @@
 // with MODE_HDMI_OUTPUT 1 the lab leaves the peaking out whatever it is (I).
 //
 // The mutant hdmi-no-view sends nothing (test/test_hdmi.mjs hdmiLiveSession's control).
-import { ThRequest, HDMI_CHANNEL, HDMI_MASK, HDMI_TYPE, OPENED_WORD, PERMIT_WORD, IMG_STATE, IMG_STATE_STRIDE }
+import { ThRequest, HDMI_CHANNEL, HDMI_MASK, HDMI_TYPE, OPENED_WORD, PERMIT_WORD, IMG_STATE, IMG_STATE_STRIDE, K3 }
   from './display.mjs';
 import { lvArea, sensorCrop, tapsInside } from './lvarea.mjs';
 import { FirmwareError } from './hle.mjs';
@@ -76,7 +76,7 @@ export class HdmiView {
   }
   // the peaking of the request now: play.mjs egpk_now's, as far as this output has it (the head)
   peaking() {
-    const { s } = this, peak = s.peak_flag ? s.egpk_now() : null;
+    const { s } = this, peak = s.peak_flag && !K3 ? s.egpk_now() : null;
     return peak && s.state_of(OUTPUT_KIND) === OUTPUT_PLAIN ? null : peak;
   }
   // Called at a step's end (CamApp.pump), where the harness may call the firmware

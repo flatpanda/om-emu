@@ -13,7 +13,7 @@
 // has the same magnification at each focus, so its frames lie on each other already (a subject that moves is taken as
 // it stands in the frame each block comes from). No firmware, no session: plain arrays.
 export const STACK = { frame: [5184, 3888], merged: [4480, 3360] };
-const BLOCK = 8;                         // pixels of the planes merged, a side
+export const BLOCK = 8;                  // pixels of the planes merged, a side (of a drawing at the live view's size)
 const MARGIN = 1.02;                     // a frame is taken where its contrast is this much higher: a flat block stays
 
 // The part of the frame a merged picture shows, as a window of scene.mjs: the middle STACK.merged of the part `window`
@@ -24,8 +24,8 @@ export function stackWindow(window = null) {
 }
 // The local contrast of the planes [R, G, B] (w x h) by blocks: the mean of |4 p - its four neighbours| of the light
 // (its square root, near to what the file shows), over each block and its eight neighbours. {cols, rows, map}
-export function contrast([R, G, B], w, h) {
-  const cols = Math.ceil(w / BLOCK), rows = Math.ceil(h / BLOCK);
+export function contrast([R, G, B], w, h, block = BLOCK) {
+  const cols = Math.ceil(w / block), rows = Math.ceil(h / block);
   const sum = new Float64Array(cols * rows), count = new Float64Array(cols * rows);
   const line = (y, out) => {
     for (let x = 0, i = y * w; x < w; x++, i++) {
@@ -36,9 +36,9 @@ export function contrast([R, G, B], w, h) {
   let [up, at, down] = [new Float32Array(w), line(0, new Float32Array(w)), h > 1 ? line(1, new Float32Array(w)) : null];
   for (let y = 1; y < h - 1; y++) {
     [up, at, down] = [at, down, line(y + 1, up)];
-    const row = Math.floor(y / BLOCK) * cols;
+    const row = Math.floor(y / block) * cols;
     for (let x = 1; x < w - 1; x++) {
-      const b = row + Math.floor(x / BLOCK);
+      const b = row + Math.floor(x / block);
       sum[b] += Math.abs(4 * at[x] - at[x - 1] - at[x + 1] - up[x] - down[x]); count[b]++;
     }
   }
@@ -57,12 +57,12 @@ export function contrast([R, G, B], w, h) {
 // The merge, a frame at a time: add([R, G, B], gain) takes a frame's planes (w x h, times gain) into the picture,
 // `planes`; taken[k]: the share of the blocks frame k was the sharpest in when it was added
 export class FocusMerge {
-  constructor(w, h) {
-    Object.assign(this, { w, h, planes: [0, 1, 2].map(() => new Float32Array(w * h)), best: null, taken: [] });
+  constructor(w, h, block = BLOCK) {
+    Object.assign(this, { w, h, block, planes: [0, 1, 2].map(() => new Float32Array(w * h)), best: null, taken: [] });
   }
   add(frame, gain = 1) {
-    const { w, h, planes } = this, lit = gain === 1 ? frame : frame.map((p) => p.map((v) => v * gain));
-    const { cols, rows, map } = contrast(lit, w, h);
+    const { w, h, block, planes } = this, lit = gain === 1 ? frame : frame.map((p) => p.map((v) => v * gain));
+    const { cols, rows, map } = contrast(lit, w, h, block);
     if (this.best === null) {
       planes.forEach((p, c) => { for (let i = 0; i < p.length; i++) p[i] = frame[c][i] * gain; });
       this.best = map;
@@ -78,7 +78,7 @@ export class FocusMerge {
     if (!n) return;
     // each pixel's place between the blocks' middles
     const place = (v, last) => {
-      const q = Math.min(last, Math.max(0, (v + 0.5) / BLOCK - 0.5));
+      const q = Math.min(last, Math.max(0, (v + 0.5) / block - 0.5));
       const i = Math.min(Math.floor(q), Math.max(0, last - 1));
       return [i, q - i];
     };

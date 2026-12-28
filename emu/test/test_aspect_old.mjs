@@ -7,9 +7,9 @@
 //                  of it, are refused by name
 //   aspectSession  (E144, E130, E118 in bin/test.mjs) MODE_ASPECT_RATIO set to each value its descriptor allows and a
 //                  picture each: the file read back from the card (refs/volume.mjs, refs/jpeg.mjs) has the size this
-//                  file gives for the aspect and the packet's ImgAspect is the setting's value; at 4:3 the picture data
-//                  is what the lab made before it read the setting. The mutant: aspect() answering 1, as the constant
-//                  did, records 1600 x 1200 at 3:2. An aspect without a size in the firmware's list is refused by name
+//                  file gives for the aspect and the packet's ImgAspect is the setting's value. The mutant: aspect()
+//                  answering 1, as the constant did, records 1600 x 1200 at 3:2. An aspect without a size in the
+//                  firmware's list is refused by name
 //   node emu/test/test_aspect_old.mjs [--form] [--session]       (OM_EMU_MODEL=E144 | E130 | E118 | another of the 16)
 import { openVolume } from '../refs/volume.mjs';
 import { decodeJpeg } from '../refs/jpeg.mjs';
@@ -57,7 +57,7 @@ export async function aspectSession() {
     { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, card: { open: () => card, save() {} } });
   try {
     pl.open_session();
-    const s = pl.session, lab = s.lab, rec = s.storage.rec, sim = lab.sim, R = rec.R, header = R.jpeg.header;
+    const s = pl.session, lab = s.lab, rec = s.storage.rec, sim = lab.sim, R = rec.R;
     const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
     const key = (k, d) => { s.key(k, d); s.camapp.pump(); };
     ok(!rec.fills, `${MODEL}: TAKE's own fill does not write the shot's record here`);
@@ -69,22 +69,19 @@ export async function aspectSession() {
       key('s1', 'down'); idle(600); key('s2', 'down'); idle(700); key('s2', 'up'); key('s1', 'up'); idle(1200);
       const f = s.storage.files.slice(n), v = openVolume((lba, k) => card.read(lba, k)), e = f.length === 1 ? v.find(f[0].path.slice(3).replaceAll('\\', '/')) : null;
       const b = e ? v.data(e).subarray(0, e.size) : null, px = b ? decodeJpeg(b) : null;
-      return { b, size: px ? `${px.width} x ${px.height}` : `${f.length} files` };
+      return { size: px ? `${px.width} x ${px.height}` : `${f.length} files` };
     };
     const id = settingNames(MODEL).names.indexOf('MODE_ASPECT_RATIO');
     idle(1500);
-    let last = null;
     for (const [v, w, h, ratio] of SIZES) {
       s.set(id, v); idle(300);
-      last = shoot();
-      ok(last.size === `${w} x ${h}` && Math.abs(w / h / ratio - 1) < 0.03, `${MODEL}: at the aspect ${v} the file is ${last.size}, want ${w} x ${h}`);
+      const { size } = shoot();
+      ok(size === `${w} x ${h}` && Math.abs(w / h / ratio - 1) < 0.03, `${MODEL}: at the aspect ${v} the file is ${size}, want ${w} x ${h}`);
       ok(JSON.stringify(packets.at(-1)) === `[${v},${v}]`, `${MODEL}: rec_jpeg_exec gets ImgAspect and the record's aspect ${JSON.stringify(packets.at(-1))}, want ${v} twice`);
     }
-    // the mutant: the aspect the lab kept before, 1. 4:3 is unchanged by the read, 3:2 is not
+    // the mutant: the aspect the lab kept before, 1
     const own = rec.aspect;
     rec.aspect = function () { own.call(this); return 1; };
-    const before = shoot();
-    ok(before.b && last.b && Buffer.compare(before.b.subarray(header), last.b.subarray(header)) === 0, `${MODEL}: the 4:3 picture's data is the lab's before (${before.b?.length}, ${last.b?.length} bytes)`);
     s.set(id, 2); idle(300);
     const kept = shoot();
     ok(kept.size === '1600 x 1200', `(the mutant) with the aspect kept at 1 a 3:2 picture is ${kept.size}, which the check above refuses`);

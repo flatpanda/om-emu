@@ -11,7 +11,7 @@
 //                  MODE_ZERO_TIME_LAG_SPEED_LOW, MODE_ELECTRIC_SHUTTER_SPEED_LOW and MODE_CONTINUE_TAKE_SPEED_LOW;
 //                  E143's High Res handheld 240 path and E146's continue_fps_general gate; the cam.c log strings (SP3
 //                  only on E143, CFPS only on E146). Controls: E146's two-byte gate and the GND kind are nowhere in
-//                  E143 (that the pins could fail), E143's one-byte gate's bytes are not at E146's site, the
+//                  E143 (that the pins could fail), E143's one-byte gate is nowhere in E146, the
 //                  continue_fps dump name is E146's only
 //   node emu/test/test_burstfps.mjs
 import fs from 'node:fs';
@@ -67,7 +67,7 @@ export async function burstFpsUnits() {
   pin('E143\'s one-byte gate', m3, 0x503b8eaf, GATE3);
   pin('E146\'s two-byte gate', m6, 0x503b95e2, GATE6);
   ok(count(m3, GATE6) === 0, 'control: E146\'s two-byte gate is nowhere in E143');
-  ok(hexAt(m6, 0x503b95e2, GATE3.length / 2) !== GATE3, 'control: E143\'s gate bytes are not at E146\'s site');
+  ok(count(m6, GATE3) === 0, 'control: E143\'s one-byte gate is nowhere in E146');
   // E143's 0x1000 / 0x2000 block on +3684 after the kind call's store; E146 goes on to `mov d2,a0; clr d0; movbu d0,(19,a3)`
   pin('E143\'s +3684 block', m3, 0x503b8ed7, '24640ef168f040a002c916');
   const block3 = hexAt(m3, 0x503b8ed7, 0x1f);

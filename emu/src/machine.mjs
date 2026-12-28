@@ -17,10 +17,14 @@ import { Vsc, setVscTrace } from './dev/vsc.mjs';
 import { Bus } from './dev/bus.mjs';
 import { Engine } from './dev/engine.mjs';
 import { Stub } from './dev/stub.mjs';
+import { BootRegs } from './dev/bootreg.mjs';
+import { PerSio } from './dev/persio.mjs';
+import { Ca53Lz4 } from './dev/ca53lz4.mjs';
 import { Scpu } from './dev/scpu.mjs';
 import { Hdmi } from './dev/hdmi.mjs';
 import { Dwc3 } from './dev/dwc3.mjs';
 import { AudioPort } from './dev/audio.mjs';
+import { AudioPortOld } from './dev/audiosca.mjs';
 import { LinkPins } from './dev/linkpins.mjs';
 import { IsPins } from './dev/ispins.mjs';
 import { GioKeyPins } from './dev/gio.mjs';
@@ -36,11 +40,13 @@ import { ImgPipe } from './dev/imgpipe.mjs';
 import { ImgPipeOld } from './dev/imgpipeold.mjs';
 import { PowerDomains } from './dev/pwrdom.mjs';
 import { Ca53Power } from './dev/ca53.mjs';
+import { SuspendUnits } from './dev/suspend.mjs';
 import { Imgpro11 } from './dev/imgpro11.mjs';
 import { ImgSat } from './dev/imgsat.mjs';
 import { Cic } from './dev/cic.mjs';
 import { Snor } from './dev/snor.mjs';
 import { DspEngine } from './dev/dspeng.mjs';
+import { PhaseCorrelator } from './dev/pfc.mjs';
 import { DebugUart } from './dev/uart.mjs';
 import { Vdec } from './dev/vdec.mjs';
 import { DpcTriggers } from './dev/dpc.mjs';
@@ -73,6 +79,10 @@ export class UnloadedCode extends Error {
 }
 // MM's bank of the rec view's images, where the port reads it (src/fw/facts.mjs viewBank); null: not read
 const VIEW_BANK = FACTS[MODEL]?.view_bank ?? null;
+// MM's banks of playback's decoded pictures, likewise (playSpans); null: the board's play_banks, or none
+const PLAY_SPANS = FACTS[MODEL]?.play_spans ?? null;
+// MM's pool of the play module's work buffers, likewise (editPool), where the board gives none
+const EDIT_POOL = FACTS[MODEL]?.edit_pool ?? null;
 // the learning data of MDET's kind on the bus, on a body whose MDET runs (facts 'mdet', src/fw/facts.mjs mdetFacts):
 // the destination and length of learning_data_load's read (E143 0x9511ca00, 9,383,936 bytes; src/lab/mdet.mjs)
 const LEARNING = (FACTS[MODEL]?.mdet ?? MODEL_INFO.mdet)?.learning ?? null;
@@ -158,9 +168,12 @@ export function onMachine(fn) {
 // request rising for an asleep core is its event too (devices.corewake, A-COREWAKE); absent, the default since
 // 2026-12-03: TIME_DEFAULT, every field at its default (A-INSNTIME 2 ns, A-TIMESLICE, A-CORETIME 'all'); null: lab
 // time, the lab clock moving only by the lab's doorbells, kept selectable for comparison: OM_MACHINE time=lab).
+// boot (a start from the reset vector, bin/boot.mjs; docs/hle-gaps/4.6.md 4.6.40): the register files of S-BOOTREG
+// (src/dev/bootreg.mjs, which gives the option's fields) in the lab stub's place, core 0's own local RAM, and an engine
+// without the lab's guard slots; null, the default: none of it.
 export const WATCH_LOG_MAX = 200000;
 export const TIME_DEFAULT = Object.freeze({});
-export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 1000000, clock = () => performance.now(), mutant = 0, oneInsn = false, keepStderr = false, coverage = null, hdmi = false, usb = false, audio = false, touchInt = false, compassInt = null, accInt = null, eyeInt = null, isPins: isPinsOpt = false, cores: coresOpt = null, snor: snorOpt = null, unloaded = null, staged = null, fetchAudit = null, strict = null, cpuFaults = 'lenient', time = TIME_DEFAULT } = {}) {
+export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 1000000, clock = () => performance.now(), mutant = 0, oneInsn = false, keepStderr = false, coverage = null, hdmi = false, usb = false, audio = false, touchInt = false, compassInt = null, accInt = null, eyeInt = null, isPins: isPinsOpt = false, cores: coresOpt = null, snor: snorOpt = null, unloaded = null, staged = null, fetchAudit = null, strict = null, cpuFaults = 'lenient', time = TIME_DEFAULT, boot = null } = {}) {
   if (dramBytes > mem.DRAM_MAX || dramBytes < 64 << 20) throw new Error(`om-emu: DRAM must be 64..${mem.DRAM_MAX >> 20} MiB`);
   const myGen = ++generation;
   const tCreate = clock();
@@ -182,8 +195,8 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   const m = {
     gen: myGen, clock, stats, mutant: mutant | 0, oneInsn: !!oneInsn, cpuFaults: cpuFaultMode(cpuFaults),
     machineTime: time !== null,
-    gen: myGen, clock, stats, mutant: mutant | 0, oneInsn: !!oneInsn, machineTime: time !== null,
-    stderr(line) { stderrLines.push(line); if (!keepStderr && stderrLines.length > 2000) { stderrLines.splice(0, 1000); stderrBase += 1000; } },
+    held: null,                                 // src/dev/bootreg.mjs behind(): the lines of a device's access it holds back
+    stderr(line) { if (m.held !== null) { m.held.push(line); return; } stderrLines.push(line); if (!keepStderr && stderrLines.length > 2000) { stderrLines.splice(0, 1000); stderrBase += 1000; } },
     stderrCount() { return stderrBase + stderrLines.length; },
     // The device and trap lines from global index k on (test aid: the lines between two device-vector snapshots).
     stderrSince(k) {
@@ -234,9 +247,10 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
     write: (a, v, w, dbg) => { const off = a - ISC; if (w !== 1 || (off % ISC_STRIDE)) unknown('isc', 'write', ISC, off, w, v, dbg); isc[off / ISC_STRIDE] = v; } } });
   const lclock = new Clock();
   const range = (key) => (boardKnows(key) ? BOARD[key] : null);
-  const bus = new Bus(m, { play_banks: range('play_banks'), edit_pool: range('edit_pool'), lv_bank: BOARD.lv_bank, view_bank: VIEW_BANK,
+  const bus = new Bus(m, { play_banks: range('play_banks'), edit_pool: range('edit_pool') ?? EDIT_POOL, lv_bank: BOARD.lv_bank, view_bank: VIEW_BANK, play_spans: PLAY_SPANS,
     work_pool: range('work_pool'), hires_pool: range('hires_pool'), still_pool: range('still_pool'), raw_bank: range('raw_bank'), gnd_pool: range('gnd_pool'),
-    text_buffer: range('text_buffer'), learning: LEARNING && [LEARNING.dest, LEARNING.dest + LEARNING.size] });
+    noise_pool: range('noise_pool'),
+    text_buffer: range('text_buffer'), learning: LEARNING && [LEARNING.dest, LEARNING.dest + LEARNING.size], dma_only: boot?.memory ?? null });
   bus.onRemap = windowRemapped;                // the decode slots of window pcs, the main-loop return (interp.mjs)
   const intc = new Intc(m);
   const scpu = new Scpu(m, lclock, intc, SCPU_DOORBELL);
@@ -257,7 +271,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   const tpInt = touchInt && boardKnows('tp_int') ? [{ ...BOARD.tp_int, level: 1, ...(boardKnows('gio_keys') ? {} : { config0: true }) }] : [];
   // the compass's and the TG-5s' accelerometer's data-ready pins, alone in the device too (the three bodies that give
   // them have no key pins and no panel)
-  if (compassInt !== null && boardKnows('compass_int')) tpInt.push({ ...BOARD.compass_int, level: compassInt, config0: true });
+  if (compassInt !== null && boardKnows('compass_int')) tpInt.push({ ...BOARD.compass_int, level: compassInt, config0: true, unlogged: true });
   if (accInt !== null && boardKnows('acc_int')) tpInt.push({ ...BOARD.acc_int, level: accInt, config0: true, unlogged: true });
   if (eyeInt !== null && boardKnows('eye_int')) tpInt.push({ ...BOARD.eye_int, level: eyeInt });   // (with the touch INT's pin's group, src/lab/eye.mjs)
   if (touchInt && tpInt.length && linkPins && BOARD.scpu_link.ready.status === BOARD.tp_int.status) throw new Error(`touchInt: the touch INT's pin ${BOARD.tp_int.pin} is in the group of the sub-CPU link's ready pin ${BOARD.scpu_link.ready.pin} (status ${hex8(BOARD.tp_int.status)}): one group in two devices is not modelled`);
@@ -265,7 +279,10 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
     : tpInt.length ? new GioKeyPins(m, intc, { pins: tpInt }) : null;
   // the lens mount's controller, the FCS unit's words and the detect pin, and the deferred-call triggers, on a board
   // that gives them (src/dev/lensssc.mjs, src/dev/dpc.mjs; passive until the lab connects a lens or a post writes)
-  const lensSsc = boardKnows('lens') ? new LensSsc(m, intc, bus, BOARD.lens) : null;
+  // On the bodies before the OM-1 the two words the lens open clears are the audio port's (E134 0x50203f3d, 0x50203f43:
+  // its +0x00 and +0x68, D), which takes the writes when it is built
+  const lensUnits = (units) => units.filter((u) => !(audio && u.base === BOARD.audio.port));
+  const lensSsc = boardKnows('lens') ? new LensSsc(m, intc, bus, { ...BOARD.lens, units: lensUnits(BOARD.lens.units) }) : null;
   // the shutter mechanism's unit and the strobe's control unit, on the boards that give them (src/dev/mec.mjs)
   const mecUnit = boardKnows('mec') ? new MecUnit(m, BOARD.mec) : null;
   const dpc = boardKnows('dpc') ? new DpcTriggers(m, intc, BOARD.dpc) : null;
@@ -275,7 +292,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   const sched = time !== null ? new Scheduler(lclock) : null;
   const timer = new Timer(m, lclock, intc, sched);
   // after the timer, so that the lab clock's sources keep their order (the RUN_TO_EVENT result's bits)
-  const audioPort = audio ? new AudioPort(m, lclock, intc, bus, BOARD.audio) : null;
+  const audioPort = audio ? new (BOARD.audio.kind === 'old' ? AudioPortOld : AudioPort)(m, lclock, intc, bus, BOARD.audio) : null;
   // the DML engine, on a board that gives it (src/dev/dml.mjs; passive until the firmware writes it), last of the lab
   // clock's sources for the same reason
   const dml = boardKnows('dml') ? new Dml(m, lclock, intc, bus, BOARD.dml) : null;
@@ -294,9 +311,11 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   const imgpipeold = pwrdom && boardKnows('imgpipeold') ? new ImgPipeOld(m, lclock, intc, bus, pwrdom, BOARD.imgpipeold) : null;
   // the A53's power domain and reset words, on a board that gives them (src/dev/ca53.mjs)
   const ca53 = boardKnows('ca53') ? new Ca53Power(m, BOARD.ca53) : null;
+  // the low-power function's words, on a board that gives them (src/dev/suspend.mjs; not mapped until connected)
+  const suspend = boardKnows('suspend') ? new SuspendUnits(m, { ...BOARD.suspend, ...(BOARD.gio_keys?.pins.some((p) => p.word === BOARD.suspend.pin) ? { pin: null } : {}) }) : null;
   // the image library's unit 11 at 0x9c400000, on a board that gives it (src/dev/imgpro11.mjs; passive until the firmware
   // writes it), after the pipeline block
-  const imgpro11 = boardKnows('imgpro11') ? new Imgpro11(m, lclock, intc, BOARD.imgpro11) : null;
+  const imgpro11 = boardKnows('imgpro11') ? new Imgpro11(m, lclock, intc, BOARD.imgpro11, 11, bus) : null;
   // unit 12 at 0x9c480000, the same model with its layout (src/dev/imgpro11.mjs S-IMGPRO12), after unit 11
   const imgpro12 = boardKnows('imgpro12') ? new Imgpro11(m, lclock, intc, BOARD.imgpro12, 12) : null;
   // the local tone correction unit at 0x9c500000, on a board that gives it (src/dev/imgsat.mjs; passive until the
@@ -312,11 +331,13 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   // the image engine's three channels at 0x9d000000, on a board that gives them (src/dev/dspeng.mjs; passive until the
   // firmware writes them), after the RAW codec
   const dspeng = boardKnows('dspeng') ? new DspEngine(m, lclock, intc, bus, BOARD.dspeng) : null;
+  // the phase AF's correlator at 0x9bf00000, on a board that gives it (src/dev/pfc.mjs; passive until the firmware writes it)
+  const pfc = boardKnows('pfc') ? new PhaseCorrelator(m, lclock, intc, bus, BOARD.pfc) : null;
   // the debug UART, on a board that gives it (src/dev/uart.mjs; no clock source: it takes a character at once)
   const uart = boardKnows('uart') ? new DebugUart(m, BOARD.uart) : null;
   // the C3D vector core at 0x9c200000, on a board that gives it (src/dev/c3d.mjs; passive until the firmware writes it)
   const c3d = boardKnows('c3d') ? new C3d(m, lclock, intc, bus, BOARD.c3d) : null;
-  const stub = new Stub(m);
+  const stub = boot === null ? new Stub(m) : new BootRegs(m, boot);
   // the E118 family's second timer unit, on a board that gives it (src/dev/timer2.mjs; passive until the firmware starts
   // a channel), before the A/D converter among the lab clock's sources; it reads clock 19's divider words from the stub as the CPU would
   const stubWord = (a) => { try { return stub.read(a, 4, true); } catch (e) { if (e === BUS) return null; throw e; } };
@@ -339,7 +360,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   // every set_irq(true) kicks the CPU (S.kick: the next instruction boundary looks, interp.mjs)
   intc.connect((requested) => { S.irqReq = requested; if (requested) S.kick = true; else S.irqWait = false; });
   // the second core (src/core/cores.mjs), which takes over the controller's request callbacks
-  const cores = coresOpt === null ? null : new Cores(m, intc, coresOpt);
+  const cores = coresOpt === null ? null : new Cores(m, intc, boot === null ? coresOpt : { ...coresOpt, own0: true });
   mem.ctx.core = cores === null ? null : () => cores.cur;
   // H-IRQSTUB (ISA spec 11.6): the pcs of the lab's own stub code ([lo, hi) ranges the lab gives with
   // setStubCode), where an admitted interrupt waits as for undefined flags (irq_wait) until the stub has left; null: none
@@ -361,7 +382,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
     return n;
   };
   const mtime = time === null ? null : new MachineTime(lclock, time, countInsns);
-  mem.ctx.io = mtime === null ? null : () => mtime.sync();
+  mem.ctx.io = mtime === null ? null : () => mtime.access();
   // A-COREWAKE: with the cores option, a request rising for an asleep core is the scheduler's event at that instant,
   // and another core's turn is sliced at the events as core 0's continue is
   const coreWake = mtime !== null && cores !== null ? new CoreWake() : null;
@@ -425,16 +446,22 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
     addRegion({ base, size, kind: K_RAM, off: allocWindow(size), name: 'om1.lab-scratch' });
   }
 
+  const persio = boot !== null && boot.sio ? new PerSio(m, lclock, intc, sched, boot.sio) : null;
+  const ca53lz4 = boot !== null && boot.unpack && ca53 && sched ? new Ca53Lz4(lclock, sched, ca53, bus, boot.unpack, boot.lz4Mutant ?? null) : null;
+  if (boot !== null) { stub.behind(mem.deviceRegions(0x80000000, 0xA0000000)); engine.unguarded = true; }
   const busViews = [];                         // the devices' views of the bus under --strict cache (Bus.seenBy)
   let gen = myGen;
   const live = () => { if (gen !== generation) throw gen === -1 ? new Aborted() : new Error('machine replaced by a newer createMachine()'); };
   let chain = null;                            // a paused continue (cont with a budget)
-  // A host error (Unported, a bug: anything but a CPU Fault) thrown inside cont/resume/step leaves the CPU in the middle
-  // of an instruction, a state the CPU model cannot resume from. The machine then refuses to run or be written
+  // A host error (Unported, a bug: anything but a CPU Fault) thrown inside cont/resume/step, or inside another core's
+  // turn the lab runs outside them (Cores.turn), leaves the CPU in the middle of an instruction or an event of the clock
+  // half done, a state the CPU model cannot resume from. The machine then refuses to run or be written
   // (HostStopped); reads stay allowed for the post-mortem (divergence reports read registers and device state).
   let failed = null;
   let timeKick = false;                         // the time option: a request raised at a slice's end, for the next
   const runnable = (what) => { if (failed !== null) throw new HostStopped(what, failed); };
+  const hostStop = (e) => { failed = e; mem.clearWatchHit(); };
+  if (cores !== null) { cores.runnable0 = runnable; cores.hostStop = hostStop; }
   const budgetOk = (b) => b === Infinity || (Number.isInteger(b) && b >= 1);
   const notPaused = (what) => { if (chain !== null) throw new Error(`${what}: a continue is paused (resume or abort it first)`); };
   // Every CPU fault writes its trap line (after any device line the faulting access wrote).
@@ -446,8 +473,8 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
     cores,
     devices: { intc, timer, engine, vsc, bus, stub, scpu, clock: lclock, ...(hdmiPort ? { hdmi: hdmiPort } : {}), ...(usbDev ? { usb: usbDev } : {}), ...(audioPort ? { audio: audioPort } : {}), ...(linkPins ? { linkpins: linkPins } : {}), ...(isPins ? { ispins: isPins } : {}), ...(gioKeys ? { gio_keys: gioKeys } : {}),
       ...(lensSsc ? { lens: lensSsc } : {}), ...(mecUnit ? { mec: mecUnit } : {}), ...(dpc ? { dpc } : {}), ...(dml ? { dml } : {}), ...(c3d ? { c3d, c3d_core: c3d.core } : {}), ...(pdt ? { pdt } : {}), ...(ems1 ? { ems1 } : {}),
-      ...(imgpro ? { imgpro } : {}), ...(imgpipe ? { imgpipe } : {}), ...(pwrdom ? { pwrdom } : {}), ...(ca53 ? { ca53 } : {}), ...(imgpipeold ? { imgpipeold } : {}), ...(imgpro11 ? { imgpro11 } : {}), ...(imgpro12 ? { imgpro12 } : {}), ...(imgsat ? { imgsat } : {}), ...(cic ? { cic } : {}), ...(snor ? { snor } : {}), ...(nand ? { nand } : {}), ...(dspeng ? { dspeng } : {}), ...(uart ? { uart } : {}), ...(vdec ? { vdec } : {}), ...(timer2 ? { timer2 } : {}), ...(adc ? { adc } : {}), ...(encoder ? { encoder } : {}),
-      ...(sched ? { sched } : {}), ...(mtime ? { time: mtime } : {}), ...(coreWake ? { corewake: coreWake } : {}) },
+      ...(imgpro ? { imgpro } : {}), ...(imgpipe ? { imgpipe } : {}), ...(pwrdom ? { pwrdom } : {}), ...(ca53 ? { ca53 } : {}), ...(suspend ? { suspend } : {}), ...(imgpipeold ? { imgpipeold } : {}), ...(imgpro11 ? { imgpro11 } : {}), ...(imgpro12 ? { imgpro12 } : {}), ...(imgsat ? { imgsat } : {}), ...(cic ? { cic } : {}), ...(snor ? { snor } : {}), ...(nand ? { nand } : {}), ...(dspeng ? { dspeng } : {}), ...(pfc ? { pfc } : {}), ...(uart ? { uart } : {}), ...(vdec ? { vdec } : {}), ...(timer2 ? { timer2 } : {}), ...(adc ? { adc } : {}), ...(encoder ? { encoder } : {}),
+      ...(persio ? { persio } : {}), ...(ca53lz4 ? { ca53lz4 } : {}), ...(sched ? { sched } : {}), ...(mtime ? { time: mtime } : {}), ...(coreWake ? { corewake: coreWake } : {}) },
     // the time option's state: {nsPerInsn, quantum, cores (the rule), retired (the instructions the machine counted
     // by the rule), ns (the lab time they took), slices, t (the lab time), events (the scheduler's events fired),
     // with the cores option wakes (the A-COREWAKE events fired) and per (each core's instructions in the lab's turns;
@@ -464,12 +491,16 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
       }
       return st;
     },
+    // the counted instructions and the lab time of timeState() as one text, for a caller that only compares them
+    timeMark() { live(); return mtime === null ? null : `${mtime.retired},${mtime.clock.t}`; },
     // H-LABWAIT (src/dev/sched.mjs MachineTime.hold): the lab's own wait code begins (true) or ends (false); its
     // instructions move no time. Returns the hold before the call; false (and nothing) without the time option.
     timeHold(on) { live(); if (maskWatch !== null) maskWatch.hold(on, S.insns); return mtime === null ? false : mtime.hold(on); },
     // the lab clock's next event (ns; CLOCK_NONE when none is due), null without the time option (src/lab/display.mjs
     // run_to_event)
     timeNext() { live(); return mtime === null ? null : lclock.next(); },
+    // whether core 0 at its pc would take the request it is presented now (a harness that has it asleep: bin/boot.mjs)
+    admitted() { live(); return S.irqReq && admits(intc.irqLevel(R[PC])); },
     getRegs() { live(); return getRegs(); },
     // 'p' / 'P' (registers 0..15 as cpu.mjs getRegs / setRegs, and the lab registers 16..19: HI, unit C,
     // unit D, unit V); null for a register the stub does not have.
@@ -617,12 +648,14 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
         }
       } catch (e) {
         inCont = false;
-        if (!(e instanceof Fault)) { chain.ms += clock() - t0; this._endChain(); failed = e; mem.clearWatchHit(); throw e; }
+        if (!(e instanceof Fault)) { chain.ms += clock() - t0; this._endChain(); hostStop(e); throw e; }
         lastStop = { kind: 'fault', code: e.code };
         trap(e);
       }
       inCont = false;
-      if (mtime !== null) { mtime.sync(); mtime.publish(); }
+      if (mtime !== null) {
+        try { mtime.sync(); mtime.publish(); } catch (e) { chain.ms += clock() - t0; this._endChain(); hostStop(e); throw e; }
+      }
       if (mem.WHIT !== null) { if (result === 'watch') lastWatch = mem.WHIT; mem.clearWatchHit(); }
       if (cores !== null && cores.rest !== null && cores.rest.kick0 === undefined) cores.hold(timeKick, visit);
       chain.ms += clock() - t0;
@@ -648,7 +681,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
       if (mtime !== null) mtime.begin();
       if (S.limit && S.insns + 1 > S.limit) lastStop = limitStop();
       else try { probeStep(); stepAny(); } catch (e) {          // (an instruction fetched from MMIO: interp.mjs)
-        if (!(e instanceof Fault)) { account(); failed = e; mem.clearWatchHit(); throw e; }
+        if (!(e instanceof Fault)) { account(); hostStop(e); throw e; }
         lastStop = { kind: 'fault', code: e.code };
         trap(e);
       }
@@ -656,7 +689,8 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
       // (Cores.late), is reported (watchHit), with no other effect (no S.kick)
       const hit = cores !== null && cores.late !== null ? cores.late : mem.WHIT;
       if (hit !== null) { if (lastStop.kind === 'break') { lastWatch = hit; lastStop = { kind: 'watch', code: 0 }; pendingDebug = true; if (cores !== null) cores.late = null; } mem.clearWatchHit(); }
-      if (mtime !== null) { mtime.sync(); mtime.publish(); }
+      // the instruction's time: no CPU access runs here, so whatever an event throws is a host error
+      if (mtime !== null) try { mtime.sync(); mtime.publish(); } catch (e) { account(); hostStop(e); throw e; }
       account();
     },
     // whether this is still the page's machine: a newer createMachine() or an abort ends it, and every call throws then
@@ -668,6 +702,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
       return out;
     },
     dbgWord(a) { live(); return mem.dbgWord(a); },      // the word there, or -1: read it by dbgRead
+    dbgByte(a) { live(); return mem.dbgByte(a); },      // the byte, the same way
     dbgWrite(a, bytes) { live(); runnable('dbgWrite'); notPaused('dbgWrite'); mem.dbgWrite(a, bytes); },
     failed() { return failed; },
     stderrTail(size = 600) { const t = stderrLines.join('\n').trim(); return t.slice(Math.max(0, t.length - size)); },
@@ -738,9 +773,10 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
     watchLogState() { const r = { kept: watchLog.length, dropped: watchDropped }; watchDropped = 0; return r; },
     // Snapshot at a stop (never while a continue is paused, never after a host error): guest memory and the memory
     // tables (mem.mjs), the CPU, the interpreter's window segments, every device (src/debug/snapshot.mjs), the ISC
-    // locks, the stderr lines and the stats. Breakpoints, watchpoints and trace hooks are debugger
-    // state and stay as they are; the decode cache is dropped at a restore. A restore also clears a host error that
-    // happened after the snapshot (the whole machine state comes back).
+    // locks, the stderr lines, the stats and what the strict mode watches (strict.mjs save; its findings stay).
+    // Breakpoints, watchpoints and trace hooks are debugger state and stay as they are; the decode cache is dropped at
+    // a restore. A restore also clears a host error that happened after the snapshot (the whole machine state comes
+    // back).
     snapshot() {
       live(); notPaused('snapshot');
       if (failed !== null) throw new HostStopped('snapshot', failed);
@@ -749,7 +785,8 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
       return { gen: myGen, mem: mem.memSnapshot(), R: R.slice(), S: cpuS, interp: interpState(),
         devices: snapshotDevices(this.devices, [m, ...Object.values(this.devices), ...busViews, rom], mem.buf),
         cores: cores !== null ? cores.snapshot() : null,
-        isc: isc.slice(), stderrLines: stderrLines.slice(), stderrBase, stats: { ...stats }, pendingDebug };
+        isc: isc.slice(), stderrLines: stderrLines.slice(), stderrBase, stats: { ...stats }, pendingDebug,
+        strict: strict?.save?.() ?? null };
     },
     restore(snap) {
       live(); notPaused('restore');
@@ -766,19 +803,21 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
       Object.assign(stats, snap.stats);
       pendingDebug = snap.pendingDebug;
       failed = null; lastStop = null; lastWatch = null; mem.clearWatchHit();
+      if (snap.strict !== null) strict.back(snap.strict);
       if (maskWatch !== null) maskWatch.forget();
     },
     snapshotBytes(snap) { return snap.mem.data.length + devicesBytes(snap.devices) + 4 * snap.R.length + (snap.cores ? 4 * snap.R.length : 0); },
     // The CPU's whole context at a stop, for a nested harness run there and back (src/debug/call.mjs at a debug stop):
     // every CPU word with the ones getRegs leaves out (the flags' undefined bits, the PSW hazard), the run loop's flags
     // but the interrupt request (the controller's line, which the nested run does not roll back), the interpreter's
-    // TB-start record, a pending debug stop and the last stop. Memory and devices are not in it.
+    // TB-start record, the strict mode's interrupt hold, a pending debug stop and the last stop. Memory and devices are
+    // not in it.
     cpuContext() {
       live(); notPaused('cpuContext');
       if (cores !== null && cores.cur !== 0) throw new Error('cpuContext: must be on core 0');
       const cpuS = {};
       for (const k of Object.keys(S)) if (k !== 'intc' && k !== 'irqReq') cpuS[k] = S[k];
-      return { gen: myGen, R: R.slice(), S: cpuS, interp: interpState(), pendingDebug, lastStop, lastWatch };
+      return { gen: myGen, R: R.slice(), S: cpuS, interp: interpState(), hold: hold?.save() ?? null, pendingDebug, lastStop, lastWatch };
     },
     setCpuContext(c) {
       live(); runnable('setCpuContext'); notPaused('setCpuContext');
@@ -787,6 +826,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
       R.set(c.R);
       for (const [k, v] of Object.entries(c.S)) S[k] = v;
       if (maskWatch !== null) maskWatch.regs(n, S.insns, R[PSW]);
+      if (hold !== null) hold.back(c.hold);
       setInterpState(c.interp);
       pendingDebug = c.pendingDebug; lastStop = c.lastStop; lastWatch = c.lastWatch;
     },

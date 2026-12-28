@@ -1,5 +1,6 @@
-// The lens on the mount, natively (models.mjs lens_native: E143, E146, E147, E144 and E148; the default, play.mjs lens_option:
-// env.lens 'stand-in', node's OM_EMU_LENS=stand-in, takes S-LENS instead; docs/hle-gaps/4.4.md 4.4.2, 4.4.3): the firmware's
+// The lens on the mount, natively (models.mjs lens_native: the default on E143, E146, E147, E144 and E148, play.mjs
+// lens_option, where env.lens 'stand-in', node's OM_EMU_LENS=stand-in, takes S-LENS instead; on E139, E134, E137, E142, E140
+// and E125 where 'native' asks for it, docs/model-survey.md finding 220; docs/hle-gaps/4.4.md 4.4.2, 4.4.3): the firmware's
 // lens tasks, its lens driver, its serial driver LENS_SSC and its interrupt run natively against the lens serial
 // controller (src/dev/lensssc.mjs) with the lens's microcontroller at the far end (S-LENSMCU, src/lab/lensmcu.mjs). The
 // driver's entry points, queue, flags and cache area are the body's, read by src/fw/facts.mjs lensDriver (fact
@@ -21,7 +22,7 @@
 //               erased on a camera that never saved it, the firmware's writes and erases kept for the
 //               session (since 2026-12-04: before, only reads were modelled and nothing wrote); the cache load then
 //               finds no lens cached (0x50125e24 checks the block's sum, X)
-//   H-RAILSTART (a body with fact rail_control: E144, E148) the task that switches the peripheral rails started, which
+//   H-RAILSTART (a body with fact rail_control: the E144 family's) the task that switches the peripheral rails started, which
 //               the lens's power-on asks there for its power, and S-PWRIC behind it (src/lab/rails.mjs)
 //   H-LENSON    TAKE_FUNC's lens request at the camera's start (0x502cd9c7..0x502cd9f2: to LENS_EXEC, word 2 the
 //               command 1, word 3 a 12-byte buffer), posted by the lab with no reply queue (word 0 is 0: LENS_MAIN
@@ -57,7 +58,11 @@ const LENS_CAMERA_ON = 1;
 // The E144 family's flash access reads with 0x100, 0x101 and 0x102 alike (one compare for each before the one read call,
 // D: docs/hle-gaps/4.4.md 4.4.21); the lens cache's load asks 0x101 there, the file system 0x102, fact storage's read
 const READS_E144 = [0x100, 0x101, 0x102];
-export const nandReads = (read) => (READS_E144.includes(read) ? READS_E144 : [read]);
+// and E125's with 0x101 and 0x103 (0x500acf9c and 0x500acfa2, one call 0x50038edd for both, whose second argument goes to
+// the part's driver, D; the same code on every body whose file system reads with 0x103, X, a scan); its lens cache's load
+// asks 0x101 (X)
+const READS_E125 = [0x101, 0x103];
+export const nandReads = (read) => [READS_E144, READS_E125].find((ops) => ops.includes(read)) ?? [read];
 const AREA_WRITE = 0x10108;            // the flash area driver's write (S-LENSNAND below)
 
 // The idle image's LLPSW released, its bit at the other level than the entry's polarity (E143's bit 0 reads as
@@ -82,6 +87,7 @@ export class NativeLens {
     this.llpsw = llpsw;
     this.mcu = new LensMcu(session.lens_model);
     this.mcu.stuck = session.opts.mutant === 'lens-stuck';
+    this.mcu.zeros = session.opts.mutant === 'lens-noopt';
     this.given = null;                   // the scene's focus distance the focus group was last put to
     this.ssc = null;
     this.area = null;                    // S-LENSNAND: the caches' area once the firmware writes or erases it

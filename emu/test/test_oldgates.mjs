@@ -56,7 +56,7 @@ export async function oldGatesSession() {
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
-  const { MODEL, MODEL_INFO } = await import('../src/fw/model.mjs'), B = BODIES[MODEL], native = !!MODEL_INFO.lens_native;
+  const { MODEL, MODEL_INFO } = await import('../src/fw/model.mjs'), B = BODIES[MODEL], native = MODEL_INFO.lens_native === true;
   if (!B) return { checks: 1, bad: [`${MODEL}: not a body of this test (${Object.keys(BODIES).join(', ')})`] };
   const picture = (r) => r.files?.length === 1 && /\.JPG$/.test(r.files[0][0]) && r.files[0][1] > 10000;
   const r = await run(B);

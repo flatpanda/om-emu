@@ -35,20 +35,23 @@
 //                   card the model's firmware formats,
 //                   saved FAT32 and empty), and bin/play.mjs --card-put on it (the file listed while the session runs
 //                   and on the card it saved; its refusals before the server starts)
-//   node emu/test/test_cardfs.mjs [--session]
+//   node emu/test/test_cardfs.mjs [--session]      (the units and bin/card.mjs's tests, or with --session that alone)
 import { SdCard, SECTOR, cardImage, cardFromImage, cardSectors } from '../src/lab/sdcard.mjs';
 import { openCardFs, cardDevice, cardPut, cardFile, withCardFiles, fatStamp, shortName, FIXED_STAMP, CardFsError } from '../src/lab/cardfs.mjs';
 import { Storage } from '../src/lab/storage.mjs';
 import { FirmwareError } from '../src/lab/hle.mjs';
-import { FatVolume } from '../refs/fat.mjs';
+import { FatVolume, mbrPartition } from '../refs/fat.mjs';
 import { ExfatVolume } from '../refs/exfat.mjs';
 import { openVolume } from '../refs/volume.mjs';
-import { buildFat32, buildExfat, cardQueries } from './test_storage.mjs';
+import { buildFat32, buildExfat, cardQueries, volumeType } from './test_storage.mjs';
+import { notRun } from './testrun.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { testCards } from '../checks/lib/cardenv.mjs';
 
+const AS_ROOT = 'run as root: directory permissions do not stop it';
 const ascii = (b, text) => Buffer.from(b.buffer, b.byteOffset, b.length).indexOf(text);
 const throwsLike = (fn, re) => { try { fn(); return false; } catch (e) { return re.test(e.message); } };
 const same = (a, b) => a && b && a.length === b.length && a.every((v, i) => v === b[i]);
@@ -102,6 +105,16 @@ function fatUnits(ok) {
   // refusals
   w.put('FILM.BIN', bytes(10, 4));
   const snap = f.disk.slice();
+  // the volume as a card of its own, its boot sector at sector 0 with boot code where an MBR's table would be: the
+  // writer and refs/volume.mjs both stay at sector 0; control: as the MBR's partition it is found by the table
+  const d0 = f.disk.slice(f.start * SECTOR), own = { disk: d0, read: (lba, n) => d0.slice(lba * SECTOR, (lba + n) * SECTOR) };
+  d0.fill(0x5a, 446, 510);
+  const ownPut = openCardFs(diskDevice(own)).put('OWN.BIN', a);
+  ok(mbrPartition(own.read(0, 1)) === null && mbrPartition(f.read(0, 1))?.start === f.start, `a FAT boot sector at sector 0 is no MBR: ${JSON.stringify(mbrPartition(own.read(0, 1)))}`);
+  let ov = null, why = '';
+  try { ov = openVolume(own.read); } catch (x) { why = x.message; }
+  ok(ov?.start === 0 && ov.find('DCIM')?.dir && ownPut.clusters === 2 && same(ov.data(ov.find('OWN.BIN')), a) && ov.check().length === 0,
+    `a card without a partition table: the writer's file read back through refs/volume.mjs: ${why || `sector ${ov?.start}, ${ov?.check()}`}`);
   // names Unicode's upper-casing turns into 8.3 ones (sharp s, the fi ligature, long s, dotless i): refused by put and
   // rm, not folded into STRASSE.TXT or FILM.BIN, and not found by the reader under them
   const folds = ['stra\u00dfe.txt', '\ufb01lm.bin', '\u017f.txt', '\u0131.txt'];
@@ -154,6 +167,16 @@ function fatUnits(ok) {
   control('a cluster marked in use that nothing takes', (g) => putFat(g, 500, 0x0fffffff), /1 cluster\(s\) in use in the FAT and taken by nothing \(the first 500\)/);
   control('FSInfo\'s free count off by one', (g) => { const at = (g.start + 1) * SECTOR + 488; g.disk[at] += 1; }, /FSInfo's free count/);
   control('the second FAT copy changed', (g) => { g.disk[g.fat + 544 * SECTOR + 4 * 300] = 7; }, /FAT copy 2 differs/);
+  // the BPB's second FAT active alone (mirroring off): the writer writes that one and the reader reads it, though the
+  // first is stale
+  const a2 = buildFat32(), a2b = a2.start * SECTOR + 40;
+  a2.disk[a2b] = 0x81;
+  for (let i = 0; i < 4; i++) a2.disk[a2.fat + 4 * 4 + i] = 0;       // the first FAT: the file's link gone
+  openCardFs(diskDevice(a2)).put('LOOKS.BIN', bytes(1200));
+  const av = new FatVolume(a2.read, a2.start);
+  ok(av.chain(4).join() === '4,5' && same(av.data(av.find('LOOKS.BIN')), bytes(1200)) && av.check().length === 0, `the active FAT read: ${av.chain(4)}; consistent: ${av.check()}`);
+  a2.disk[a2b] = 0x82;
+  ok(throwsLike(() => new FatVolume(a2.read, a2.start), /active FAT 2 \(mirroring off\) of 2 FATs/), 'an active FAT the volume does not have is refused');
   // a FAT16 volume refused
   const f16 = buildFat32();
   f16.disk[f16.start * SECTOR + 22] = 1;           // BPB_FATSz16 set: a FAT12 / FAT16 BPB
@@ -287,9 +310,9 @@ function headUnits(ok) {
   const three = `${albums(card)}, ${albums(new SdCard(), card)}`;
   // the file's directory at a cluster outside the volume: an error of the session's by the card's name, no bug's
   const part = [...card.data.keys()].find((lba) => ascii(card.data.get(lba), 'ALBM       ') >= 0), s = card.data.get(part), o = ascii(s, 'ALBM       '), keep = s.slice();
-  s[o + 21] = 0x0f;
+  s[o + 21] = 0x0f; card.data.set(part, s);
   const says = [[card], [new SdCard(), card]].map((c) => { try { return albums(...c); } catch (e) { return `${e instanceof FirmwareError} ${e.message}`; } });
-  s.set(keep);
+  card.data.set(part, keep);
   ok(says.every((m, k) => new RegExp(`^true S-PLAYSEQ: the short-movie albums' file ALBM/ALBUM\\.BIN of the card in slot ${k + 1} cannot be read: FAT: `).test(m)), `a damaged ALBM directory: ${JSON.stringify(says)}`);
   ok(three === '3, 3' && albums(card) === 3 && albums(new SdCard(), card) === 3, `an album file of three albums, in either slot: ${albums(card)}`);
 }
@@ -384,6 +407,12 @@ export function cardCliTests() {
       ['new', file, /exists \(--force/], ['ls', path.join(tmp, 'none.omsd'), /cannot read it \(ENOENT\)/], ['ls', local, /not an OMSD/], ['rm', file, 'DCIM', /is a directory/], ['get', file, 'DCIM', back, /is a directory/],
       // a LOCAL get cannot write: the reason on one line, no Node stack
       ['get', file, 'OM3MOD/DEBUG.TXT', path.join(tmp, 'none', 'x.bin'), /^card\.mjs: .*x\.bin: cannot write it \(ENOENT\)\n$/], ['get', file, 'OM3MOD/DEBUG.TXT', tmp, /^card\.mjs: .*: cannot write it \(EISDIR\)\n$/]];
+    // a path with '..', and a card whose root chain or whose file's chain is broken: one line, no Node stack
+    const chainCut = (name, c, to) => { const g = buildFat32(), k = new SdCard(), at = path.join(tmp, name); g.setFat(c, to);
+      for (let lba = 0; lba < 72048; lba++) { const s = g.disk.subarray(lba * SECTOR, (lba + 1) * SECTOR); if (s.some((b) => b)) k.data.set(lba, s.slice()); }
+      fs.writeFileSync(at, cardImage(k)); return at; };
+    refused.push(['ls', file, 'DCIM/..', /'\.' and '\.\.' are not taken in a path here\n$/], ['get', file, 'DCIM/../DCIM/X.JPG', back, /'\.' and '\.\.' are not taken in a path here\n$/],
+      ['ls', chainCut('root.omsd', 2, 0), 'DCIM', /the chain from cluster 2 reaches 0, outside 2\.\.\d+\n$/], ['get', chainCut('file.omsd', 4, 0x0ffffff7), 'Long Name.jpg', back, /the chain from cluster 4 reaches 268435447, outside 2\.\.\d+\n$/]);
     for (const [cmd, ...rest] of refused) {
       const re = rest.pop(), x = cardTool(cmd, ...rest);
       ok(x.status === 1 && /^card\.mjs: /.test(text(x)) && re.test(text(x)), `${cmd} ${rest.slice(1).join(' ')}: exit ${x.status}, ${text(x).trim()}`);
@@ -397,7 +426,7 @@ export function cardCliTests() {
       fs.chmodSync(ro, 0o755);
       ok(x.status === 1 && /^card\.mjs: .*card\.omsd: cannot save it \(EACCES\)\n$/.test(text(x)) && fs.readFileSync(rc).equals(was) && !fs.readdirSync(ro).some((f) => f.endsWith('.tmp')),
         `put on a card in a read-only directory: exit ${x.status}, ${text(x).trim().slice(0, 200)}`);
-    }
+    } else notRun('bin/card.mjs put on a card in a read-only directory', AS_ROOT);
     for (const args of [[], ['format', file], ['get', file], ['put', file, local, 'X.TXT', '--stamp', 'yesterday'], ['ls', file, '--bogus']]) {
       const x = cardTool(...args);
       ok(x.status === 2 && /^card\.mjs[ :]/.test(text(x)) && /usage: /.test(text(x)), `${args.join(' ') || '(nothing)'}: exit ${x.status}, ${text(x).trim().slice(0, 200)}`);
@@ -478,7 +507,8 @@ export async function cardfsSession() {
     const w = openCardFs(cardDevice(card));
     w.put(`${DIR}/${putName}`, pic);
     w.rm(`${DIR}/${picName}`);
-    const v1 = volOf(card);
+    const v1 = volOf(card), type = volumeType(card);
+    ok(v1.type === type, `${tag}: the firmware's volume is ${type}: ${v1.type}`);
     ok(v1.check().length === 0 && pictures(card).map((e) => e.name).join() === putName && same(v1.data(v1.find(`${DIR}/${putName}`)), pic), `${tag}: the writer's card reads back consistent (${v1.type}): ${v1.check()}`);
     const kept = cardImage(card);
     // 3. a file of the host's own put by the session hook at the player's first open (withCardFiles, as bin/play.mjs
@@ -529,9 +559,10 @@ export async function cardfsSession() {
   bad4.data.set(bv.start + bv.fsinfo, fi);
   const p4 = volOf(bad4).check();
   ok(p4.length > 0, `negative control: the picture's clusters left free are reported by the reader: ${p4.slice(0, 2).join('; ')}`);
-  // and the firmware does not take it as the good card: its S2 there stops the session (X on E143: REC_FILE's reply
-  // status 0xa0c, which S-RECREQ refuses; what the status means is not read) or writes over the picture, so the good
-  // card's intact files above are the firmware's use of the writer's FAT, not an allocator that ignores it
+  // and the firmware does not take it as the good card: its S2 there is refused (X on E143 and E147, control camapp 3)
+  // or writes over the picture, so the good card's intact files above are the firmware's use of the writer's FAT, not an
+  // allocator that ignores it. A session that stops shows neither (under camapp 1, not run here, S-RECREQ stopped it at
+  // REC_FILE's reply status 0xa0c)
   let stopped = null;
   pl = player(bad4);
   try {
@@ -542,11 +573,11 @@ export async function cardfsSession() {
   try { pl.close_session(); } catch { /* closed */ }
   const v5 = volOf(bad4), e5 = v5.find(`${DIR}/${putName}`), first = e5 ? bad4.read(v5.sectorOf(e5.cluster), v5.spc) : null;
   const overwritten = !first || !same(first, pic.subarray(0, first.length));
-  ok(stopped !== null || overwritten || refused !== null, `negative control: the firmware's S2 on that card stops, writes over the picture or is refused: ${stopped ? `stopped (${stopped.slice(0, 160)})` : overwritten ? 'overwritten' : refused ?? 'neither'}`);
+  ok(stopped === null && (overwritten || refused !== null), `negative control: the firmware's S2 on that card writes over the picture or is refused: ${stopped ? `stopped (${stopped.slice(0, 160)})` : overwritten ? 'overwritten' : refused ?? 'neither'}`);
   notes.push(`${MODEL}: the negative control's S2: ${stopped ? `stopped: ${stopped.slice(0, 200)}` : overwritten ? 'the picture written over' : refused ?? 'neither'}`);
   // exFAT negative control: the 64 GiB card with the put-back picture's clusters cleared in the allocation bitmap
-  // (a writer that did not mark them): the reader reports it, and the firmware's S2 stops or writes over the picture
-  if (r64 && volOf(cardFromImage(r64.kept)).type === 'exFAT') {
+  // (a writer that did not mark them): the reader reports it, and the firmware's S2 is refused or writes over the picture
+  if (r64 && volOf(cardFromImage(r64.kept)).type === 'exFAT') {   // (another type has failed in round)
     const bad64 = cardFromImage(r64.kept), bv64 = volOf(bad64), pe64 = bv64.find(`${DIR}/${r64.putName}`);
     const clusters64 = bv64.clustersOf(pe64), bmChain = bv64.chain(bv64.bitmapEntry.cluster), bpc64 = bv64.spc * SECTOR;
     for (const c of clusters64) {
@@ -574,8 +605,8 @@ export async function cardfsSession() {
         const want = r64.pic.subarray(idx * bpc64, Math.min((idx + 1) * bpc64, r64.pic.length));
         return !same(bad64.read(v64.sectorOf(c), v64.spc).subarray(0, want.length), want);
       });
-    } catch { overwritten64 = true; }
-    ok(stopped64 !== null || overwritten64 || refused64 !== null, `negative control (exFAT): the firmware's S2 on that card stops, writes over the picture or is refused: ${stopped64 ? `stopped (${stopped64.slice(0, 160)})` : overwritten64 ? 'overwritten' : refused64 ?? 'neither'}`);
+    } catch (e) { stopped64 ??= `the card cannot be read: ${e.message}`; }
+    ok(stopped64 === null && (overwritten64 || refused64 !== null), `negative control (exFAT): the firmware's S2 on that card writes over the picture or is refused: ${stopped64 ? `stopped (${stopped64.slice(0, 160)})` : overwritten64 ? 'overwritten' : refused64 ?? 'neither'}`);
     notes.push(`${MODEL}: the exFAT negative control's S2: ${stopped64 ? `stopped: ${stopped64.slice(0, 200)}` : overwritten64 ? 'the picture written over' : refused64 ?? 'neither'}`);
   }
   // 5. bin/card.mjs new: a blank card the model's firmware formats in a headless session, saved, its volume FAT32
@@ -590,7 +621,7 @@ export async function cardfsSession() {
     // blank card, and a malformed item as a usage error
     const local = path.join(tmp, 'looks.bin'), blank = path.join(tmp, 'blank.omsd'), PLAY = new URL('../bin/play.mjs', import.meta.url).pathname;
     fs.writeFileSync(local, host.subarray(0, 1632)); fs.writeFileSync(blank, cardImage(new SdCard()));
-    const play = (args, env = {}) => spawnSync(process.execPath, [PLAY, '--no-browser', '--nvram', 'off', '--out', path.join(tmp, 'refused'), ...args], { encoding: 'utf8', timeout: 120000, env: { ...process.env, OM_EMU_CARD: 'off', ...env } });
+    const play = (args, env = {}) => spawnSync(process.execPath, [PLAY, '--no-browser', '--nvram', 'off', '--out', path.join(tmp, 'refused'), ...args], { encoding: 'utf8', timeout: 120000, env: { ...testCards(), ...env } });
     const item = `OM3MOD/LOOKS.BIN=${local}`, noCard = play(['--card-put', item]), onBlank = play(['--card-put', item], { OM_EMU_CARD: blank }), malformed = play(['--card-put', 'OM3MOD/LOOKS.BIN'], { OM_EMU_CARD: file });
     ok(noCard.status === 1 && /^play\.mjs: --card-put needs the card kept in a file, OM_EMU_CARD=FILE/.test(noCard.stderr) && onBlank.status === 1 && /--card-put refused: .*the card is blank/.test(onBlank.stderr)
       && malformed.status === 2 && /--card-put OM3MOD\/LOOKS\.BIN: DOS\/PATH=LOCAL/.test(malformed.stderr) && !/play: http/.test(noCard.stdout + onBlank.stdout + malformed.stdout),
@@ -615,11 +646,13 @@ export async function cardfsSession() {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const u = cardfsUnits(), c = cardCliTests();
-  console.log(`card writer units: ${u.checks - u.bad.length}/${u.checks}; bin/card.mjs ${c.checks - c.bad.length}/${c.checks}`);
-  [...u.bad, ...c.bad].forEach((x) => console.log('  ', x));
-  let n = u.bad.length + c.bad.length;
-  if (process.argv.includes('--session')) {
+  let n = 0;
+  if (!process.argv.includes('--session')) {
+    const u = cardfsUnits(), c = cardCliTests();
+    console.log(`card writer units: ${u.checks - u.bad.length}/${u.checks}; bin/card.mjs ${c.checks - c.bad.length}/${c.checks}`);
+    [...u.bad, ...c.bad].forEach((x) => console.log('  ', x));
+    n = u.bad.length + c.bad.length;
+  } else {
     const r = await cardfsSession();
     console.log(`card writer in play: ${r.checks - r.bad.length}/${r.checks}`);
     r.notes.forEach((x) => console.log('   note:', x));

@@ -14,7 +14,7 @@
 // visits a translation-block executor's main loop would make, refusals a-e) was removed on 2026-12-14.
 import { Fault, CODEPG, RP, WP, PART, LOCK, LOCKS, WMEM, PAGES64, BUF_SIZE, table, MmioFetch, FETCH, codePhys, cb, setSmcHook, ld8, ld16, ld32, st8, st16, st32, WHIT } from './mem.mjs';
 import { assume, A_UNDEF } from './cpufaults.mjs';
-import { buildLoop, H, ZERO, WIN } from './wcore.mjs';
+import { buildLoop, H, ZERO, WIN, HASH_BY } from './wcore.mjs';
 import { R, S, D0, A0, SP, PC, PSW, MDR, savedRegs, LIR, LAR, FAULT, UNDEF, HAZ, Z, N, C, V, CC_USES, ccEval, cv, s8, s16, insnLength,
   step, CV, FG, PT } from './cpu.mjs';
 
@@ -37,7 +37,7 @@ export function setForceHelper(on) { if (FORCE_FB !== !!on) { FORCE_FB = !!on; f
 export function flushDecode() {
   if (!FILLED) return;                        // (a machine that never ran left every slot empty)
   FILLED = false;
-  ctag.fill(-1); ckind.fill(K.FB); cch0.fill(0); cver0.fill(0); cch1.fill(-1); SLOT.fill(0);
+  ctag.fill(-1); ckind.fill(K.FB); cch0.fill(0); cver0.fill(0); cch1.fill(-1); emptyLoop();
 }
 // The window segments shown so far (mutant 9), for a snapshot.
 export function interpState() { return { SEGS: [...SEGS] }; }
@@ -114,7 +114,7 @@ export function setWatch(pc) {
 // the default, and decode() records nothing.
 let LOCAL_PAGE = -1;
 const localSlots = [];
-export function setLocalPage(p) { LOCAL_PAGE = p; localSlots.length = 0; }
+export function setLocalPage(p) { LOCAL_PAGE = p; localSlots.length = 0; localLoop.length = 0; }
 // A core's list keeps its Set (bpSets), so that a switch (two at each core's turn) builds neither again: while bpList is
 // not null, BP is the Set of that list and is not to be changed (changeBreakpoints takes it from the list first).
 let bpList = null;
@@ -125,12 +125,12 @@ export function coreInterp() {
   return { bp: bpList, watch: WATCH, lookedPc: LOOKED_PC, lookedN: LOOKED_N, probe: PROBE_FN === null ? null : { fn: PROBE_FN, pc: P_PC, n: P_N } };
 }
 export function setCoreInterp(s) {
-  for (const b of BP) BPH[b & 0xffff] = 0;
+  if (bpList !== null) for (let k = 0; k < bpList.length; k++) BPH[bpList[k] & 0xffff] = 0; else for (const b of BP) BPH[b & 0xffff] = 0;
   if (WATCH !== -1) BPH[WATCH & 0xffff] = 0;
   let set = bpSets.get(s.bp);
   if (set === undefined) bpSets.set(s.bp, set = new Set(s.bp.map((pc) => pc | 0)));
   bpList = s.bp; BP = set;
-  for (const pc of BP) BPH[pc & 0xffff] = 1;
+  for (let k = 0; k < bpList.length; k++) BPH[bpList[k] & 0xffff] = 1;
   WATCH = s.watch;
   if (WATCH !== -1) BPH[WATCH & 0xffff] = 1;
   markProbes();
@@ -141,6 +141,7 @@ export function setCoreInterp(s) {
   }
   for (const i of localSlots) if ((ctag[i] >>> 16) === LOCAL_PAGE) dropSlot(i);
   localSlots.length = 0;
+  killSlots(localLoop);
 }
 // Transfer kind 1 or 2, or a lowered Bcc/BRA/Lcc, taken or not (one taken to its own next pc too); kind 3 (RTI, the
 // PSW writes) is K.FBM. Used by mutant 8's run-ahead and the tests' form tables.
@@ -174,7 +175,7 @@ export function resetInterp() {
   PROBE.clear(); PROBE_FN = null; P_PC = -1; P_N = -1;
   WATCH = -1; MUT = 0; ONE = false; SEGS = new Set([0x17]); FORCE_FB = false;
   MMIO = false; LOOKED_PC = -1; LOOKED_N = -1;
-  LOCAL_PAGE = -1; localSlots.length = 0; windowSlots.length = 0;
+  LOCAL_PAGE = -1; localSlots.length = 0; windowSlots.length = 0; localLoop.length = 0; windowLoop.length = 0;
   cacheMisses = 0;
   setSmcHook(invalidateChunk);
 }
@@ -190,18 +191,21 @@ export function windowRemapped(seg) {
   if (!(MUT === 6 || (MUT === 9 && back))) {
     for (const i of windowSlots) if ((ctag[i] & 0xF8000000) === (0xB8000000 | 0)) dropSlot(i);
     windowSlots.length = 0;
+    killSlots(windowLoop);
   }
   S.kick = true;
 }
 // Empty a slot. ctag -1 is also the int32 form of pc 0xFFFFFFFF (slot 0), so an empty slot also sets ckind to K.FB
 // and cch0/cver0 to 0/0 (which never matches chunkVer[0] >= 1).
 function dropSlot(i) {
-  ctag[i] = -1; ckind[i] = K.FB; cch0[i] = 0; cver0[i] = 0; cch1[i] = -1; SLOT[i << 3] = 0; SLOT[(i << 3) + 1] = 0;
+  ctag[i] = -1; ckind[i] = K.FB; cch0[i] = 0; cver0[i] = 0; cch1[i] = -1;
 }
 function invalidateChunk(o) {
   const ch = o >>> CHUNK;
   const v = chunkVer[ch];
   if (v === 0) return;
+  const list = chunkLoop.get(ch);
+  if (list !== undefined && list.length !== 0) killSlots(list);
   const nv = (v + 1) >>> 0;
   if (nv === 0) {
     flushDecode();
@@ -210,12 +214,12 @@ function invalidateChunk(o) {
   }
   chunkVer[ch] = nv;
 }
-export function cacheStats() {     // test aid: live slots and decode misses (version-based SMC keeps no per-chunk lists)
+export function cacheStats() {     // test aid: live slots and decode misses
   let live = 0;
   for (let i = 0; i < ctag.length; i++) {
     if (cver0[i] !== 0 && cver0[i] === chunkVer[cch0[i]] && (cch1[i] < 0 || cver1[i] === chunkVer[cch1[i]])) live++;
   }
-  return { live, chunks: 0, refs: 0, maxList: 0, misses: cacheMisses };
+  return { live, misses: cacheMisses };
 }
 
 let cacheMisses = 0, FILLED = false;                // FILLED: a decode since the slots were last emptied
@@ -408,25 +412,66 @@ function decode(pc, i) {
   fillSlot(i, pc, op, p, k, x, y, imm, len);
 }
 
-// ---- the WebAssembly loop (wcore.mjs): its slots, one per decode slot, and its instance
-const SLOT = table(Int32Array, 8 << CBITS), SLOT8 = new Uint8Array(SLOT.buffer, SLOT.byteOffset, SLOT.byteLength);
+// ---- the WebAssembly loop (wcore.mjs): its slots, their index, and its instance
+// The slots are given out one after the other as decode() meets new pcs, never the first (the loop starts from it) nor
+// the last (the loop looks at the one after a slot), and all emptied when they run out; a pc keeps its slot until then. LOOP_TAIL: the index's searches run past its end.
+const LOOP_BITS = 18, LOOP_TAIL = 4096;
+const SLOT = table(Int32Array, 4 << LOOP_BITS), SLOT8 = new Uint8Array(SLOT.buffer, SLOT.byteOffset, SLOT.byteLength);
+const HASH = table(Int32Array, 2 * ((2 << LOOP_BITS) + LOOP_TAIL));
+let slotTop = 1;
+// The slots to mark out of date together: by the 256-byte chunk of their bytes, those of the core's own page and of the
+// bus window (localSlots, windowSlots: the same for the decode cache)
+const chunkLoop = new Map(), localLoop = [], windowLoop = [];
+function killSlots(list) {
+  for (let k = 0; k < list.length; k++) SLOT[4 * list[k] + 1] = 0;
+  list.length = 0;
+}
+function emptyLoop() {
+  SLOT.fill(0, 0, 4 * slotTop); HASH.fill(0); slotTop = 1;
+  chunkLoop.clear(); localLoop.length = 0; windowLoop.length = 0;
+}
+// pc's entry in the index, or the free one that ends its search
+function hashOf(pc) {
+  let h = 2 * (Math.imul(pc, HASH_BY) >>> (31 - LOOP_BITS));
+  while (HASH[h + 1] !== 0 && HASH[h] !== pc) h += 2;
+  return h;
+}
+function inLoop(pc) { const a = HASH[hashOf(pc) + 1]; return a !== 0 && SLOT8[a - SLOT.byteOffset + 5] !== 0; }
+// the slot decode() fills for pc: its own, or the next one
+function takeSlot(pc) {
+  let h = hashOf(pc);
+  if (HASH[h + 1] !== 0) return (HASH[h + 1] - SLOT.byteOffset) >>> 4;
+  if (slotTop === (1 << LOOP_BITS) - 1 || h >= HASH.length - 4) { emptyLoop(); h = hashOf(pc); }
+  HASH[h] = pc; HASH[h + 1] = SLOT.byteOffset + 16 * slotTop;
+  return slotTop++;
+}
+// (again: the slot may be in the chunk's list still, put out by its other chunk's list, its page's or the window's)
+function chunkSlot(ch, s, again) {
+  let list = chunkLoop.get(ch);
+  if (list === undefined) chunkLoop.set(ch, list = []);
+  if (!again || !list.includes(s)) list.push(s);
+}
+// test aid (test_wcore.mjs): the slots given out, and how many the chunks' lists hold
+export function loopLists() { let listed = 0; for (const l of chunkLoop.values()) listed += l.length; return { slots: slotTop - 1, listed }; }
 const LISTS = table(Uint8Array, 512);                             // savedRegs of each mask: the count, then the registers' offsets
 for (let m = 0; m < 32; m++) { const r = savedRegs(m << 3); LISTS[m * 16] = r.length; r.forEach((n, j) => { LISTS[m * 16 + 1 + j] = n * 4; }); }
 const CCT = CC_USES.map((_, cc) => { let t = 0; for (let f = 0; f < 16; f++) if (ccEval(cc, f)) t |= 1 << f; return t; });
 let HELPERS = true;                                               // step()'s own forms in the loop too (setLoopHelpers)
 export function setLoopHelpers(on) { HELPERS = on; }
+const BASES = table(Int32Array, 3);
+BASES.set([R.byteOffset, RP.byteOffset, BPH.byteOffset]);
 const LOOP = new WebAssembly.Instance(new WebAssembly.Module(buildLoop({ R: R.byteOffset, RP: RP.byteOffset, WP: WP.byteOffset,
-  BPH: BPH.byteOffset, CODEPG: CODEPG.byteOffset, SLOTS: SLOT.byteOffset, LISTS: LISTS.byteOffset, PART: PART.byteOffset, LOCK: LOCK.byteOffset, LOCKS: LOCKS.byteOffset, bits: CBITS, shift: CSHIFT, pages: PAGES64 })), { e: { m: WMEM } }).exports.run;
+  BPH: BPH.byteOffset, CODEPG: CODEPG.byteOffset, SLOTS: SLOT.byteOffset, HASH: HASH.byteOffset, LISTS: LISTS.byteOffset, PART: PART.byteOffset, LOCK: LOCK.byteOffset, LOCKS: LOCKS.byteOffset, BASES: BASES.byteOffset, bits: LOOP_BITS + 1, pages: PAGES64 })), { e: { m: WMEM } }).exports.run;
 // An instruction in a PSW write window gets its slot too (the loop runs the window): step() fetches the same bytes next and
 // meets the same fault, so only a fetch from a device is its own.
 function slotOf(pc) {
   const i = slotIndex(pc);
-  if (ctag[i] === pc && cver0[i] === chunkVer[cch0[i]] && (cch1[i] < 0 || cver1[i] === chunkVer[cch1[i]])) return;
+  if (ctag[i] === pc && cver0[i] === chunkVer[cch0[i]] && (cch1[i] < 0 || cver1[i] === chunkVer[cch1[i]]) && inLoop(pc)) return;
   decode(pc, i);
   MMIO = false;
 }
 // test aid (test_wcore.mjs): the loop alone, for at most n instructions from R[PC], and the handler its first slot names
-export function loopAlone(n, ok = true) { const pc = R[PC]; slotOf(pc); return { ran: LOOP(n, ok ? 1 : 0), handler: SLOT8[(slotIndex(pc) << 5) + 4] }; }
+export function loopAlone(n, ok = true) { const pc = R[PC]; slotOf(pc); return { ran: LOOP(n, ok ? 1 : 0), handler: SLOT8[HASH[hashOf(pc) + 1] - SLOT.byteOffset + 4] }; }
 function fillSlot(i, pc, op, p, k, x, y, imm, len) {
   const D = (n) => 4 * (D0 + n), A = (n) => 4 * (A0 + n), sp = 4 * SP;
   let h = 0, rx = 0, ry = 0, v = imm, ex = 0;
@@ -494,10 +539,15 @@ function fillSlot(i, pc, op, p, k, x, y, imm, len) {
       f((p & 3) === 0 ? 'BITSET' : (p & 3) === 1 ? 'BITCLR' : 'BTST8', 0, ZERO); v = w === 2 ? cv(pc + 2, 2) & 0xffff : cv(pc + 2, 4); ex = cb(pc + 2 + w);
     } else if (op === 0xf8 && p >= 0xf4 && p <= 0xf7) { f('ST32', sp, A(d)); v = s8(cb(pc + 2)); }
   }
-  const o = i << 3, b = i << 5, a0 = chunkVer.byteOffset + 4 * cch0[i], one = cch1[i] < 0;
-  SLOT[o] = pc; SLOT8[b + 4] = h; SLOT8[b + 5] = len; SLOT8[b + 6] = rx; SLOT8[b + 7] = ry; SLOT[o + 2] = v;
-  SLOT[o + 3] = a0; SLOT[o + 4] = cver0[i];
-  SLOT[o + 5] = one ? a0 : chunkVer.byteOffset + 4 * cch1[i]; SLOT[o + 6] = one ? cver0[i] : cver1[i]; SLOT[o + 7] = ex;
+  const s = takeSlot(pc), o = 4 * s, two = cch1[i] >= 0;
+  if (SLOT[o + 1] === 0) {                                        // (else it is in the lists: a decode slot lost to another pc)
+    const local = LOCAL_PAGE >= 0 && (pc >>> 16) === LOCAL_PAGE, window = (pc & 0xF8000000) === (0xB8000000 | 0);
+    chunkSlot(cch0[i], s, two || local || window);
+    if (two) chunkSlot(cch1[i], s, true);
+    if (local) localLoop.push(s);
+    if (window) windowLoop.push(s);
+  }
+  SLOT[o] = pc; SLOT[o + 1] = h | len << 8 | rx << 16 | ry << 24; SLOT[o + 2] = v; SLOT[o + 3] = ex;
 }
 
 // mutant 8 (a later instruction of a TB may cross a page, so its second page is fetched when the TB
@@ -577,7 +627,7 @@ export function run(budget = Infinity, resumed = false, kick = false) {
         continue;
       }
       const i = slotIndex(pc);
-      if (ctag[i] !== pc || cver0[i] !== ver[cch0[i]] || (cch1[i] >= 0 && cver1[i] !== ver[cch1[i]])) {
+      if (ctag[i] !== pc || cver0[i] !== ver[cch0[i]] || (cch1[i] >= 0 && cver1[i] !== ver[cch1[i]]) || (loop !== null && !inLoop(pc))) {
         if (MUT === 8 && crossFault(pc)) { const f = new Fault(2, pc); f.done = true; R[FAULT] = 2; S.fault = f; return RUN_FAULT; }
         const fault0 = R[FAULT];
         try { decode(pc, i); } catch (e) {

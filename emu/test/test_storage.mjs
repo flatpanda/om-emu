@@ -61,17 +61,17 @@
 //                   and back in (S-MEDIA): the drive unmounted and the screen without the counts, then mounted again
 //                   by the firmware with the counts back
 //   storageSdxc     (firmware) blank 64 and 128 GiB SDXC cards on the body of OM_EMU_MODEL: formatted and mounted by
-//                   the firmware, read back independently whichever file system it chose (refs/volume.mjs) and
+//                   the firmware as exFAT, read back independently (refs/volume.mjs) and
 //                   consistent, S2's file found with its bytes, the remaining shots counted; where the body runs the
 //                   HLS media side, on a 64 GiB card Card Formatting from the menu (the volume formatted again with
 //                   the file system it had, consistent, the counts reset) and the card out and in (unmounted, then
-//                   mounted again without a format, the counts back); what the firmware chose (exFAT on E143,
-//                   docs/hle-gaps/4.8.md 4.8.6: the layout, the cluster size), the lab times and the counts are reported
+//                   mounted again without a format, the counts back); what the firmware chose (docs/hle-gaps/4.8.md
+//                   4.8.6: the layout, the cluster size), the lab times and the counts are reported
 //                   as notes
-//   storageHls      (firmware, --hls) the HLS media side alone on the body of OM_EMU_MODEL (the E118 family's and
-//                   the E144 family's: Format from Card Setup, then S2's picture on the formatted card; the card out,
-//                   the camera's no-card state, the card in, its count back, then S2's picture on it; E143's line:
-//                   Card Formatting, the card out and in)
+//   storageHls      (firmware, --hls) the HLS media side alone on the body of OM_EMU_MODEL (bin/test.mjs: E139 and
+//                   E140, which have no --session run; the E118 and E144 families' line: Format from Card Setup, then
+//                   S2's picture on the formatted card; the card out, the camera's no-card state, the card in, its
+//                   count back, then S2's picture on it; E143's line: Card Formatting, the card out and in)
 //   storageSlots    (firmware, --slot2) the second card slot on the body of OM_EMU_MODEL (card_fs.second_slot: E143,
 //                   E146; docs/hle-gaps/4.8.md 4.8.12): with one card the SD driver's detect, the drive status and the
 //                   media status give slot 2 empty, its port gets no command, S-CARD's media flags are 1 and 0, the
@@ -86,9 +86,10 @@
 //                   4.8.14, 4.8.20, 4.8.24, 4.8.28); on E143 under control camapp 3 the firmware's own media
 //                   manager does the same: one card, its menu camapp 1's, a blank card in and out; two cards mounted
 //                   by it, S2 on the second, the second out and in
-//   node emu/test/test_storage.mjs [--session] [--sdxc] [--hls] [--slot2]
+//   node emu/test/test_storage.mjs [--session] [--sdxc] [--hls] [--slot2]      (no part named: the units)
 import { SdCard, NO_RESPONSE, SECTOR, crc7, r2Words, cardImage, cardFromImage, cardSectors, memorySlot } from '../src/lab/sdcard.mjs';
 import { FatVolume, mbrPartition } from '../refs/fat.mjs';
+import { openCardFs } from '../src/lab/cardfs.mjs';
 import { ExfatVolume } from '../refs/exfat.mjs';
 import { openVolume } from '../refs/volume.mjs';
 import { jpegOfFrame } from '../src/lab/jpeg.mjs';
@@ -96,6 +97,7 @@ import { decodeJpeg } from '../refs/jpeg.mjs';
 import { readExif, jpegSegments } from '../refs/exif.mjs';
 import { recordOf, foldFile } from './test_exifold.mjs';
 import { MODELS } from '../src/fw/models.mjs';
+import { CamApp } from '../src/lab/camapp.mjs';
 import { FACTS } from '../src/fw/ports.mjs';
 import { screenTexts, rowsOf, bandColour, cursorOf, canvasOf, MenuWalk, TEXT_LAYER, CLEAR_COLOUR } from '../src/lab/menuwalk.mjs';
 
@@ -321,6 +323,30 @@ export function storageUnits() {
     const cf = m.card_fs;
     ok(cf && typeof cf.native === 'boolean' && (cf.native || (typeof cf.why === 'string' && cf.why.length > 0)), `${code}: card_fs ${JSON.stringify(cf)}, want native true, or false with its reason`);
   }
+  // the lab's records of the pictures (S-CARD): each card's own, the second's of the same number left alone by the
+  // first's erase, format and replaced file, and the reverse; a picture's view goes with its last record
+  const app = (drives) => {
+    const c = Object.create(CamApp.prototype), images = drives.map(([drive, number, release]) => ({ drive, folder: 100, number, release, file: { path: `${'CD'[drive]}:\\DCIM\\100OMSYS\\P101000${number}.JPG` } }));
+    return Object.assign(c, { log: [], images, play_list: [{ folder: 100, number: 1 }], play_cur: 0, views: new Map(images.map((im) => [im.release, {}])) });
+  };
+  const left = (c) => `${c.images.map((im) => `${im.drive}-${im.number}`).join(' ')} / ${[...c.views.keys()].join(' ')} / ${c.play_list.length}`, two = [[1, 1, 1], [0, 1, 2], [0, 2, 3]];
+  const results = [(c) => c.card_formatted(1), (c) => c.card_formatted(0), (c) => c.card_replaced('DCIM/100OMSYS/P1010001.jpg'), (c) => c.card_replaced('DCIM/100OMSYS/P1010009.JPG'),
+    (c) => { c.card_list = (drive) => (drive === 1 ? [] : [{ folder: 100, number: 2 }]); c.card_erased(1); }, (c) => { c.card_list = () => [{ folder: 100, number: 2 }]; c.card_erased(); }].map((f) => { const c = app(two); f(c); return left(c); });
+  ok(JSON.stringify(results) === JSON.stringify(['0-1 0-2 / 2 3 / 1', '1-1 / 1 / 0', '1-1 0-2 / 1 3 / 1', '1-1 0-1 0-2 / 1 2 3 / 1', '0-1 0-2 / 2 3 / 1', '1-1 0-2 / 1 3 / 0'])
+    && app(two).record_of({ folder: 100, number: 1 }).release === 2, `the records left on the two cards after a format, a replaced file and an erase all: ${JSON.stringify(results)}`);
+  const burst = app([[0, 1, 7], [0, 2, 7]]);
+  burst.drop_records((im) => im.number === 1);
+  ok(left(burst) === '0-2 / 7 / 1', `two pictures of one release, one erased: ${left(burst)}`);
+  // the play module's own erase (camapp 3), seen at the next picture: 1 is off the card and held a developed picture, 2
+  // is on it, 3 held none, 4 has the next picture's release; without the native module, or with the card out, nothing goes
+  const erased = (on_card, play_native = {}) => {
+    const c = app([[0, 1, 1], [0, 2, 2], [0, 3, 3], [0, 4, 4]]);
+    for (const r of [1, 2, 4]) c.views.set(r, { picture: [] });
+    Object.assign(c, { play_native, pictures: { on_card } }).drop_erased(4);
+    return left(c);
+  };
+  const seen = [erased((im) => im.number === 2), erased(() => null), erased(() => false, null)];
+  ok(JSON.stringify(seen) === JSON.stringify(['0-2 0-3 0-4 / 2 3 4 / 1', '0-1 0-2 0-3 0-4 / 1 2 3 4 / 1', '0-1 0-2 0-3 0-4 / 1 2 3 4 / 1']), `the records after an erase of the play module's own: ${JSON.stringify(seen)}`);
   // registers as the firmware reads them: CSD_STRUCTURE at word 3 bits 22..23, C_SIZE (word 1 >> 8) & 0x3fffff,
   // capacity (C_SIZE + 1) << 10 sectors (sdmem_format 0x508b338e)
   const card = new SdCard();
@@ -415,6 +441,31 @@ export function storageUnits() {
   ok(v.freeClusters() === v.clusters - 4 && v.fsInfo()?.next === 6, `free clusters by the FAT ${v.freeClusters()} of ${v.clusters}; FSInfo`);
   f.setFat(5, 4);
   ok(throwsLike(() => v.chain(4), /loops/), 'a looping chain is refused');
+  // a chain that leaves the volume: the long-named file's first link, then the root's own
+  const broken = (c, to) => { const g = buildFat32(); g.setFat(c, to); return new FatVolume(g.read, g.start); };
+  for (const to of [0, 1, v.clusters + 2, 0x0ffffff7]) {
+    const w = broken(4, to), re = new RegExp(`from cluster 4 reaches ${to}, outside 2\\.\\.${v.clusters + 1}`);
+    ok(throwsLike(() => w.chain(4), re) && throwsLike(() => w.data(w.find('Long Name.jpg')), re), `a link to ${to}: refused by chain() and data()`);
+    const r = broken(2, to), problems = r.check();
+    ok(throwsLike(() => r.list(), /from cluster 2 reaches/) && /^the root directory: its chain reaches/.test(problems[0]) && !problems.some((p) => /taken by nothing/.test(p)), `the root's link to ${to}: list() refuses, check() reports it, and no lost clusters: ${problems}`);
+  }
+  const last = buildFat32();
+  last.setFat(4, v.clusters + 1); last.setFat(v.clusters + 1, 0x0fffffff);
+  ok(new FatVolume(last.read, last.start).chain(4).join() === `4,${v.clusters + 1}`, 'control: a link to the last cluster is followed');
+  ok(v.chain(0).length === 0 && v.data({ name: 'EMPTY', size: 0, cluster: 1 }).length === 0, 'an empty file has no chain to read');
+  // '.' and '..' in a path (a '..' that names the root holds cluster 0)
+  for (const [what, vol2] of [['FAT32', new FatVolume(f.read, f.start)], ['exFAT', openVolume(buildExfat().read)]]) {
+    for (const p of ['DCIM/..', 'DCIM/../DCIM', './DCIM', 'DCIM\\.']) ok(throwsLike(() => vol2.find(p), /'\.' and '\.\.' are not taken in a path here/), `${what}: find('${p}') is refused`);
+  }
+  // a volume at sector 0, no partition table: boot code where an MBR's first entry would be is no partition
+  {
+    const g = buildFat32(), at0 = g.disk.slice(g.start * 512), read0 = (lba, n) => at0.slice(lba * 512, (lba + n) * 512);
+    at0.fill(0x4d, 446, 462);
+    const whole = openVolume(read0), w = openCardFs({ read: read0, write: () => {} });
+    ok(mbrPartition(read0(0, 1)) === null && whole.start === 0 && whole.find('Long Name.jpg')?.size === 700 && w.start === 0, 'a boot sector at 0 with its BPB: no partition, read and written from sector 0');
+    at0[0] = 0x33;                               // no jump: an MBR's own code, whose bytes 11..12 may read 512
+    ok(mbrPartition(read0(0, 1))?.start === 0x4d4d4d4d, 'control: without the jump byte it is a partition table');
+  }
   const ex = new Uint8Array(512); ex.set([...'EXFAT   '].map((ch) => ch.charCodeAt(0)), 3);
   ok(throwsLike(() => new FatVolume(() => ex, 0), /exFAT/), 'an exFAT volume is refused');
   ok(openVolume(f.read) instanceof FatVolume && openVolume(f.read).start === f.start, 'refs/volume.mjs reads the FAT32 card with refs/fat.mjs');
@@ -1088,6 +1139,9 @@ async function walkToFormat(s, press) {
   walk.to(FORMAT_GOALS);
   return walk.log;
 }
+// The file system the firmware gives a card (X, each body run: docs/hle-gaps/4.8.md 4.8.6, 4.8.7, 4.8.19): exFAT above
+// 32 GiB, else FAT32
+export const volumeType = (card) => (card.sectors > cardSectors(32) ? 'exFAT' : 'FAT32');
 export async function hlsFormat(card, tag, ok, bad, notes) {
   const { STORAGE: F } = await import('../src/lab/storage.mjs');
   if (F.hls.cab) return hlsFormatFamily(card, tag, ok, bad, notes);
@@ -1109,6 +1163,7 @@ export async function hlsFormat(card, tag, ok, bad, notes) {
     const s = pl.session, lab = s.lab;
     s.idle_slice(lab.lab_time() + 1500e6);
     const first = openVolume(read), fresh = first.freeClusters();
+    ok(first.type === volumeType(card), `${tag}: the insertion's volume is ${volumeType(card)}: ${first.type}`);
     notes.push(`${tag}: before the menu's format: ${layout(mbrPartition(read(0, 1)), first)}`);
     press(s, 's2'); s.idle_slice(lab.lab_time() + 1000e6);
     const vol0 = openVolume(read), shooting = lab.state();
@@ -1184,13 +1239,14 @@ export async function hlsOutIn(card, tag, ok, bad, notes) {
     let refused = false;
     try { pl.run_input({ type: 'card', action: 'remove' }); } catch (e) { refused = /out of the slot already/.test(e.message); }
     ok(refused, `${tag}: a second removal is refused`);
-    const logged = st.log.length, t0 = lab.lab_time();
+    const logged = st.log.length, t0 = lab.lab_time(), writes = card.writes;
     const back = pl.run_input({ type: 'card', action: 'insert' });
     s.idle_slice(lab.lab_time() + 500e6);
     ok(st.card.present && st.mounted && st.insertions === 1 && lab.sim.read(st.f.detect, 2)[0] === detect && media.mount_state(4) === 8, `${tag}: in: the firmware mounted the card again (${back?.card?.drive_status}, detect state ${lab.sim.read(st.f.detect, 2)[0]}, ${detect} at the start)`);
     ok(st.commands - cmds > 20 && card.log.some(([i]) => i === 2), `${tag}: in: sd_mount initialised the card again (${st.commands - cmds} SD commands, CMD2 among them)`);
-    const vol = openVolume(read);
-    ok(vol.boot.every((b, i) => b === boot[i]) && (vol.type !== 'exFAT' || vol.check().length === 0), `${tag}: in: the card's ${vol.type} volume as it was (its boot sector unchanged: no format)`);
+    // (a format writes the boot sector it had, the volume serial being constant, docs/hle-gaps/4.8.md 4.8.6: so the writes)
+    const vol = openVolume(read), wrote = card.writes - writes, formats = st.log.slice(logged).filter(([k]) => k === 'format').length;
+    ok(wrote === 0 && formats === 0 && vol.boot.every((b, i) => b === boot[i]) && (vol.type !== 'exFAT' || vol.check().length === 0), `${tag}: in: the card's ${vol.type} volume as it was, not formatted (${formats} formats, ${wrote} sectors written, its boot sector compared)`);
     notes.push(`${tag}: the card put back at ${(t0 / 1e9).toFixed(3)} s of lab time: ${st.log.slice(logged).filter(([k]) => ['mount', 'format', 'drive'].includes(k)).map(([k, d]) => `${k} ${d}`).join('; ') || 'no mount, format or drive entry in the storage log'}`);
     const shots2 = lab.call(SHOTS, { d0: 0 }, null, null, 2000000).d0 | 0;
     ok(shots2 === shots && box(s) === counts, `${tag}: in: the counts are back (${shots2} shots, ${shots} before; the screen's counts as before)`);
@@ -1250,6 +1306,7 @@ async function hlsFormatFamily(card, tag, ok, bad, notes) {
     const s = pl.session, lab = s.lab, media = s.camapp.media;
     familyStart(s, MODEL);
     const first = openVolume(read), fresh = first.freeClusters(), shots0 = lab.call(SHOTS, { d0: 0 }, null, null, 2000000).d0 | 0;
+    ok(first.type === volumeType(card), `${tag}: the insertion's volume is ${volumeType(card)}: ${first.type}`);
     familyPress(s, 's2'); s.idle_slice(lab.lab_time() + 1000e6);
     const vol0 = openVolume(read), shooting = lab.state();
     ok(vol0.find(FILE1) && vol0.freeClusters() < fresh && s.camapp.images.length === 1, `${tag}: before the format: the picture's file on the card, ${vol0.freeClusters()} of ${fresh} clusters free`);
@@ -1324,12 +1381,13 @@ async function hlsOutInFamily(card, tag, ok, bad, notes) {
     let refused = false;
     try { pl.run_input({ type: 'card', action: 'remove' }); } catch (e) { refused = /out of the slot already/.test(e.message); }
     ok(refused, `${tag}: a second removal is refused`);
-    const logged = st.log.length, t0 = lab.lab_time();
+    const logged = st.log.length, t0 = lab.lab_time(), writes = card.writes;
     const back = pl.run_input({ type: 'card', action: 'insert' });
     s.idle_slice(lab.lab_time() + 1500e6);
     ok(st.card.present && st.mounted && st.insertions === 1 && lab.sim.read(st.f.detect, 2)[0] === detect && media.mount_state(slot.kind) === media.f.mount.mounted, `${tag}: in: the firmware mounted the card again (${back?.card?.drive_status}, detect state ${lab.sim.read(st.f.detect, 2)[0]}, ${detect} at the start)`);
     ok(st.commands - cmds > 20 && card.log.some(([i]) => i === 2), `${tag}: in: sd_mount initialised the card again (${st.commands - cmds} SD commands, CMD2 among them)`);
-    ok(openVolume(read).boot.every((b, i) => b === boot[i]), `${tag}: in: the card's volume as it was (its boot sector unchanged: no format)`);
+    const wrote = card.writes - writes, formats = st.log.slice(logged).filter(([k]) => k === 'format').length;   // (as hlsOutIn: the boot sector alone does not show a format)
+    ok(wrote === 0 && formats === 0 && openVolume(read).boot.every((b, i) => b === boot[i]), `${tag}: in: the card's volume as it was, not formatted (${formats} formats, ${wrote} sectors written, its boot sector compared)`);
     const shots2 = lab.call(SHOTS, { d0: 0 }, null, null, 2000000).d0 | 0;
     // E132 blinks a LOG indicator at (61..120, 362..391) after the card comes back, 200 ms on in a 450 ms period (X, a
     // 50 ms trace over 3 s, the same with and without H-QUEUEBIND, docs/hle-gaps/4.6.md 4.6.20): the screen as before is
@@ -1347,8 +1405,8 @@ async function hlsOutInFamily(card, tag, ok, bad, notes) {
 }
 
 // The HLS media side alone (--hls): Card Formatting from the menu and the card out and in on a blank 8 GiB card each,
-// on the body of OM_EMU_MODEL whose card_fs runs it (bin/test.mjs runs it on the bodies whose --session it does not
-// run, and on the E118 family)
+// on the body of OM_EMU_MODEL whose card_fs runs it. --session runs the same two, so bin/test.mjs runs this on the bodies
+// alone whose --session it does not run (E139 and E140)
 export async function storageHls() {
   const bad = [], notes = [];
   let checks = 0;
@@ -1370,13 +1428,23 @@ function layout(p, v) {
   return `${part}; ${v.type} '${v.label.trim()}', ${v.spc * SECTOR / 1024} KiB clusters, ${v.clusters} of them, ${v.freeClusters()} free; ${geo}`;
 }
 
+// An SDXC card's volume: exFAT, and on 64 and 128 GiB the clusters the firmware's format gives (X: E143, 4.8.6; 64 GiB on
+// E146, E147, E148 and E139, 4.8.19)
+const EXFAT_CLUSTERS = { 64: 523008, 128: 1047296 };
+export function exfatLayout(card, gib, tag, ok) {
+  let v = null, why = '';
+  try { v = openVolume((lba, n) => card.read(lba, n)); } catch (e) { why = e.message; }
+  const want = EXFAT_CLUSTERS[gib];
+  ok(v?.type === 'exFAT' && (want === undefined || (v.spc === 256 && v.clusters === want)), `${tag}: the volume is exFAT${want ? `, ${want} clusters of 256 sectors` : ''}: ${v ? `${v.type}, ${v.clusters} of ${v.spc}` : why}`);
+}
+
 // (firmware) blank SDXC cards (64 and 128 GiB) in a player on the body of OM_EMU_MODEL (E143 by default; its card_fs
-// native). The firmware's code for a card above 32 GiB is not read; E143's format gives the card exFAT in an MBR
-// partition (X, docs/hle-gaps/4.8.md 4.8.6), and another body's may differ. So this checks only what holds whichever
-// file system the firmware picks (the insertion formats the blank card and mounts it, the volume reads back
-// independently through refs/volume.mjs and is consistent, S2's picture file is found with its bytes, the firmware
-// counts remaining shots from the card) and reports what it finds as notes: the insertion's lab times, the partition
-// and the file system's layout, the remaining shots and the movie time (803 shots and 5:25 on the 8 GiB
+// native). The firmware's code for a card above 32 GiB is not read; the format gives the card exFAT in an MBR
+// partition on E143, whose layout is checked (exfatLayout), and on each other body run (X, docs/hle-gaps/4.8.md 4.8.6).
+// This checks that type (volumeType) and what holds whichever file system the firmware picks (the insertion formats the blank card and mounts it, the volume
+// reads back independently through refs/volume.mjs and is consistent, S2's picture file is found with its bytes, the
+// firmware counts remaining shots from the card) and reports what it finds as notes: the insertion's lab times, the
+// partition and the file system's layout, the remaining shots and the movie time (803 shots and 5:25 on the 8 GiB
 // card, docs/hle-gaps/4.8.md 4.8.2; the shooting screen draws the query's answer, modelcheck's count probe)
 export async function storageSdxc(sizes = [64, 128], hlsSizes = [64]) {
   const bad = [], notes = [];
@@ -1402,7 +1470,9 @@ export async function storageSdxc(sizes = [64, 128], hlsSizes = [64]) {
       ok(st && st.mounted && st.formatted, `${tag}: the insertion formatted the blank card and mounted it: ${JSON.stringify(st && { mounted: st.mounted, formatted: st.formatted, drive_status: st.drive_status })}`);
       notes.push(`${tag}: the insertion: ${(st?.log ?? []).filter(([k]) => ['mount', 'format', 'drive'].includes(k)).map(([k, d]) => `${k} ${d}`).join('; ')}`);
       const vol = openVolume(read);
+      ok(vol.type === volumeType(card), `${tag}: the firmware's volume is ${volumeType(card)}: ${vol.type}`);
       notes.push(`${tag}: ${layout(mbrPartition(read(0, 1)), vol)}`);
+      if (MODEL === 'E143') exfatLayout(card, gib, tag, ok);
       ok(vol.start + vol.total <= card.sectors, `${tag}: the volume (${vol.total} sectors at ${vol.start}) fits the card's ${card.sectors}`);
       if (vol.type === 'exFAT') {
         const problems = vol.check();
@@ -1442,8 +1512,11 @@ export async function storageSdxc(sizes = [64, 128], hlsSizes = [64]) {
   if (STORAGE.hls) {
     for (const gib of hlsSizes) {
       const tag = `${MODEL} ${gib} GiB`;
-      await hlsFormat(new SdCard({ sectors: cardSectors(gib) }), tag, ok, bad, notes);
-      await hlsOutIn(new SdCard({ sectors: cardSectors(gib) }), tag, ok, bad, notes);
+      for (const run of [hlsFormat, hlsOutIn]) {
+        const card = new SdCard({ sectors: cardSectors(gib) });
+        await run(card, tag, ok, bad, notes);
+        if (MODEL === 'E143') exfatLayout(card, gib, `${tag}, ${run.name}`, ok);
+      }
     }
   }
   return { checks, bad, notes };
@@ -1595,7 +1668,8 @@ export async function storageSlots() {
     const f1 = has(cardA, 1);
     ok(s.storage.files.length === 1 && s.storage.files[0].path.startsWith(`${names.drive}:`) && f1 && f1.size === s.storage.files[0].size && s.camapp.card_images(0) === 1,
       `one card, the save slot back at slot 1: S2's file ${s.storage.files[0]?.path} on the card (${f1?.size} bytes, read independently), the firmware's image count ${s.camapp.card_images(0)}`);
-    // Dual Independent is refused (the second slot's own image settings are TAKE's, which the lab does not fill)
+    // Dual Independent with one card is refused (the application's card check refuses it, and what the release then
+    // does is not read: src/lab/camapp.mjs record_cards); with two each gets its JPEG (docs/hle-gaps/4.8.md 4.8.24)
     s.set(MODE, 2); idle(s, 300);
     let stop = null;
     try { shoot(s); } catch (e) { stop = e.message; }
@@ -1620,16 +1694,18 @@ export async function storageSlots() {
       `the menu with two cards against one: the movie Card Slot Settings row enabled, ${row?.pixels} pixels in ${J(row?.box)}${ON_LAB_MODEL ? ` (want ${SLOT_ROW.pixels} in ${J(SLOT_ROW.box)})` : ''}`);
     // the save slot picks the card
     s.set(SAVE, 1); idle(s, 300);
+    const other = cardB.writes;
     shoot(s);
-    const f2 = has(cardA, 2), second = st.files[0];
-    ok(st.files.length === 1 && second.path.startsWith(`${String.fromCharCode(names.drive.charCodeAt(0) + 1)}:`) && second.number === 2 && f2 && f2.size === second.size && has(cardA, 1) && !has(cardB, 1)
+    const f2 = has(cardA, 2), second = st.files[0], stray = cardB.writes - other;
+    ok(st.files.length === 1 && second.path.startsWith(`${String.fromCharCode(names.drive.charCodeAt(0) + 1)}:`) && second.number === 2 && f2 && f2.size === second.size && has(cardA, 1) && stray === 0 && vol(cardB) && !has(cardB, second.number)
       && cardA.writes > writes && s.camapp.card_images(1) === 2 && s.camapp.card_images(0) === 0,
-      `the save slot at slot 2: S2's file ${second?.path} is on the second card (${f2?.size} bytes beside its first picture, read independently) and not on the first; the image counts ${s.camapp.card_images(0)} and ${s.camapp.card_images(1)}`);
+      `the save slot at slot 2: S2's file ${second?.path} is on the second card (${f2?.size} bytes beside its first picture, read independently) and not on the first (${stray} sectors written); the image counts ${s.camapp.card_images(0)} and ${s.camapp.card_images(1)}`);
     s.set(SAVE, 0); idle(s, 300);
+    const other2 = cardA.writes;
     shoot(s);
-    const f1 = has(cardB, 1);
-    ok(st.files.length === 2 && st.files[1].path.startsWith(`${names.drive}:`) && f1 && f1.size === st.files[1].size && !has(cardA, 3) && s.camapp.card_images(0) === 1,
-      `the save slot at slot 1: S2's file ${st.files[1]?.path} is on the first card (${f1?.size} bytes) and the second card got none`);
+    const f1 = has(cardB, 1), stray2 = cardA.writes - other2;   // (the picture is number 1 here: a copy would replace the second card's own)
+    ok(st.files.length === 2 && st.files[1].path.startsWith(`${names.drive}:`) && f1 && f1.size === st.files[1].size && stray2 === 0 && s.camapp.card_images(0) === 1,
+      `the save slot at slot 1: S2's file ${st.files[1]?.path} is on the first card (${f1?.size} bytes) and the second card got none (${stray2} sectors written)`);
     // the second card out and in while the camera runs, then the first
     const out = pl.run_input({ type: 'card', action: 'remove', slot: 2 });
     idle(s, 1000);
@@ -1645,10 +1721,12 @@ export async function storageSlots() {
     idle(s, 1000);
     y = state(s);
     ok(empty(y, 0) && mounted(y, 1) && y.flags.join() === '0,1', `the first card out: slot 1 empty to the firmware (drive status ${hx(y.drive[0])}), the second still mounted: ${show(y)}`);
+    const wB = cardB.writes;
     pl.run_input({ type: 'card', action: 'insert' });
     idle(s, 1500);
     y = state(s);
-    ok(mounted(y, 0) && mounted(y, 1) && y.flags.join() === '1,1', `the first card in again: both mounted: ${show(y)}`);
+    ok(mounted(y, 0) && mounted(y, 1) && y.flags.join() === '1,1' && cardB.writes === wB && has(cardB, 1)?.size === f1?.size && s.camapp.card_images(0) === 1,
+      `the first card in again: both mounted, its picture still there (${has(cardB, 1)?.size} bytes, count ${s.camapp.card_images(0)}, ${cardB.writes - wB} sectors written): ${show(y)}`);
     let twice = null;
     try { pl.run_input({ type: 'card', action: 'insert', slot: 2 }); } catch (e) { twice = e.message; }
     ok(/in the slot already/.test(twice ?? ''), `a second insert into slot 2 is refused: ${twice}`);
@@ -1729,11 +1807,11 @@ export async function storageSlots() {
     // the arrow up with the second card out: the record controller names the first card alone (Media 0, Media2 none)
     pl.run_input({ type: 'card', action: 'remove', slot: 2 });
     idle(s, 1000);
-    const k1 = s.camapp.card_images(0);
+    const k1 = s.camapp.card_images(0), wA = cardA.writes;
     shoot(s);
     const nf = indep ? 9 : 5, f = st.files[nf - 1], e = f && vol(cardB)?.find(file(f.number));
-    ok(st.files.length === nf && f.path.startsWith(`${names0.drive}:`) && e?.size === f.size && s.camapp.card_images(0) === k1 + 1 && !vol(cardA)?.find(file(f.number + 1)),
-      `Dual Same with the arrow up, the second card out: S2's picture ${f?.path} on the first card alone (${e?.size} bytes), its count ${s.camapp.card_images(0)}`);
+    ok(st.files.length === nf && f.path.startsWith(`${names0.drive}:`) && e?.size === f.size && s.camapp.card_images(0) === k1 + 1 && cardA.writes === wA && vol(cardA) && !has(cardA, f.number),
+      `Dual Same with the arrow up, the second card out: S2's picture ${f?.path} on the first card alone (${e?.size} bytes; ${cardA.writes - wA} sectors written on the second), its count ${s.camapp.card_images(0)}`);
     s.set(MODE, 4); idle(s, 300);
     let stop = null;
     try { shoot(s); } catch (x) { stop = x.message; }
@@ -1770,7 +1848,7 @@ export async function storageSlots() {
       `Auto Switch from the menu (${title}): ${MODE} = ${s.lab.get(MODE)}, ${AUTO_ON} = ${armed}, the save slot at slot ${before + 1}${ON_LAB_MODEL ? `, the application's error factors of the slots ${J(factor)}` : ''}`);
     // (the switch sets the save slot and 1132 to the other slot and 1134 to 0, 0x5107dd31..0x5107dd4b, D)
     ok(s.lab.get(SAVE) === 1 && s.lab.get(AUTO_ON) === 0 && st.files.length === 1 && f.path.startsWith(`${String.fromCharCode(names.drive.charCodeAt(0) + 1)}:`) && e?.size === f.size && s.camapp.card_images(1) === k2 + 1
-      && cardF.writes === writes && !vol(cardF)?.find(file(1)) && (!ON_LAB_MODEL || seen.length > 0),
+      && cardF.writes === writes && !has(cardF, f.number) && (!ON_LAB_MODEL || seen.length > 0),
       `Auto Switch, the first card full: the application moves the save slot to slot ${s.lab.get(SAVE) + 1} (${AUTO_ON} now ${s.lab.get(AUTO_ON)})${ON_LAB_MODEL ? ` (validateAutoCardSwitch ran ${seen.length} time(s))` : ''}, S2's picture ${f?.path} on the second card (${e?.size} bytes), the full card not written (${cardF.writes - writes} sectors)`);
   } catch (e) { bad.push(`Auto Switch: ${e.message.slice(0, 500)}`); }
   try { pl?.close_session(); } catch { /* closed */ }
@@ -1806,12 +1884,13 @@ export async function storageSlots() {
     shoot(s);
     press(s, 'menu');
     for (const k of ['ok', 'down', 'ok', 'up', 'ok', 'up', 'ok']) press(s, k);
-    const media = s.camapp.media;
+    const media = s.camapp.media, records = s.camapp.images.length;
     for (let i = 0; i < 200 && media.formats === 0; i++) idle(s, 50);
     idle(s, 1000);
     const y = state(s), v = vol(c2);
     ok(media.formats === 1 && mounted(y, 1) && mounted(y, 0) && v && v.label.trim() !== '' && v.list().length === 0 && has(cardB, 1) && c2.writes > 0,
       `Card Formatting, the second card: formatted by the firmware's own request (media 1), '${v?.label.trim()}' ${v?.type} with an empty root, mounted; the first card keeps its picture: ${show(y)}`);
+    ok(records > 0 && s.camapp.images.length === records && s.camapp.images.every((im) => im.drive === 0), `Card Formatting, the second card: the lab's records of the first card's pictures stay (${s.camapp.images.length} of ${records})`);
     press(s, 'menu');
     pl.close_session();
     for (const c of [cardB, c2]) { c.state = 'idle'; c.selected = false; c.bus4 = false; }
@@ -1851,9 +1930,9 @@ export async function storageSlots() {
         ok(mounted(x, 0) && mounted(x, 1) && x.flags.join() === '1,1' && x.ports[1] > 0 && x.mount.join() === '8,8' && same.pixels === 0,
           `camapp 3, two cards: the media manager mounts the second card itself (${x.ports[1]} commands on its port), both flags 1; its menu is camapp 1's with two cards (${same.pixels} pixels differ): ${show(x)}`);
         // the second card out and in: the manager's own unmount and mount, with the sequence in its standby (101) and
-        // the save slot at slot 1. The removal of the card the save slot names stops under camapp 3, at the sequence
-        // parts' read of module 9's state (0x50c8a335, outside S-TAKEOVER's list), as the first slot's does
-        // (docs/hle-gaps/4.8.md 4.8.12, open). Before S2, not after it: the sequence parts hand a card switch's change on
+        // the save slot at slot 1. (The removal of the card the save slot names stopped under camapp 3 until the sequence
+        // parts' read of module 9's state, 0x50c8a335, joined CMP_MODULE9_READERS, docs/hle-gaps/4.3.md 4.3.10; the
+        // first slot's is test_nocard.mjs's.) Before S2, not after it: the sequence parts hand a card switch's change on
         // to the manager only in the phases 101, 102 and 103 (0x50c93ac7's test at 0x50c93b82..0x50c93ba7, D); in
         // 106, where S-TAKERDY's unanswered take-picture request leaves the sequence after S2, the phase's own case
         // (vt +5024, 0x50cc00d4) takes it and the manager neither unmounts nor mounts the card (X, docs/hle-gaps/4.1.md
@@ -1880,10 +1959,13 @@ export async function storageSlots() {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const u = storageUnits();
-  console.log(`card, FAT and exFAT reader units: ${u.checks - u.bad.length}/${u.checks}`);
-  u.bad.forEach((x) => console.log('  ', x));
-  let n = u.bad.length;
+  let n = 0;
+  if (!['--session', '--hls', '--slot2', '--sdxc'].some((x) => process.argv.includes(x))) {
+    const u = storageUnits();
+    console.log(`card, FAT and exFAT reader units: ${u.checks - u.bad.length}/${u.checks}`);
+    u.bad.forEach((x) => console.log('  ', x));
+    n = u.bad.length;
+  }
   if (process.argv.includes('--session')) {
     const s = await storageSession();
     console.log(`card and file system in play: ${s.checks - s.bad.length}/${s.checks}`);

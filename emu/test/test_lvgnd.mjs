@@ -7,23 +7,29 @@
 //                  orders give another picture; without the opt-in PLANC_UNOBSERVED, as before; IMG1 with the word,
 //                  format 0, another level, a pixel position and a short burst are refused; scaled, one pixel of
 //                  alpha 1 is refused
+//   lvgndScaled    the same plane through the scaler (A-IMGARGB-2, docs/hle-gaps/4.2.md 4.2.28): random pixels by two
+//                  different steps, 800 x 600 onto 640 x 480 and onto 1024 x 768, word for word the reference's; a figure
+//                  of one colour stays that colour inside; half-way between opaque white and a cleared pixel, over
+//                  black, a quarter of white; the last column and row repeat, with nothing read past them. Controls:
+//                  colours weighed by alpha give a half there; one step for both axes gives another picture; a burst
+//                  that ends before the last column is refused
 //   lvgndSession   (the process's model, E146 or E147) a play session over the moving scene, the function key assigned
 //                  to Live GND: with it on the player keeps publishing new frames, a dial changes the GND's mark at
 //                  the top left and nothing refuses, S-C3DDRAW and A-IMGARGB-1 are in the session's list and not before; the
 //                  plane shows START's two buffers in turn, and its line goes through the middle, turned as asked;
 //                  the key again takes the plane off (the GND stays set); S2 with the screen open takes
 //                  one picture (4.3.106). Control: without the opt-in the composite is refused and the published frame
-//                  stays. The same key and dial on the EVF, whose plane is scaled and
-//                  stays empty, S-C3DREQ
+//                  stays. The same key and dial on the EVF, whose plane is scaled (A-IMGARGB-2, listed too): its line on
+//                  the screen, IMG2 alone, goes through the middle at the angle asked for. Control: without that
+//                  assumption the composite is refused, RSZ_UNMODELLED
 //   lvgndAfterShot (the same) Live GND after a still, whose pipe used the plane's memory: the plane is transparent but
-//                  for the line and its marker (on the EVF throughout) and every frame is published, on the TFT and the
-//                  EVF. Control: the mutant c3d-uncleared leaves the picture's bytes in it: other pixels on the TFT, the
-//                  composite refused on the EVF
-//   node emu/test/test_lvgnd.mjs [--units] [--session] [--evf] [--shot]       (OM_EMU_MODEL=E146, E147 for the sessions)
+//                  for the line and its marker and every frame is published, on the TFT and the EVF. Control: the mutant
+//                  c3d-uncleared leaves the picture's bytes in it: other pixels
+//   node emu/test/test_lvgnd.mjs [--units] [--scaled] [--session] [--evf] [--shot]       (OM_EMU_MODEL=E146, E147 for the sessions)
 import { reference, PLANES } from '../refs/display.mjs';
 import { vscTables } from '../src/dev/vscregs.mjs';
 
-const h = (x) => '0x' + (x >>> 0).toString(16), A_ARGB = 2, ARGB = 0x1100;
+const h = (x) => '0x' + (x >>> 0).toString(16), A_ARGB = 2, A_SCALE = 0x400, ARGB = 0x1100;
 const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 const tester = (tag) => {
   const bad = [];
@@ -31,8 +37,9 @@ const tester = (tag) => {
   return { bad, ok: (cond, what) => { checks++; if (!cond) bad.push(`${tag}: ${what}`); }, get checks() { return checks; } };
 };
 
-export async function lvgndUnits() {
-  const t = tester('the drawn plane'), { ok } = t;
+// channel 2 of a bare machine as the TFT's open leaves it, IMG1 over all of a W x H window and IMG2 over a part of it:
+// {fresh(change): the composite and the reference's, at: a register's offset by name, drawing: IMG2's pixels, V, W, H ..}
+async function bench() {
   const { createMachine } = await import('../src/machine.mjs');
   const V = await import('../src/dev/vsc.mjs');
   const rom = (await import('../checks/lib/env.mjs')).loadImage();
@@ -45,7 +52,7 @@ export async function lvgndUnits() {
   const drawing = new Uint8Array(STRIDE * PH);
   for (let j = 0; j < PH; j++) for (let i = 0; i < PW; i++) drawing.set([(i + j) % 3 ? ALPHAS[(i + 5 * j) % 9] : rnd(), rnd(), rnd(), rnd()], STRIDE * j + 4 * i);
   const under = new Uint8Array(128 * H).map(rnd);
-  const fresh = ({ regs = {}, assume = A_ARGB, pixels = drawing } = {}) => {
+  const fresh = ({ regs = {}, assume = A_ARGB, pixels = drawing, size = W * H } = {}) => {
     const v = createMachine({ rom }).devices.vsc, bank = new Map(names.map(([, n]) => [n, null]));
     v.dset(V.chanDbg(C, V.CH.LINE_NS), 1000);
     const reg = (n, x) => { if (!at.has(n)) throw new Error(`no register ${n}`); v.write(C * V.CHAN_STRIDE + at.get(n), x, 4, false); bank.set(n, x >>> 0); };
@@ -59,14 +66,19 @@ export async function lvgndUnits() {
       IMG2PLANC: ARGB, IMG2RSZ1: 0, IMG2BC: 0x10F, ...regs };
     for (const [n, x] of Object.entries(all)) reg(n, x);
     v.bus.write(IMG1, under); v.bus.write(IMG2, pixels);
-    v.dbg[V.chanDbg(C, V.CH.ASSUME)] = assume;
+    v.dbg[V.chanDbg(C, V.CH.ASSUME)] = assume & 0xFF; v.dbg[V.chanDbg(C, V.CH.ASSUME2)] = assume >>> 8;
     const bell = (cmd) => { v.doorbell(0, cmd | C << 8, 4, false); return v.dget(V.D.LAST_RESULT); };
     bell(4); bell(2);
     const status = bell(3), hd = (i) => v.dget(V.D.HDR + 4 * i), errs = [];
     for (let k = 0; k < v.dget(V.D.ERR_TOTAL); k++) errs.push([v.dget(V.D.ERR_RING + 32 * k), v.dget(V.D.ERR_RING + 32 * k + 12) & 0xFFF]);
-    const ref = reference(C, bank, new Uint32Array(1536), new Uint8Array(1536), (a, n) => { const b = new Uint8Array(n); v.bus.read(a, b, 0, n); return b; }, PLANES, null, assume & A_ARGB ? ['A-IMGARGB-1'] : []);
-    return { status, errs, words: Array.from(v.out.subarray(0, W * H)), assumed: hd(14), counted: v.argbAssumed(), ref: Array.from(ref[2]), drawn: ref[3], skipped: [...ref[4].keys()] };
+    const ref = reference(C, bank, new Uint32Array(1536), new Uint8Array(1536), (a, n) => { const b = new Uint8Array(n); v.bus.read(a, b, 0, n); return b; }, PLANES, null, [...(assume & A_ARGB ? ['A-IMGARGB-1'] : []), ...(assume & A_SCALE ? ['A-IMGARGB-2'] : [])]);
+    return { status, errs, words: Array.from(v.out.subarray(0, size)), assumed: hd(14), counted: v.argbAssumed(), scaled: v.argbScaled(), ref: Array.from(ref[2]), drawn: ref[3], skipped: [...ref[4].keys()] };
   };
+  return { V, at, fresh, drawing, rnd, W, H, PW, PH, STRIDE, IMG2 };
+}
+
+export async function lvgndUnits() {
+  const t = tester('the drawn plane'), { ok } = t, { V, at, fresh, drawing, W, PW, PH, STRIDE, IMG2 } = await bench();
   const base = fresh({ regs: { DMAEN: 0x20 } });
   ok(base.status === 0 && !base.errs.length && same(base.words, base.ref) && base.assumed === 0 && base.counted === 0, `IMG1 alone: ${base.status}, ${JSON.stringify(base.errs)}, the reference ${same(base.words, base.ref)}, ASSUMED ${h(base.assumed)}`);
   const c = fresh(), differ = c.words.filter((x, k) => x !== base.words[k]).length;
@@ -102,6 +114,42 @@ export async function lvgndUnits() {
   return { checks: t.checks, bad: t.bad };
 }
 
+export async function lvgndScaled() {
+  const t = tester('the drawn plane scaled'), { ok } = t, { V, at, fresh, rnd, W, PH, STRIDE } = await bench();
+  const A2 = A_ARGB | A_SCALE, HALF = { IMG2RSZ1: 0x11, IMG2RSZ2: 0x800, IMG2RSZ4: 0x800 };
+  const off = (r) => r.words.filter((x, k) => x !== r.ref[k]).length, said = (r) => `${r.status}, ${JSON.stringify(r.errs)}, ${off(r)} pixels off the reference, ASSUMED ${h(r.assumed)}, scaled ${r.scaled}`;
+  // a figure of one colour on a cleared plane, over black: columns 4..7 of rows 2..5 opaque white
+  const figure = new Uint8Array(STRIDE * PH);
+  for (let j = 2; j < 6; j++) for (let i = 4; i < 8; i++) figure.fill(255, STRIDE * j + 4 * i, STRIDE * j + 4 * i + 4);
+  const f = fresh({ regs: { ...HALF, DMAEN: 0x10, BG: 0x808000 }, pixels: figure, assume: A2 }), pix = (i, j) => f.words[(3 + j) * W + 6 + i] & 0xFF;
+  ok(f.status === 0 && !f.errs.length && off(f) === 0 && same(f.drawn, ['IMG2']) && f.assumed === A2 && f.scaled === 1, `a white figure at twice its size: ${said(f)}`);
+  ok([8, 9, 13, 14].every((i) => pix(i, 6) === 255) && pix(6, 6) === 0 && pix(16, 6) === 0 && pix(8, 2) === 0, `inside ${[8, 9, 13, 14].map((i) => pix(i, 6))}, outside ${pix(6, 6)}, ${pix(16, 6)}, ${pix(8, 2)}`);
+  // half-way: alpha and colour 128, so 128 x 128 / 255; weighed by alpha the colour would be 255 there
+  const by = (colour) => Math.round(colour * 128 / 255);
+  ok([[7, 6], [15, 6], [8, 3], [8, 11]].every(([i, j]) => pix(i, j) === by(128)) && by(128) === 64 && by(255) === 128, `half-way to a cleared pixel: ${[[7, 6], [15, 6], [8, 3], [8, 11]].map(([i, j]) => pix(i, j))}, want 64, weighed by alpha 128`);
+  // transparent throughout: as without the opt-in, and not counted as shown
+  const clear = fresh({ regs: HALF, pixels: new Uint8Array(STRIDE * PH), assume: A2 });
+  ok(clear.status === 0 && !clear.errs.length && off(clear) === 0 && clear.scaled === 0 && clear.counted === 1 && clear.assumed === A_ARGB, `transparent: ${said(clear)}`);
+  // the sizes of the EVFs' planes, 800 x 600 at 3200 bytes a row, with a row past the last: random pixels, a blue
+  // first and a red last column, white below. A tap past column 799 would be the next row's blue, one past row 599 white
+  const SW = 800, SH = 600, big = new Uint8Array(4 * SW * (SH + 1)).map(rnd);
+  for (let j = 0; j < SH; j++) { big.set([255, 255, 0, 0], 4 * SW * j); big.set([255, 0, 0, 255], 4 * SW * (j + 1) - 4); }
+  for (let i = 0; i < SW; i++) big.set([255, 0, 255, 0], 4 * (SW * (SH - 1) + i));
+  big.fill(255, 4 * SW * SH);
+  const onto = (w, hh, sh, sv, over = {}) => fresh({ size: w * hh, pixels: big, assume: A2, regs: { DMAEN: 0x10, VIDEOAREA1: 40 << 16 | w, VIDEOAREA2: 4 << 16 | hh, SYNC2: 1000,
+    IMG2AREA1: 40 << 16 | w, IMG2AREA2: 4 << 16 | hh, IMG2DMALD: 25 << 3, IMG2DMABN: 25 << 3, IMG2RSZ1: 0x11, IMG2RSZ2: sh, IMG2RSZ4: sv, ...over } });
+  const RED = 0x00FF544C, GREEN = 0x00152B95;
+  const up = onto(1024, 768, 0xC80, 0xC80), last = [up.words[1024 * 400 + 1023], up.words[1024 * 767 + 500]];
+  ok(up.status === 0 && !up.errs.length && off(up) === 0 && up.scaled === 1 && last[0] === RED && last[1] === GREEN, `800 x 600 onto 1024 x 768: ${said(up)}, the last column ${h(last[0])}, the last row ${h(last[1])}`);
+  // the setters' own steps for a reduction, 0x1401 across and 0x13f8 down; control: one step for both
+  const down = onto(640, 480, 0x1401, 0x13F8), one = onto(640, 480, 0x1401, 0x1401);
+  ok(down.status === 0 && !down.errs.length && off(down) === 0, `800 x 600 onto 640 x 480: ${said(down)}`);
+  ok(off({ words: one.words, ref: down.ref }) > 1000, 'control: the step across taken for the one down gives the same picture');
+  const short = onto(1024, 768, 0xC80, 0xC80, { IMG2DMABN: 24 << 3 });
+  ok(short.errs.length === 1 && short.errs[0][0] === V.E.DMABN_SHORT && short.errs[0][1] === at.get('IMG2DMABN') && short.scaled === 0, `a burst short of the last column: ${JSON.stringify(short.errs)}`);
+  return { checks: t.checks, bad: t.bad };
+}
+
 // the function key Live GND is assigned to: the key's setting (E146's MODE_CUSTOM_SW_6, E147's MODE_CUSTOM_SW_3), the
 // body's value MODE_DIGITAL_GND, and the button
 const KEYS = { E146: [571, 2138, 'front1'], E147: [49, 2166, 'ael'] };
@@ -114,7 +162,7 @@ export async function lvgndSession(device = 'tft') {
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true, device }, env);
-  const CH = evf ? 1 : 2, at = (n) => vscTables(env.rom).chan.find(([, x]) => x === n)[0] / 4, LABELS = [evf ? 'S-C3DREQ' : 'S-C3DDRAW', 'A-IMGARGB-1'];
+  const CH = evf ? 1 : 2, at = (n) => vscTables(env.rom).chan.find(([, x]) => x === n)[0] / 4, LABELS = ['S-C3DDRAW', 'A-IMGARGB-1', ...(evf ? ['A-IMGARGB-2'] : [])];
   try {
     pl.open_session();
     const s = pl.session, lab = s.lab, [id, value, button] = KEYS[MODEL];
@@ -149,13 +197,33 @@ export async function lvgndSession(device = 'tft') {
     const on = publish(), onMark = mark();
     ok(on.fresh === 3 && !on.error && !same(onMark, offMark), `on: ${JSON.stringify(on)}, the mark ${same(onMark, offMark) ? 'missing' : 'shows'}`);
     // (E146's GUI sends the same UPDATE again about every 200 ms on the EVF, X)
-    ok(same(used(), LABELS) && c3d.undrawn.join() === (evf ? 'LIVE_GND' : '') && (evf ? c3d.pictures > 0 : c3d.pictures === 1), `on: in use ${used()}, not drawn ${c3d.undrawn}, ${c3d.pictures} pictures`);
+    ok(same(used(), LABELS) && !c3d.undrawn.length && !pl.stand_ins_in_use().includes('S-C3DREQ') && (evf ? c3d.pictures > 0 : c3d.pictures === 1), `on: in use ${used()}, not drawn ${c3d.undrawn}, ${c3d.pictures} pictures`);
     if (!evf) {
       const seen = [picture()];
       for (const [id, k] of [['main', 3], ['sub', 2]]) for (let i = 0; i < k; i++) { send({ type: 'dial', id, detents: 1 }); idle(100); seen.push(picture()); }
       ok(seen.every((p, i) => right(p) && (i === 0 || (p.buffer !== seen[i - 1].buffer && p.angle !== seen[i - 1].angle))) && new Set(seen.map((p) => p.buffer)).size === 2, `the line at each step: ${JSON.stringify(seen)}`);
       // the control: another angle's line, and the buffer not shown
       ok(!right({ ...seen[4], angle: seen[5].angle }) && !right({ ...seen[4], shown: false }), `control: ${JSON.stringify(seen[4])} as another angle`);
+    }
+    if (evf) {
+      // IMG2 alone on the screen, over the background: the line's row in the plane's window (E146's is not the screen's
+      // middle) at an eighth and seven eighths of its width
+      const line = () => {
+        lab.vsc.set_view(CH, 2);
+        try {
+          const c = lab.compose(device, false, false), { width } = c.header, { x0, y0, w, h: hh } = c.planes.IMG2, back = c.words[0] & 0xFF, p = lab.sim.read(c3d.last.param, 6), xs = [w >> 3, w - 1 - (w >> 3)];
+          const [l, r] = xs.map((x) => { let sum = 0, n = 0; for (let y = 0; y < hh; y++) { const v = Math.abs((c.words[(y0 + y) * width + x0 + x] & 0xFF) - back); sum += v * (y + 0.5); n += v; } return n ? sum / n : NaN; });
+          return { angle: p[2] | p[3] << 8, middle: (l + r) / 2 - hh / 2, fall: (r - l) * 600 / hh, across: (xs[1] - xs[0]) * 800 / w, errors: c.errors.length };
+        } finally { lab.vsc.set_view(CH, 0x3F); }
+      };
+      const good = (p) => !p.errors && Math.abs(p.middle) < 1.5 && Math.abs(p.fall - p.across * Math.tan(p.angle * Math.PI / 180)) < 2.5, seen = [line()];
+      for (let i = 0; i < 3; i++) { send({ type: 'dial', id: 'main', detents: 1 }); idle(400); seen.push(line()); }
+      ok(seen.every(good) && new Set(seen.map((p) => p.angle)).size === 4, `the line on the screen: ${JSON.stringify(seen)}`);
+      ok(!good({ ...seen[3], angle: seen[2].angle }), 'control: the line as another angle');
+      lab.assume('A-IMGARGB-2', false, [CH]);
+      const refused = publish();
+      ok(refused.fresh === 0 && /RSZ_UNMODELLED/.test(refused.error ?? ''), `control, without A-IMGARGB-2: ${JSON.stringify(refused)}`);
+      lab.assume('A-IMGARGB-2', true, [CH]);
     }
     send({ type: 'dial', id: 'main', detents: 3 });
     const turned = publish(), turnedMark = mark();
@@ -211,9 +279,9 @@ export async function lvgndAfterShot() {
       const base = (m[at('IMG2DMASADR')] << 4) >>> 0, stride = (m[at('IMG2DMALD')] >>> 3) * 128, plane = lab.sim.read(base, stride * 600);
       // the plane's bytes outside the drawing, whose line goes through (400, 300) turned as asked and whose marker is there
       const a = (([l, h]) => l | h << 8)(lab.sim.read(s.camapp.c3d.last.param + 2, 2)) * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a);
-      const drawing = (x, y) => device === 'tft' && (Math.abs((y + 0.5 - 300) * cos - (x + 0.5 - 400) * sin) < 2 || (Math.abs(x - 400) < 24 && Math.abs(y - 300) < 24));
+      const drawing = (x, y) => (Math.abs((y + 0.5 - 300) * cos - (x + 0.5 - 400) * sin) < 2 || (Math.abs(x - 400) < 24 && Math.abs(y - 300) < 24));
       const got = { files: s.camapp.images.length, on: (m[at('DMAEN')] & 0x10) !== 0, drawn: s.camapp.c3d.drawn, bytes: plane.reduce((n, x, i) => n + (x && !drawing((i % stride) >> 2, Math.floor(i / stride)) ? 1 : 0), 0), fresh: pl.frame_seq > seq, error: pl.frame_error?.slice(0, 160) ?? null };
-      ok(got.files === 1 && got.on && got.drawn > 0 === (device === 'tft') && (mutant ? got.bytes > 0 && got.fresh === (device === 'tft') : got.bytes === 0 && got.fresh && !got.error), `${name}: ${JSON.stringify(got)}`);
+      ok(got.files === 1 && got.on && got.drawn > 0 && got.fresh && !got.error && (mutant ? got.bytes > 0 : got.bytes === 0), `${name}: ${JSON.stringify(got)}`);
     } catch (e) { t.bad.push(`${MODEL} ${name}: ${e.stack.slice(0, 600)}`); }
     finally { try { pl.close_session(); } catch { /* the session stopped */ } }
   }
@@ -221,7 +289,8 @@ export async function lvgndAfterShot() {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const only = process.argv.slice(2), runs = [['--units', 'the plane the GPU draws', lvgndUnits], ['--session', 'Live GND in play', lvgndSession],
+  (await import('./testrun.mjs')).partNamed(process.argv.slice(2), ['--units', '--scaled', '--session', '--evf', '--shot']);
+  const only = process.argv.slice(2), runs = [['--units', 'the plane the GPU draws', lvgndUnits], ['--scaled', 'that plane scaled', lvgndScaled], ['--session', 'Live GND in play', lvgndSession],
     ['--evf', 'Live GND on the EVF', () => lvgndSession('evf')], ['--shot', 'Live GND after a still', lvgndAfterShot]];
   let bad = 0;
   for (const [flag, what, run] of runs) {

@@ -84,7 +84,7 @@
     <button class="tb hold-btn" id="holdmode" type="button" title="Latch a button down so you can turn a dial at the same time (or Shift+click / right-click any button; Esc releases)">Hold button</button>
     <span class="hold-status" id="holdstatus"></span>
     <div class="note mousenote" style="margin-left:auto">Mouse on the monitor = touch (TFT only). Shift+click or right-click holds a button.</div>
-    <div class="note touchnote">A finger on the monitor = touch (TFT only). Hold button, then a button: it stays down.</div></div>
+    <div class="note touchnote">A finger on the monitor = touch (TFT only). Draw a finger over a dial to turn it. Hold button, then a button: it stays down.</div></div>
 </div>
 
 <div class="status" id="status">
@@ -128,12 +128,12 @@
   start. Pressing the LLPSW firmware key (Firmware keys, 1.1.4 0x121c) detaches it, and REC then records nothing.</p>
   <div class="grid">
     <label><span>Live view</span><select id="sc-lv"><option value="0">off</option><option value="1">on</option></select><output></output></label>
-    <label><span>Scene</span><select id="sc-preset"><option value="static">static (park)</option><option value="moving">moving (rider, ball)</option><option value="chart">test chart</option><option value="race">race (two motorcycles)</option><option value="photo" disabled>your picture</option></select><output></output></label>
+    <label><span>Scene</span><select id="sc-preset"><option value="static">static (park)</option><option value="moving">moving (rider, ball)</option><option value="chart">test chart</option><option value="race">race (two motorcycles)</option><option value="grey">grey card</option><option value="window">bright window</option><option value="photo" disabled>your picture</option></select><output></output></label>
     <label><span>Your picture</span><button type="button" class="tb" id="sc-photo" title="A picture file of your own as the scene: any image this browser shows">Choose a file…</button><output></output></label>
     <input type="file" id="sc-photofile" accept="image/*" hidden>
     <div class="lensinfo" id="sc-photonote" role="status"></div>
     <h4>Add a subject</h4>
-    <label><span>Subject</span><select id="sc-sub"><option value="car">racing car</option><option value="airplane">airliner</option><option value="train">locomotive</option><option value="bird">bird</option><option value="dog" selected>dog</option><option value="cat">cat</option><option value="person">person</option></select><output></output></label>
+    <label title="A person looks at the camera and has a face for it to find: with Face &amp; Eye Priority on the OM-1, with the subject Human on the OM-1 Mark II and the OM-3"><span>Subject</span><select id="sc-sub"><option value="car">racing car</option><option value="airplane">airliner</option><option value="train">locomotive</option><option value="bird">bird</option><option value="dog" selected>dog</option><option value="cat">cat</option><option value="person">person (face)</option></select><output></output></label>
     <label><span>Distance</span><input id="sc-subm" type="range" min="-1" max="100" step="1" value="-1"><output></output></label>
     <label><span>Place across</span><input id="sc-subx" type="range" min="0" max="1" step="0.01" value="0.25"><output></output></label>
     <label><span>Place down</span><input id="sc-suby" type="range" min="0" max="1" step="0.01" value="0.7"><output></output></label>
@@ -158,6 +158,8 @@
     <label><span>ISO</span><select id="sc-iso"></select><output></output></label>
     <label><span>Compensation</span><input id="sc-comp" type="range" min="-3" max="3" step="0.3" value="0"><output></output></label>
     <label title="What the camera's light meter reads: the brightness set above, wherever it points, or the picture in the frame, by the camera's metering mode"><span>Metering</span><select id="sc-meter"><option value="ev">by brightness</option><option value="frame">by the picture</option></select><output></output></label>
+    <label title="The grain of the sensor, stronger at a high ISO. Off: a clean picture, to compare with"><span>Sensor noise</span><select id="sc-noise"><option value="on">on</option><option value="off">off</option></select><output></output></label>
+    <label id="sc-hotbox" title="Pixels of the sensor that shine by themselves in a long exposure, for the camera's Noise Reduction to take out. They are in the pictures, not in the live view" hidden><span>Hot pixels</span><select id="sc-hot"><option value="off">off</option><option value="on">on</option></select><output></output></label>
     <h4>Flash</h4>
     <label><span>On the shoe</span><select id="fl-mode" title="An invented flash on the hot shoe (S-SHOEFLASH; E143, E146, E147), in the mode of its own switch. Its light is in the pictures, not in the live view (A-FLASHLIGHT)"><option value="">none</option><option value="ttl">TTL</option><option value="manual">manual</option><option value="auto">auto</option><option value="fp-ttl">TTL, super FP</option><option value="fp-manual">manual, super FP</option></select><output></output></label>
     <h4>Sound input</h4>
@@ -193,7 +195,7 @@
     <span class="note" id="start-state" role="status"></span></div>
   <div class="row"><span class="lbl">HDMI</span>
     <button class="tb" id="hdmi-plug" disabled>Plug in</button><button class="tb" id="hdmi-unplug" disabled>Unplug</button>
-    <select id="hdmi-sink" style="width:auto" aria-label="the display to plug in" title="The display Plug in connects; the camera picks its HDMI output by it" disabled><option value="1080p60">Full HD display, 60 Hz</option><option value="1080p50">Full HD display, 50 Hz</option><option value="720p60">HD display, 720p</option><option value="480p60">Old TV, 480p</option><option value="dvi">DVI monitor, no sound</option></select>
+    <select id="hdmi-sink" style="width:auto" aria-label="the display to plug in" title="The display Plug in connects; the camera picks its HDMI output by it. The interlaced TV needs the scene's live view off. A display the camera cannot read gives no picture: the camera keeps asking it or, on the OM-3, shows No Connection, where MENU switches the camera off" disabled><option value="1080p60">Full HD display, 60 Hz</option><option value="1080p50">Full HD display, 50 Hz</option><option value="720p60">HD display, 720p</option><option value="480p60">Old TV, 480p</option><option value="dvi">DVI monitor, no sound</option><option value="1080i60">Interlaced TV, 1080i (no picture here)</option><option value="noddc">Display the camera cannot read</option></select>
     <span class="note" id="hdmi-state"></span></div>
   <div class="hdmiview" id="hdmi-view" hidden>
     <div class="bar"><button class="tb" id="hdmi-save">Save HDMI picture</button><button class="tb" id="hdmi-full" aria-pressed="false" title="The picture pixel for pixel, to scroll, or fitted to the page">Full size</button>
@@ -204,6 +206,9 @@
   <div class="row"><span class="lbl">USB</span>
     <button class="tb" id="usb-plug" disabled>Plug in</button><button class="tb" id="usb-unplug" disabled>Unplug</button>
     <span class="note" id="usb-state"></span></div>
+  <div class="row" id="battery-row" hidden><span class="lbl">Battery</span>
+    <label class="note" title="The battery's level from now on: the camera finds it at its next check"><input type="range" id="battery-level" min="0" max="100" step="1" value="100" aria-label="battery level" disabled> <output id="battery-percent"></output></label>
+    <span class="note" id="battery-state"></span></div>
   <div class="row"><span class="lbl">Card</span>
     <button class="tb" id="card-remove" disabled>Take out</button><button class="tb" id="card-insert" disabled>Put in</button>
     <button class="tb" id="card-read">Read the card</button>
@@ -279,8 +284,8 @@ const ui = createPlayerUI({
   },
   getModel: () => MODEL,
   hdmiHow: 'turn it on in the start options above, or start the play server with --hdmi on (E143, E146, E147)',
-  usbHow: 'turn the USB host on in the start options above, or start the play server with --usb host, for the USB select screen (E143, E146, E147)',
-  sessionHow: 'These are fixed when the play server starts: --hdmi on, --usb host, --rotate off, --sleep on, --nvram off|FILE, --card off|FILE, and OM_EMU_LENS=stand-in, OM_EMU_NVRAM=off|FILE and OM_EMU_CARD=FILE in its environment (emu/README.md "Run"; by default the settings are kept in ~/.om-emu/nvram-<model>.json and the card in ~/.om-emu/card-<model>.omsd).',
+  usbHow: 'choose a computer or a charger behind the cable in the start options above, or start the play server with --usb host or --usb charger (E143, E146, E147)',
+  sessionHow: 'These are fixed when the play server starts: --hdmi on, --usb host|charger, --battery PERCENT, --rotate off, --sleep on, --nvram off|FILE, --card off|FILE, and OM_EMU_LENS=stand-in, OM_EMU_NVRAM=off|FILE and OM_EMU_CARD=FILE in its environment (emu/README.md "Run"; by default the settings are kept in ~/.om-emu/nvram-<model>.json and the card in ~/.om-emu/card-<model>.omsd).',
   cardApi: (p) => fetch(p, { headers: H }),
   async drawCardImage(r, canvas) {
     const bm = await createImageBitmap(await r.blob());
@@ -369,9 +374,13 @@ function showStart(d) {
   START = d;
   const off = (o) => (d.refused ?? o.refused) !== null, tip = (o) => esc(d.refused ?? o.refused ?? o.help), dis = (o) => (off(o) ? ' disabled' : '');
   const box = (o, text) => `<label class="tb" title="${tip(o)}"><input type="checkbox" data-start="${o.key}"${o.value ? ' checked' : ''}${dis(o)}> ${esc(text)}</label>`;
-  $('start-opts').innerHTML = d.options.map((o) => (o.kind === 'switch' ? box(o, o.label)
+  const one = (o) => (o.kind === 'switch' ? box(o, o.label)
+    : o.kind === 'choice' ? `<label class="tb" title="${tip(o)}">${esc(o.label)} <select data-start="${o.key}"${dis(o)}>${o.choices.map(([v, t]) => `<option value="${esc(v)}"${v === o.value ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`
     : o.kind === 'size' ? `<label class="tb" title="${tip(o)}">${esc(o.label)} <select data-start="${o.key}"${dis(o)}>${o.choices.map((n) => `<option value="${n ?? ''}"${n === o.value ? ' selected' : ''}>${n === null ? 'as kept (new: 8 GiB)' : `${n} GiB`}</option>`).join('')}</select></label>`
-      : `${o.value ? box(o, `Patched (${o.value})`) : ''}<label class="tb" title="${tip(o)}">${esc(o.label)} <input type="file" accept=".json,application/json" data-start-file="${o.key}"${dis(o)}></label>`)).join('');
+      : `${o.value ? box(o, `Patched (${o.value})`) : ''}<label class="tb" title="${tip(o)}">${esc(o.label)} <input type="file" accept=".json,application/json" data-start-file="${o.key}"${dis(o)}></label>`);
+  const more = d.options.filter((o) => o.more);          // (open where one of them is on)
+  $('start-opts').innerHTML = d.options.filter((o) => !o.more).map(one).join('')
+    + (more.length ? `<details class="more" id="start-more"${more.some((o) => o.value) ? ' open' : ''}><summary>More of the camera's own code</summary><div class="opts">${more.map(one).join('')}</div></details>` : '');
   $('start-opts').onchange = () => { $('start-go').disabled = !startChanged().length; };
   // (the patch's input is cleared as its dialog opens: a file edited since and chosen again is read again)
   $('start-opts').onclick = (e) => { if (e.target.dataset.startFile) { e.target.value = ''; $('start-opts').onchange(); } };
@@ -385,7 +394,7 @@ function startChanged() {
     const el = at(`[data-start="${o.key}"]`), file = at(`[data-start-file="${o.key}"]`)?.files[0];
     if (file) return [[o.key, file]];
     if (!el) return [];
-    const v = o.kind === 'switch' ? el.checked : o.kind === 'size' ? (el.value === '' ? null : Number(el.value)) : el.checked ? o.value : null;
+    const v = o.kind === 'switch' ? el.checked : o.kind === 'choice' ? el.value : o.kind === 'size' ? (el.value === '' ? null : Number(el.value)) : el.checked ? o.value : null;
     return v === o.value ? [] : [[o.key, v]];
   });
 }

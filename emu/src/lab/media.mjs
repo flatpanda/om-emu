@@ -69,8 +69,9 @@
 //              carries a closure (+28: the closure, its +12 the argument, +16 the function, vt[0] its call), whose
 //              function posts the result callback (CBC 16, kind 72 for a format) and ends the media lock (D). The
 //              event goes to the camera base's queue natively and stays there, as every event to the camera base
-//              does in the lab; after the step S-MDAEND runs the DCF numbering mount (storage.mjs: the next file
-//              number, I as S-MDACTRL's) and then the closure through its own vt[0], natively. That the camera base
+//              does in the lab; after the step S-MDAEND runs the DCF numbering mount of the card the start's media
+//              names (storage.mjs: the next file number, I as S-MDACTRL's; the second slot's with its state and media
+//              status) and then the closure through its own vt[0], natively. That the camera base
 //              calls the closure once its request is done is I (its handler passes the closure on with a request
 //              of its own, not read, ?); an event without a closure function (the format's first, 12986 on E122,
 //              611 on E144) is logged and left, the camera base's work for it not done (?). The process's sends on
@@ -243,16 +244,17 @@ export class HlsMedia {
     // edit's delete mount ran in FILECLBK
     if (e.arg !== undefined) {
       this.log.push(['end', `request ${e.id} to the camera base from ${e.from}: the ${this.mda.what}'s end, kind ${e.kind}, status ${h8(e.status)}, its function ${h8(disasm(e.fn))} run with ${h8(e.arg)}`]);
-      const erased = this.mda.what === WHAT.erase_all;
+      const erased = this.mda.what === WHAT.erase_all, drive = this._drive(this.mda.media);
       this.mda = null;
       lab.calls(disasm(e.fn), { a0: e.arg }, undefined, undefined, LIMIT);
       this.s.settle('S-MDAEND');
       this.ended += 1;
-      if (erased && e.kind === KIND_DONE) { this.erases += 1; this.s.camapp?.card_erased?.(); }
+      if (erased && e.kind === KIND_DONE) { this.erases += 1; this.s.camapp?.card_erased?.(drive); }
       else if (e.kind === KIND_DONE) this.copies += 1; else this.copy_errors.push([e.kind, e.status]);
       return;
     }
-    this.storage.renumber('S-MDAEND');
+    const drive = this._drive(this.mda.media);
+    this._format_mount('S-MDAEND', this.mda.media);
     const call = disasm(lab.sim.u32(lab.sim.u32(e.clo)));
     this.log.push(['end', `request ${e.id} to the camera base from ${e.from}: its closure ${h8(e.clo)} (${h8(disasm(e.fn))}) run through ${h8(call)}`]);
     this.mda = null;
@@ -260,8 +262,21 @@ export class HlsMedia {
     this.s.settle('S-MDAEND');
     this.ended += 1;
     this.formats += 1;
-    this.s.camapp?.card_formatted?.();
+    this.s.camapp?.card_formatted?.(drive);
   }
+  // The DCF numbering mount of the card a format was of, by the start's media: the first slot's, or, where the lab models
+  // it, the second's, its own drive's, with its state, its media status and the flags after it
+  _format_mount(who, media) {
+    const drive = this._drive(media), second = drive === SECOND;
+    if (media !== drive) throw new MediaError(`${who}: the end of a format of media ${media}: no card slot of the lab`);
+    this.storage.renumber(who, drive);
+    if (!second) return;
+    const st2 = this.storage.refresh(SECOND);
+    if (!this.manager()) this._status(st2.mounted ? mountedStatus(st2.drive_status) : MEDIA_NO_MOUNT, SECOND);
+    this.flags();
+  }
+  // the drive of a media control start's media: the second slot's where the lab models it, else the first
+  _drive(media) { return this.storage.f.slots && media === SECOND ? SECOND : SLOT; }
   // ---- the firmware's events, delivered as their senders deliver them
   _new(size) {
     const ev = this.lab.call(this.f.new, { d0: size, d1: 0, a0: 0 }, null, null, LIMIT).a0 >>> 0;
@@ -418,21 +433,14 @@ export class HlsMedia {
       this.ctrl = null;
       if (what === WHAT.unlock_all) this.unlocks += 1;
       else if (what === WHAT.copy_all) this.copies += 1;
-      else { this.erases += 1; this.s.camapp?.card_erased?.(); }
+      else { this.erases += 1; this.s.camapp?.card_erased?.(this._drive(c.media)); }
       this._result(f.ids.result, c.cbc, f.ctrl.kinds.done, 0, 0);
       return;
     }
-    // (the second slot's card, where the lab models it: its own drive's mount, and its state and flag after it)
-    const second = this.storage.f.slots && c.media === SECOND;
-    this.storage.renumber('S-MDACTRL', second ? SECOND : SLOT);
-    if (second) {
-      const st2 = this.storage.refresh(SECOND);
-      if (!this.manager()) this._status(st2.mounted ? mountedStatus(st2.drive_status) : MEDIA_NO_MOUNT, SECOND);
-      this.flags();
-    }
+    this._format_mount('S-MDACTRL', c.media);
     this.ctrl = null;
     this.formats += 1;
-    this.s.camapp?.card_formatted?.();
+    this.s.camapp?.card_formatted?.(this._drive(c.media));
     this._result(f.ids.result, c.cbc, f.ctrl.kinds.done, 0, 0);
   }
   // ---- S-MEDIA

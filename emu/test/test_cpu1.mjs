@@ -2,8 +2,9 @@
 // src/lab/cpu1.mjs, src/core/cores.mjs; docs/hle-gaps/4.6.md 4.6.16, 4.6.17, 4.6.27), E143 and, with OM_EMU_MODEL, E146
 // and E147 (the addresses below are E143's; what a body's build reads instead is in BODY):
 //   cores1Units  (no firmware) a machine with the cores option's more: [3, 1]: each core reads its own core number at
-//                0x8050; core 0's quantum gives cores 2, 3 and 1 a turn each; a doorbell on bank 1 raises core 1's
-//                request and none of the others'; with more: [1] alone the machine has cores 0, 2 and 1
+//                0x8050 and reads its own local RAM back at 0x50000000; core 0's quantum gives cores 2, 3 and 1 a turn
+//                each; a doorbell on bank 1 raises core 1's request and none of the others'; with more: [1] alone the
+//                machine has cores 0, 2 and 1
 //   cpu1Session  a --cpu1 stand-in session has no core 1 (cores 2 and 3); in a default session (--cpu1 auto, native on
 //                E143 with CPU 2 native since 2026-12-02, docs/hle-gaps/4.6.md 4.6.17) core 1 runs CPU 1 from its entry 0x50008b7c through
 //                its kernel (K-BOOTSYNC1, K-STARTBITS) to its idle loop's halt 0x50038b09, the record of its boot as
@@ -39,6 +40,7 @@ import { fileURLToPath } from 'node:url';
 import { notRun } from './testrun.mjs';
 
 const MOV_ID = [0x30, 0x50, 0x80], ST = (a) => [0xFC, 0x81, a & 0xff, (a >>> 8) & 0xff, (a >>> 16) & 0xff, a >>> 24];
+const LD = (a) => [0xFC, 0xA4, a & 0xff, (a >>> 8) & 0xff, (a >>> 16) & 0xff, a >>> 24];   // mov (abs32),d0
 const IMM = (v) => [0xFC, 0xCC, v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, v >>> 24];
 export async function cores1Units() {
   const bad = [];
@@ -47,16 +49,18 @@ export async function cores1Units() {
   const { createMachine } = await import('../src/machine.mjs');
   const m = createMachine({ rom: new Uint8Array(0x1000), insnLimit: 0, cores: { second: 2, more: [3, 1], quantum: 1000 } });
   const P0 = 0xA3000000, OUT = 0xA3000800, P = { 2: 0xA3000100, 3: 0xA3000180, 1: 0xA3000300 };
-  // core 0: its number to OUT, then a loop; cores 2, 3 and 1: theirs to OUT + 4 * n, then a loop
+  // core 0: its number to OUT, then a loop; cores 2, 3 and 1: theirs to OUT + 4 * n and into their local RAM, then a
+  // loop that reads it back from there to OUT + 16 + 4 * n
   m.dbgWrite(P0, Uint8Array.from([...MOV_ID, ...ST(OUT), 0x44, 0xCA, 0xFF]));
-  for (const n of [2, 3, 1]) m.dbgWrite(P[n], Uint8Array.from([...MOV_ID, ...ST(OUT + 4 * n), 0x48, 0xCA, 0xFF]));
-  m.dbgWrite(OUT, new Uint8Array(16).fill(0xEE));
+  for (const n of [2, 3, 1]) m.dbgWrite(P[n], Uint8Array.from([...MOV_ID, ...ST(OUT + 4 * n), ...ST(0x50002000), ...LD(0x50002000), ...ST(OUT + 16 + 4 * n), 0xCA, 0xF4]));
+  m.dbgWrite(OUT, new Uint8Array(32).fill(0xEE));
   const regs = m.getRegs(); regs[9] = P0; regs[10] = 0; regs[15] = 0; m.setRegs(regs);
   m.cores.start(P[2], 0); m.cores.start(P[3], 0, {}, 3); m.cores.start(P[1], 0, {}, 1);
   m.cores.interleave = true;
   m.cont({ budget: 10000 }); m.halt();
-  const out = m.dbgRead(OUT, 16), u32 = (b, o) => (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) >>> 0;
+  const out = m.dbgRead(OUT, 32), u32 = (b, o) => (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) >>> 0;
   ok(u32(out, 0) === 0 && u32(out, 4) === 1 && u32(out, 8) === 2 && u32(out, 12) === 3, `the core numbers: ${[0, 4, 8, 12].map((o) => u32(out, o))}`);
+  ok([1, 2, 3].every((n) => u32(out, 16 + 4 * n) === n), `each core's local RAM is its own: cores 1, 2 and 3 read back ${[1, 2, 3].map((n) => u32(out, 16 + 4 * n))}`);
   const s1 = m.cores.state(1), s2 = m.cores.state(), s3 = m.cores.state(3);
   ok(m.cores.others.join() === '2,3,1' && s1.turns >= 9 && s1.turns === s2.turns && s1.turns === s3.turns && s1.insns >= 9000 && !s1.parked,
     `a turn each per quantum: cores ${m.cores.others}, turns ${s2.turns} / ${s3.turns} / ${s1.turns}, core 1 ${s1.insns} instructions`);
@@ -136,6 +140,66 @@ export async function taskStartUnits() {
   }
   return { checks, bad };
 }
+// S-AFOSD's AF frame, 60 x 60 about the target, left out of the frame at S1: the session with the stand-in TAKE keeps it
+// to S1's end; with the native TAKE the firmware's AF module uploads its own, 14 x 16, and takes it off about 0.5 s
+// after S1 (X; docs/hle-gaps/4.4.md 4.4.19). So the hash at S1 says nothing of the AF frame: `af` does
+export const AF_BOX = [422, 272, 481, 331];
+// the live scene on the shooting screen, 600 ms, S1 down and 600 ms (the AF frame), S1 up and 600 ms. Under control
+// camapp 3 (E143's default since 2026-12-03) the GUI's histogram takes the live scene's bins 117 to 150 ms after it
+// (X, 2026-12-03: its first OSD_DRAW_CPU2 reply then), so a frame at 100 ms, which the idle slices' end puts anywhere
+// in that span with the cores' instructions on machine time, is before or after it by the session's cores; and
+// on E143 the GUI takes an element at the screen's bottom left (x 2..51, y 499..529) off between 257 and 390 ms after
+// it in the --cpu1 stand-in session, 374 and 490 ms in the native one, both then on one picture (X); 600 ms is past
+// both. The scene comes past the start's date prompt (the shooting screen, panel 10, in 50 ms slices, at most
+// 1 s): since H-AUDSTART runs before the lens's start (docs/hle-gaps/4.1.md 4.1.37, 4.1.42) the prompt's end (the
+// lens's state event) falls inside the start's step or after it by the session's cores (X: the --cpu3 stand-in
+// session's start ended on panel 10 at 3374.88 ms, the --cpu1 stand-in session's on the prompt at 3372.56), and the
+// frames after a scene given on the prompt differ from those after one given on panel 10. It comes at one lab time in
+// every session, SCENE_AT: a still scene's noise too was drawn from the count of its rendered frames until 2026-12-24,
+// and E146's start ends at 3474 ms with core 1 and at 3539 ms without, so a scene given at the start's end was
+// rendered 3 times by the first frame here in one and twice in the other, the same picture but for its noise (X)
+const SCENE_AT = 4000e6;
+// sha: the hash of a frame's words; first: called after the first frame. {frames: the three hashes, af: the AF frame, as
+// the pixels inside AF_BOX that differ between 200 ms after S1 went down and the last frame, S1 up: their number and
+// their bounding box, and the colour most of them had}. test_cpu3.mjs takes its frames with it too
+export function shoot(pl, sha, first = () => {}) {
+  const s = pl.session, lab = s.lab, [bx0, by0, bx1, by1] = AF_BOX;
+  let seq = 1;
+  const input = (inp) => { const q = seq++; pl.apply({ ...inp, t_wall: pl.wall(), seq: q }); return pl.box.pop(q); };
+  const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) { s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); s.frame(); } };
+  const raw = () => { const [width, , w] = s.frame(); return { width, p: Uint32Array.from(w) }; };
+  const past = lab.lab_time() + 1000e6;
+  while (lab.panels.at(-1)?.[1] !== 10 && lab.lab_time() < past) { s.idle_slice(Math.min(past, lab.lab_time() + 50e6)); s.frame(); }
+  if (lab.panels.at(-1)?.[1] !== 10) throw new Error('the start\'s date prompt did not give way to the shooting screen within 1 s');
+  if (lab.lab_time() > SCENE_AT) throw new Error(`the start took to ${lab.lab_time() / 1e6} ms, past the scene's time`);
+  while (lab.lab_time() < SCENE_AT) s.idle_slice(Math.min(SCENE_AT, lab.lab_time() + 50e6));
+  input({ type: 'scene', change: { liveview: true } });
+  idle(600);
+  const f0 = sha(raw().p);
+  first();
+  input({ type: 'key', id: 's1', action: 'down' });
+  idle(200);
+  const s1 = raw();
+  idle(400);
+  const { width, p } = raw();
+  for (let y = by0; y <= by1; y++) p.fill(0, y * width + bx0, y * width + bx1 + 1);
+  const f1 = sha(p);
+  input({ type: 'key', id: 's1', action: 'up' });
+  idle(600);
+  const end = raw(), af = { n: 0, box: null, colour: null }, count = new Map();
+  for (let y = by0; y <= by1; y++) {
+    for (let x = bx0; x <= bx1; x++) {
+      if (s1.p[y * width + x] === end.p[y * width + x]) continue;
+      const [x0, y0, x1, y1] = af.box ?? [x, y, x, y];
+      const v = s1.p[y * width + x];
+      count.set(v, (count.get(v) ?? 0) + 1);
+      af.n++; af.box = [Math.min(x0, x), Math.min(y0, y), Math.max(x1, x), Math.max(y1, y)];
+    }
+  }
+  af.colour = [...count].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+  return { frames: [f0, f1, sha(end.p)], af };
+}
+
 export async function cpu1Session() {
   const bad = [];
   let checks = 0;
@@ -156,46 +220,6 @@ export async function cpu1Session() {
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true };
   const sha = (words) => createHash('sha256').update(Uint32Array.from(words)).digest('hex').slice(0, 16);
-  // S-AFOSD's AF frame, 60 x 60 about the target, left out of the frame at S1: the session with the stand-in TAKE keeps it
-  // to S1's end; with the native TAKE the firmware's AF module uploads its own, 14 x 16, and takes it off about 0.5 s
-  // after S1 (X; docs/hle-gaps/4.4.md 4.4.19)
-  const AF_BOX = [422, 272, 481, 331];
-  // the live scene on the shooting screen, 600 ms, S1 down and 600 ms (the AF frame), S1 up and 600 ms. Under control
-  // camapp 3 (E143's default since 2026-12-03) the GUI's histogram takes the live scene's bins 117 to 150 ms after it
-  // (X, 2026-12-03: its first OSD_DRAW_CPU2 reply then), so a frame at 100 ms, which the idle slices' end puts anywhere
-  // in that span with the cores' instructions on machine time, is before or after it by the session's cores; and
-  // on E143 the GUI takes an element at the screen's bottom left (x 2..51, y 499..529) off between 257 and 390 ms after
-  // it in the --cpu1 stand-in session, 374 and 490 ms in the native one, both then on one picture (X); 600 ms is past
-  // both. The scene comes past the start's date prompt (the shooting screen, panel 10, in 50 ms slices, at most
-  // 1 s): since H-AUDSTART runs before the lens's start (docs/hle-gaps/4.1.md 4.1.37, 4.1.42) the prompt's end (the
-  // lens's state event) falls inside the start's step or after it by the session's cores (X: the --cpu3 stand-in
-  // session's start ended on panel 10 at 3374.88 ms, the --cpu1 stand-in session's on the prompt at 3372.56), and the
-  // frames after a scene given on the prompt differ from those after one given on panel 10. It comes at one lab time in
-  // every session, SCENE_AT: a still scene's noise too was drawn from the count of its rendered frames until 2026-12-24,
-  // and E146's start ends at 3474 ms with core 1 and at 3539 ms without, so a scene given at the start's end was
-  // rendered 3 times by the first frame here in one and twice in the other, the same picture but for its noise (X)
-  const SCENE_AT = 4000e6;
-  const shoot = (pl) => {
-    const s = pl.session, lab = s.lab;
-    let seq = 1;
-    const input = (inp) => { const q = seq++; pl.apply({ ...inp, t_wall: pl.wall(), seq: q }); return pl.box.pop(q); };
-    const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) { s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); s.frame(); } };
-    const frame = (box = null) => { const [width, , w] = s.frame(), p = Uint32Array.from(w); if (box) for (let y = box[1]; y <= box[3]; y++) p.fill(0, y * width + box[0], y * width + box[2] + 1); return sha(p); };
-    const past = lab.lab_time() + 1000e6;
-    while (lab.panels.at(-1)?.[1] !== 10 && lab.lab_time() < past) { s.idle_slice(Math.min(past, lab.lab_time() + 50e6)); s.frame(); }
-    if (lab.panels.at(-1)?.[1] !== 10) throw new Error('the start\'s date prompt did not give way to the shooting screen within 1 s');
-    if (lab.lab_time() > SCENE_AT) throw new Error(`the start took to ${lab.lab_time() / 1e6} ms, past the scene's time`);
-    while (lab.lab_time() < SCENE_AT) s.idle_slice(Math.min(SCENE_AT, lab.lab_time() + 50e6));
-    input({ type: 'scene', change: { liveview: true } });
-    idle(600);
-    const f0 = frame();
-    input({ type: 'key', id: 's1', action: 'down' });
-    idle(600);
-    const f1 = frame(AF_BOX);
-    input({ type: 'key', id: 's1', action: 'up' });
-    idle(600);
-    return [f0, f1, frame()];
-  };
   let ref = null;
   {
     const pl = new Player({ ...args, cpu1: 'stand-in' }, env);
@@ -204,8 +228,8 @@ export async function cpu1Session() {
       const s = pl.session, used = pl.stand_ins_in_use();
       ok(s.lab.sim.m.cores.others.join() === '2,3' && s.cpu1 === null && pl.opts().cpu1 === 'stand-in' && !used.includes('H-CPU1TASKS'),
         `stand-in: no core 1 (${s.lab.sim.m.cores.others}), no CPU 1 stand-ins`);
-      ref = shoot(pl);
-      ok(new Set(ref).size === 3, `stand-in: S1 down and up change the frame (${ref})`);
+      ref = shoot(pl, sha);
+      ok(new Set(ref.frames).size === 3 && ref.af.n > 0, `stand-in: S1 down and up change the frame (${ref.frames}), the AF frame ${JSON.stringify(ref.af)}`);
     } catch (e) { bad.push(`stand-in: ${e.message.slice(0, 600)}`); }
     pl.close_session();
   }
@@ -247,8 +271,8 @@ export async function cpu1Session() {
         `native: A-DBGSUP's window closed (${window}), core 1's accesses ${JSON.stringify(c1.dbgsup)}, the highest segment ${highest}, the stage word 0x${stages.toString(16)}, S-STAGE9 ${used.includes('S-STAGE9')}`);
       // A-CA53PWR: SYS_CA53_PWR_MNG's init on CPU 0 asked the A53's domain off (bit 6 of 0x98808048), left it in reset
       ok(a53.offs === 1 && a53.on === 0 && !a53.run && a53.starts === 0, `native: A-CA53PWR (${JSON.stringify({ offs: a53.offs, on: a53.on, run: a53.run, starts: a53.starts })})`);
-      const got2 = shoot(pl), after = c1.status();
-      ok(ref !== null && JSON.stringify(got2) === JSON.stringify(ref), `native: the frames as the --cpu1 stand-in session's (${got2} vs ${ref})`);
+      const got2 = shoot(pl, sha), after = c1.status();
+      ok(ref !== null && JSON.stringify(got2.frames) === JSON.stringify(ref?.frames) && got2.af.n > 0, `native: the frames as the --cpu1 stand-in session's (${got2.frames} vs ${ref?.frames}), the AF frame ${JSON.stringify(got2.af)}`);
       ok(after.presented === after.accepted && after.wakes > 0 && !after.parked && ids.every((id) => (k1.state(id) & 0xF) === 4)
         && c1.av_tasks.every(([id, core]) => (new NativeKernel(lab, core).state(Number(id)) & 0xF) === 4),
         `native: core 1 takes its interrupts and halts between them, its tasks still wait (${JSON.stringify({ presented: after.presented, accepted: after.accepted, wakes: after.wakes, pc: after.pc })})`);
@@ -338,9 +362,9 @@ export async function cpu1Session() {
     const pl = new Player({ ...args, cpu1: 'native', cpu3: 'stand-in' }, env);
     try {
       pl.open_session();
-      const s = pl.session, got = shoot(pl);
-      ok(s.lab.sim.m.cores.others.join() === '2,1' && s.cpu3 === null && pl.opts().cpu1 === 'native' && !s.cpu1.status().parked && JSON.stringify(got) === JSON.stringify(ref),
-        `--cpu1 native with --cpu3 stand-in: cores ${s.lab.sim.m.cores.others}, the frames ${got} (${ref})`);
+      const s = pl.session, got = shoot(pl, sha);
+      ok(s.lab.sim.m.cores.others.join() === '2,1' && s.cpu3 === null && pl.opts().cpu1 === 'native' && !s.cpu1.status().parked && JSON.stringify(got.frames) === JSON.stringify(ref?.frames) && got.af.n > 0,
+        `--cpu1 native with --cpu3 stand-in: cores ${s.lab.sim.m.cores.others}, the frames ${got.frames} (${ref?.frames}), the AF frame ${JSON.stringify(got.af)}`);
     } catch (e) { bad.push(`with --cpu3 stand-in: ${e.message.slice(0, 600)}`); }
     pl.close_session();
   }

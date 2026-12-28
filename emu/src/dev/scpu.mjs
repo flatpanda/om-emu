@@ -1,17 +1,17 @@
 // OM-1 SCPU (sub-CPU) interface 0x98e00000..0x98e000ff. Storage 0x00, 0x04 (UI_IN's key code word, src/fw/board.mjs),
-// 0x08..0x3c; the clock 0xe8 / 0xec, which ticks with the lab clock (below; on a board whose scpu.ticks is false,
-// storage that stands still); command 0xf4 (a write is stored, counted and printed; a read returns 0, A-SCPU-1); the
-// event word 0x98 and the seven port words 0xa0..0xb8 (below; board scpu.events), which drive IRQ 320, and the lab's
-// doorbell that sets the ports' input levels; the two alarm channels and their status word (below; board scpu.timers),
-// which drive IRQ 321 (E143's offsets and IRQs; the boards before it have five ports, src/fw/board.mjs); on a board
-// with scpu.watchdog, its three words (below); every other offset, width or alignment is UNKNOWN (bus error, printed
-// for a CPU access). Debugger reads see the storage of any aligned offset, and the clock, the event word and the ports
-// as the CPU reads them.
+// 0x08..0x3c, 0x90 and 0x9c (E143's; the others' in their board's scpu.storage); the clock 0xe8 / 0xec, which ticks
+// with the lab clock (below; on a board whose scpu.ticks is false, storage that stands still); command 0xf4 (a write
+// is stored, counted and printed; a read returns 0, A-SCPU-1); the event word 0x98 and the seven port words 0xa0..0xb8
+// (below; board scpu.events), which drive IRQ 320, and the lab's doorbell that sets the ports' input levels; the
+// two alarm channels and their status word (below; board scpu.timers), which drive IRQ 321 (E143's offsets and IRQs;
+// the boards before it have five ports, src/fw/board.mjs); on a board with scpu.watchdog, its three words (below);
+// every other offset, width or alignment is UNKNOWN (bus error, printed for a CPU access). Debugger reads see
+// the storage of any aligned offset, and the clock, the event word and the ports as the CPU reads them.
 import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';
 import { BOARD } from '../fw/board.mjs';
 import { hex8 } from '../util/hex.mjs';
 
-const SCPU_BASE = 0x98E00000;
+export const SCPU_BASE = 0x98E00000;
 // the model's offsets (src/fw/board.mjs: E143's above; a later SCPU compacts its map, e.g. E144 command 0xa4, clock 0x98/0x9c)
 const { command: COMMAND, clock: [CLK0, CLK1], ticks: TICKS } = BOARD.scpu, RANGES = BOARD.scpu.storage;
 const EV = BOARD.scpu.events ?? null;

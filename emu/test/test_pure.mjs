@@ -14,7 +14,8 @@ const ROOT = path.resolve(new URL('..', import.meta.url).pathname);
 const RULES = [
   [/from\s+['"]node:/, 'node: import'],
   [/\brequire\s*\(/, 'require()'],
-  [/\bprocess\??\./, 'process'],
+  [/(?<!\bglobalThis\s*\.\s*)\bprocess\??\./, 'process'],
+  [/\bglobalThis\s*\.\s*process\s*\./, 'unguarded globalThis.process'],      // (undefined in the Worker: only ?. there)
   [/\bglobalThis\s*(?:\.\s*process\b|\[\s*['"]process['"]\s*\])/, 'globalThis.process'],
   [/\bReflect\.get\s*\(\s*globalThis\s*,\s*['"]process['"]\s*\)/, "Reflect.get(globalThis, 'process')"],
   [/\bBuffer\b/, 'Buffer'],
@@ -25,9 +26,14 @@ const RULES = [
 // menu.mjs and play.mjs entries remain only until their OM_* reads move into host env injection.
 const PROCESS_ALLOW = new Map([
   ['src/fw/model.mjs', new Set(["Reflect.get(globalThis, 'process')"])],
-  ['src/lab/menu.mjs', new Set(['process', 'globalThis.process'])],
-  ['src/lab/play.mjs', new Set(['process', 'globalThis.process'])],
+  ['src/lab/menu.mjs', new Set(['globalThis.process'])],
+  ['src/lab/play.mjs', new Set(['globalThis.process'])],
 ]);
+const broken = (rel, code) => RULES.filter(([re, what]) => re.test(code) && !PROCESS_ALLOW.get(rel)?.has(what)).map(([, what]) => what);
+// controls: what a file with an entry above may write, and what it may not
+const SAMPLES = [['src/lab/play.mjs', 'x = globalThis.process?.env?.OM_X;', ''], ['src/lab/play.mjs', 'x = process.env.OM_X;', 'process'],
+  ['src/lab/menu.mjs', 'x = process?.env;', 'process'], ['src/lab/menu.mjs', 'x = globalThis.process.env.OM_X;', 'unguarded globalThis.process'],
+  ['src/lab/camapp.mjs', 'x = globalThis.process?.env;', 'globalThis.process']];
 // The independent references (refs/) import only refs/; src/ and scenarios/ import neither refs/ nor checks/
 // (checks/ and bin/ are node code that may import all of them).
 const IMPORT = /(?:\bfrom\s+|\bimport\s*\(\s*|^\s*import\s+)['"]([^'"]+)['"]/g;
@@ -55,6 +61,7 @@ function retiredNames(rel, code) {
 export function purity() {
   const bad = [];
   let files = 0;
+  for (const [rel, code, want] of SAMPLES) if (broken(rel, code).join() !== want) bad.push(`control, ${rel} with '${code}': ${broken(rel, code).join() || 'allowed'}, want ${want || 'allowed'}`);
   for (const dir of [...PURE, 'host', 'checks', 'fwmap', 'bin']) {
     const walk = (d) => {
       for (const e of fs.readdirSync(d, { withFileTypes: true })) {
@@ -66,8 +73,7 @@ export function purity() {
           fs.readFileSync(p, 'utf8').split('\n').forEach((line, i) => {
             const code = line.replace(/\/\/.*$/, '');
             if (PURE.includes(dir)) {
-              const allow = PROCESS_ALLOW.get(rel.replaceAll(path.sep, '/'));
-              for (const [re, what] of RULES) if (re.test(code) && !allow?.has(what)) bad.push(`${rel}:${i + 1}: ${what}`);
+              for (const what of broken(rel.replaceAll(path.sep, '/'), code)) bad.push(`${rel}:${i + 1}: ${what}`);
               for (const what of importRule(p, code)) bad.push(`${rel}:${i + 1}: ${what}`);
             }
             for (const what of retiredNames(rel, code)) bad.push(`${rel}:${i + 1}: ${what}`);

@@ -5,9 +5,12 @@
 // PART), and leaves before any other one with nothing of that one done. interp.mjs's own loop then runs it, so faults, devices, HLE stops, breakpoints, probes,
 // watchpoints, interrupt looks, self-modifying code and every hook stay where they were.
 //
-// A slot (32 bytes, one per decode slot of interp.mjs): +0 the pc, +4 the handler (H; 0: leave), +5 the length, +6 and
-// +7 the registers x and y (byte offsets in R), +8 the immediate, +12 and +20 the addresses of the versions of the chunks
-// its bytes lie in (twice the same for one chunk), +16 and +24 those versions at the decode, +28 a second value.
+// A slot (16 bytes): +0 the pc, +4 the handler (H; 0: leave), +5 the length (0: the slot is out of date, interp.mjs
+// killSlots), +6 and +7 the registers x and y (byte offsets in R), +8 the immediate, +12 a second value. The slots stand
+// in the order the instructions first ran, so the next instruction's is nearly always the next slot, four to a cache
+// line: the loop looks there first, and only where its pc is another in the index (HASH: {pc, the slot's address}, an
+// entry with the address 0 ends a search). A write to code marks the slots it touches when it is made, and none is made
+// inside the loop (writable() leaves), so the loop tests nothing but the pc.
 const I32 = 0x7f, I64 = 0x7e;
 export const uleb = (n) => { const o = []; n = n >>> 0; do { let b = n & 0x7f; n >>>= 7; if (n) b |= 0x80; o.push(b); } while (n); return o; };
 export const sleb = (n) => { const o = []; n |= 0; for (;;) { const b = n & 0x7f; n >>= 7; if ((n === 0 && !(b & 0x40)) || (n === -1 && (b & 0x40))) { o.push(b); return o; } o.push(b | 0x80); } };
@@ -41,8 +44,9 @@ export const ZERO = 92;                    // R[23]: never written, 0 (the base 
 // locals of the loop: the parameters are the most instructions to run, and whether a PSW write may run here (no request
 // pending, no PSW hook). HS: while the write window of one is open (WIN set in UND), the count left after the window;
 // N counts the window then, so the loop pays nothing for it. A form that reads a flag or the PSW leaves in the window.
-const N = 0, OK = 1, PC = 2, PSW = 3, UND = 4, SL = 5, A = 6, B = 7, X = 8, L = 9, Rr = 10, T = 11, U = 12, M = 13, Q = 14, W64 = 15, N0 = 16, HS = 17;
+const N = 0, OK = 1, PC = 2, PSW = 3, UND = 4, SL = 5, A = 6, B = 7, X = 8, L = 9, Rr = 10, T = 11, U = 12, M = 13, Q = 14, W64 = 15, N0 = 16, HS = 17, RB = 18, PB = 19, HB = 20;
 export const WIN = 16;
+export const SLOT_BYTES = 16, HASH_BY = 0x9E3779B1 | 0;
 
 class Body {
   constructor(t) { this.t = t; this.o = []; this.d = []; }
@@ -58,13 +62,14 @@ class Body {
   brIf(e, l) { return this.e(e, [0x0d, ...uleb(this.depth(l))]); }
 }
 
+const at = (base, e) => add(get(base), e);
 // The operands of a handler, read from the slot
 function slotOperands(t) {
   const rx = l8(get(SL), 6), ry = l8(get(SL), 7);
-  return { x: l32(rx, t.R), y: l32(ry, t.R), setX: (v) => s32(rx, v, t.R), imm: l32(get(SL), 8), ex: l32(get(SL), 28), len: l8(get(SL), 5), ryN: ry,
-    z: l32(l32(get(SL), 28), t.R) };
+  return { x: l32(at(RB, rx)), y: l32(at(RB, ry)), setX: (v) => s32(at(RB, rx), v), imm: l32(get(SL), 8), ex: l32(get(SL), 12), len: l8(get(SL), 5), ryN: ry,
+    z: l32(at(RB, l32(get(SL), 12))) };
 }
-const reg = (t, off) => l32(c(0), t.R + off), setReg = (t, off, v) => s32(c(0), v, t.R + off);
+const reg = (t, off) => l32(get(RB), off), setReg = (t, off, v) => s32(get(RB), v, off);
 
 function flags(b, x, cc, v) {              // x: a local; cc, v: 0 / 1 expressions or null
   let f = or(eqz(get(x)), shl(shru(get(x), c(31)), c(1)));
@@ -76,14 +81,14 @@ function flags(b, x, cc, v) {              // x: a local; cc, v: 0 / 1 expressio
 // page's entry, or in the part region (mem.mjs PART: size the word with its bytes), whose size is a multiple of w
 function physical(b, w, a, d, table, size) {
   if (w > 1) b.brIf(and(get(a), c(w - 1)), 'leave');
-  b.iff(lts(tee(d, l32(shl(shru(get(a), c(16)), c(2)), table)), c(0)));
+  b.iff(lts(tee(d, l32(at(PB, shl(shru(get(a), c(16)), c(2))), table)), c(0)));
   b.brIf(eqz(ltu(sub(get(a), l32(c(0), b.t.PART)), l32(c(0), b.t.PART + size))), 'leave');
   b.e(set(d, add(get(a), l32(c(0), b.t.PART + 12))));
   b.els().e(set(d, add(get(d), and(get(a), c(0xffff))))).end();
 }
-function readable(b, w, a = A, d = B) { physical(b, w, a, d, b.t.RP, 4); }
+function readable(b, w, a = A, d = B) { physical(b, w, a, d, 0, 4); }
 function writable(b, w, a = A, d = B) {
-  physical(b, w, a, d, b.t.WP, 8);
+  physical(b, w, a, d, b.t.WP - b.t.RP, 8);
   b.brIf(l8(shru(get(d), c(12)), b.t.CODEPG), 'leave');
 }
 const LOAD = { 4: l32, 2: l16, 1: l8 }, STORE = { 4: s32, 2: s16, 1: s8 };
@@ -144,8 +149,8 @@ function handlers(t) {
     f(b);
     b.e(set(Q, sub(get(Q), c(1)))).br('l').end().end();
   };
-  const saveAll = (b) => each(b, () => b.e(s32(get(U), l32(l8(get(M)), t.R))));
-  const loadAll = (b) => each(b, () => b.e(s32(l8(get(M)), l32(get(U)), t.R)));
+  const saveAll = (b) => each(b, () => b.e(s32(get(U), l32(at(RB, l8(get(M)))))));
+  const loadAll = (b) => each(b, () => b.e(s32(at(RB, l8(get(M))), l32(get(U)))));
   const list = add(c(t.LISTS), shl(l8(get(SL), 6), c(4))), count4 = shl(l8(get(M)), c(2));
   const link = (b, next, target) => {              // CALLS: the return address at (SP) and in MDR
     b.e(set(A, reg(t, rSP))); writable(b, 4);
@@ -192,7 +197,7 @@ function handlers(t) {
     RETS: (b) => { b.e(set(A, reg(t, rSP))); readable(b, 4); go(b, l32(get(B))); },
     MULQI: (b) => { b.e(o.setX(mul(o.x, o.imm)), set(UND, or(get(UND), c(15)))); adv(b); },
     SHL: shift(0, o.y), LSR: shift(1, o.y), ASR: shift(2, o.y), SHLI: shift(0, o.imm), LSRI: shift(1, o.imm), ASRI: shift(2, o.imm),
-    // call (d,PC),regs,imm8: imm the displacement, +28 the frame size, x the list
+    // call (d,PC),regs,imm8: imm the displacement, +12 the frame size, x the list
     CALL: (b) => {
       b.e(set(T, reg(t, rSP)), set(M, list));
       listRange(b, true, sub(get(T), count4));
@@ -224,21 +229,27 @@ function handlers(t) {
 }
 
 // The module: run(n, ok) runs at most n instructions from R[PC] and returns how many it ran. Before each: a count left, no
-// filter hit (BPH: breakpoints, the watched gate pc, probes), a slot that is pc's and current.
+// filter hit (BPH: breakpoints, the watched gate pc, probes), a slot that is pc's.
 export function buildLoop(t) {
   t = { ...t, w: W64 };
   const b = new Body(t), hs = handlers(t), names = Object.keys(H);
-  b.e(set(PC, reg(t, rPC)), set(PSW, reg(t, rPSW)), set(UND, reg(t, rUND)), set(N0, get(N)), set(N, add(get(N), c(1))));
+  // the tables' addresses by way of memory: as constants, which the engine makes again at each use, they cost it two
+  // instructions of every access
+  b.e(set(RB, l32(c(0), t.BASES)), set(PB, l32(c(0), t.BASES + 4)), set(HB, l32(c(0), t.BASES + 8)));
+  b.e(set(PC, reg(t, rPC)), set(PSW, reg(t, rPSW)), set(UND, reg(t, rUND)), set(N0, get(N)), set(N, add(get(N), c(1))), set(SL, c(t.SLOTS)));
   b.block('leave').loop('next');
   // (N is counted at the head: an instruction that leaves is counted back at the end)
   b.iff(eqz(tee(N, sub(get(N), c(1)))));
   b.brIf(eqz(and(get(UND), c(WIN))), 'leave');
   b.e(set(UND, and(get(UND), c(~WIN))), set(N, get(HS))).end();
-  b.brIf(l8(and(get(PC), c(0xffff)), t.BPH), 'leave');
-  b.e(set(SL, shl(and(xor(get(PC), shru(get(PC), c(t.shift))), c((1 << t.bits) - 1)), c(5))), set(SL, add(get(SL), c(t.SLOTS))));
-  b.brIf(ne(l32(get(SL), 0), get(PC)), 'leave');
-  b.brIf(ne(l32(l32(get(SL), 12)), l32(get(SL), 16)), 'leave');
-  b.brIf(ne(l32(l32(get(SL), 20)), l32(get(SL), 24)), 'leave');
+  b.brIf(l8(at(HB, and(get(PC), c(0xffff)))), 'leave');
+  b.iff(ne(l32(tee(SL, add(get(SL), c(SLOT_BYTES)))), get(PC)));
+  b.e(set(T, add(shl(shru(mul(get(PC), c(HASH_BY)), c(32 - t.bits)), c(3)), c(t.HASH))));
+  b.block('found').loop('probe');
+  b.brIf(eqz(tee(SL, l32(get(T), 4))), 'leave');
+  b.brIf(eq(l32(get(T)), get(PC)), 'found');
+  b.e(set(T, add(get(T), c(8)))).br('probe').end().end();
+  b.end();
   for (let i = names.length - 1; i >= 1; i--) b.block('h' + i);
   b.block('table');
   b.e(l8(get(SL), 4), [0x0e, ...uleb(names.length)]);
@@ -251,7 +262,7 @@ export function buildLoop(t) {
   b.iff(and(get(UND), c(WIN)));
   b.e(setReg(t, rHAZ, get(N)), set(N, add(get(N), get(HS))), set(UND, and(get(UND), c(~WIN)))).end();
   b.e(setReg(t, rPC, get(PC)), setReg(t, rPSW, get(PSW)), setReg(t, rUND, get(UND)), sub(get(N0), get(N)));
-  const code = [...vec([[...uleb(13), I32], [1, I64], [2, I32]]), ...b.o, 0x0b];
+  const code = [...vec([[...uleb(13), I32], [1, I64], [5, I32]]), ...b.o, 0x0b];
   return new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0,
     ...section(1, vec([[0x60, 2, I32, I32, 1, I32]])),
     ...section(2, vec([[...str('e'), ...str('m'), 2, 1, ...uleb(t.pages), ...uleb(t.pages)]])),

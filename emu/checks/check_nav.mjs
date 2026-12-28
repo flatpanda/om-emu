@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { createHash } from 'node:crypto';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { REPO, FIXTURES, labEnv, loadImage, loadBlock, runMain, SystemExit, resultHook } from './lib/env.mjs';
 import { parseArgs } from './lib/args.mjs';
 import { flushCoverage } from './lib/coverage.mjs';
@@ -38,6 +38,7 @@ import { Simulator } from '../src/lab/sim.mjs';
 import { deepEqual } from '../src/util/equal.mjs';
 import { show, asText } from '../src/util/show.mjs';
 import { unpack, unpackFrom } from '../src/util/bytes.mjs';
+import { mainUrl } from '../host/ismain.mjs';
 
 export const NOTES_FILE = path.join(FIXTURES, 'check_nav_notes.txt');
 export const MUTANTS = new Map([
@@ -1177,7 +1178,8 @@ export async function check(mode = 'default', write_notes = false) {
 }
 const setEq = (a, b) => a.size === b.size && [...a].every((x) => b.has(x));
 
-async function run_mutants() {
+// jobs: the children's --jobs
+async function run_mutants(jobs) {
   let bad = 0;
   const problems = await CM.timeout_cleanup();
   const clean = eq(problems.length, 0);
@@ -1186,7 +1188,7 @@ async function run_mutants() {
   for (const [name, what] of MUTANTS) {
     const envv = { ...process.env, OM_NAV_MUTANT: name };
     delete envv.OM_RNG_TAPE; delete envv.OM_CHECK_RESULTS;
-    const [rc, text] = await CM.run_child([process.execPath, fileURLToPath(import.meta.url), '--quick'], envv, 900);
+    const [rc, text] = await CM.run_child([process.execPath, fileURLToPath(import.meta.url), '--quick', ...(jobs > 1 ? ['--jobs', String(jobs)] : [])], envv, 900);
     const out = splitlines(text.trim());
     const fails = out.filter((line) => line.startsWith('[FAIL]'));
     const ok = eq(!!(rc === 1 && !hasStack(out) && out.length && out.at(-1).startsWith('FAILED') && fails.length), true);
@@ -1209,7 +1211,8 @@ export async function main(argv) {
   const jobs = a.jobs ?? 1;
   if (jobs < 1) a.error('--jobs must be positive');
   JOBS = jobs;
-  if (a.mutants) return run_mutants();
+  if (a.mutants && a.write_notes) a.error('--write-notes pins the default run: not with --mutants');
+  if (a.mutants) return run_mutants(jobs);
   // check() raises its own SystemExit for --write-notes with --quick or a mutant before anything runs;
   // otherwise --write-notes needs OM_NOTES_DIR, the directory to write the notes in
   if (a.write_notes && !(a.quick || MUTANT) && !process.env.OM_NOTES_DIR) a.error('--write-notes: needs OM_NOTES_DIR (the directory to write check_nav_notes.txt in)');
@@ -1217,4 +1220,4 @@ export async function main(argv) {
 }
 
 if (!isMainThread && workerData?.entry === 'check_nav') workerMain();
-else if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) runMain('check_nav.mjs', main);
+else if (import.meta.url === mainUrl()) runMain('check_nav.mjs', main);

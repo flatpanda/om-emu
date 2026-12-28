@@ -59,7 +59,7 @@ export class FaceEngines {
         dev: { read: (a, w, dbg) => this.read(n, a >>> 0, w, dbg), write: (a, v, w, dbg) => this.write(n, a >>> 0, v >>> 0, w, dbg) } });
       this.intc.drive(x.irq);
     });
-    this.clock.add({ next: () => Math.min(...this.e.map((e) => e.due)), fire: (at) => this.complete(at) });
+    this.clock.add({ next: () => Math.min(this.e[0].due, this.e[1].due), fire: (at) => this.complete(at) });
   }
   refuse(n, write, address, size, value, dbg, why = 'not modelled') {
     if (!dbg) {

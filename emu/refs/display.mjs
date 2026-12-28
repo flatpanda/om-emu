@@ -42,8 +42,9 @@ export const FEATURES = new Map([['CTRL2', [0x1C0, 0x1C0]], ['CTRL3', [1, 1]], [
   ...PLANES.map((p, i) => [`${p}HDLY`, [[0x2E, 0x2E, 0x2E, 0x2E, 0x30, 0x32][i], [0x2E, 0x2E, 0x2E, 0x2E, 0x30, 0x32][i]]]),
   ['MIXHDLY', [0x2E, 0x2E]], ['IMG1LPF', [0x100, 0x100]], ...[3, 4, 5, 6].map((n) => [`LPF${n}`, [0x100, 0x100]])]);
 // Opt-in assumptions (spec section 7): A15 also accepts CTRL3 = 0x41; A-IMGARGB-1 (docs/hle-gaps/4.2.md 4.2.14)
-// changes no register's accepted value, it adds a plane format to IMG2 (reference()); A-EVFFIELDS-1 adds the two-field scan.
-export const OPT_IN_FEATURES = { A15: new Map([['CTRL3', 0x41]]), 'A-IMGARGB-1': new Map(), 'A-EVFFIELDS-1': new Map() };
+// changes no register's accepted value, it adds a plane format to IMG2 (reference()), and A-IMGARGB-2 (4.2.28) that plane
+// scaled; A-EVFFIELDS-1 adds the two-field scan.
+export const OPT_IN_FEATURES = { A15: new Map([['CTRL3', 0x41]]), 'A-IMGARGB-1': new Map(), 'A-IMGARGB-2': new Map(), 'A-EVFFIELDS-1': new Map() };
 
 // Registers that must stay unwritten (A13): the names minus the three other classes (names: any iterable of names).
 export function unwritten_class(names) {
@@ -145,9 +146,35 @@ export function reference(c, m, pal, palWritten, fetch, order = PLANES, trace = 
       if (plane !== 'IMG1' && need(osd ? `O${n + 1}BC` : `${plane}BC`) !== 0x10F && !(two && get(osd ? `O${n + 1}BC` : `${plane}BC`) === 0x11F)) throw new Skip('BC');
       if (rgba) {
         // A-IMGARGB-1: a pixel is the bytes alpha, blue, green, red; out = (colour * alpha + under * (255 - alpha)) / 255 to
-        // the nearest, per component; a plane off 1:1 is defined only where all of it is transparent, and shows nothing
+        // the nearest, per component; a plane off 1:1 is defined only where all of it is transparent, and shows nothing.
+        // A-IMGARGB-2: off 1:1 each stored byte is the linear mix of its two nearest columns, then of the two nearest rows,
+        // each to the nearest, a half up; the source has ceil(outputs * step) columns and rows, and its last one repeats
         const exact = sh === 4096 && sv === unit, across = Math.floor((w - 1) * sh / 4096) + 1, down = Math.floor((h - 1) * sv / unit) + 1;
         if (4 * across > burst) throw new Skip('DMABN');
+        if (!exact && assume.includes('A-IMGARGB-2')) {
+          const size = (n, step) => Math.min(Math.ceil(n * step), Math.ceil((n - 1) * step) + 1);       // (no more than is taken)
+          const wide = size(w, sh / 4096), tall = size(h, sv / unit), src = [];
+          const two = (a, b, t) => Math.floor(a * (1 - t) + b * t + 0.5);
+          const across2 = (all) => Array.from({ length: w }, (_, i) => {
+            const x = i * sh / 4096, l = Math.floor(x), n = Math.min(l + 1, wide - 1);
+            return [0, 1, 2, 3].map((k) => two(all[4 * l + k], all[4 * n + k], x - l));
+          });
+          const line = (y) => (src[y] ??= across2(fetch(base + y * stride, 4 * wide)));
+          if (4 * wide > burst) throw new Skip('DMABN');
+          let any = false;
+          scan.forEach(([j, row]) => {
+            const y = j * sv / unit, u = Math.floor(y), a = line(u), b = line(Math.min(u + 1, tall - 1));
+            for (let i = 0; i < w; i++) {
+              const [alpha, blue, green, red] = a[i].map((v, k) => two(v, b[i][k], y - u)), at = row * width + x0 + i;
+              if (!alpha) continue;
+              any = true;
+              const top = bt601(red, green, blue), under = [0, 8, 16].map((sft) => (out[at] >>> sft) & 255);
+              out[at] = [0, 1, 2].reduce((word, k) => word | Math.round((top[k] * alpha + under[k] * (255 - alpha)) / 255) << (8 * k), 0);
+            }
+          });
+          if (any) drawn.push(plane);
+          continue;
+        }
         const lines = Array.from({ length: down }, (_, j) => fetch(base + j * stride, 4 * across));
         if (!exact && lines.some((l) => l.some((v, k) => k % 4 === 0 && v !== 0))) throw new Skip('RSZ');
         if (!exact) continue;

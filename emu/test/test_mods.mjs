@@ -61,8 +61,8 @@ const random = (n, seed) => Uint8Array.from({ length: n }, () => { seed = (Math.
 const cat = (...parts) => { const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0)); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; } return out; };
 
 // One block of a container (as test_identify.mjs builds them): head, the body scrambled (flags != 0), tail, the
-// checksum total 0
-function block(flags, body, { model = '9010', ver = 0x1200, load = 0x1000 } = {}) {
+// checksum total 0 (cks: false leaves the tail's field 0)
+function block(flags, body, { model = '9010', ver = 0x1200, load = 0x1000, cks = true } = {}) {
   const head = (c) => {
     const h = new Uint8Array(32), dv = new DataView(h.buffer);
     h[0] = 0x4f; h[1] = 0x45; h[2] = parseInt(model.slice(0, 2), 16); h[3] = parseInt(model.slice(2), 16);
@@ -72,7 +72,7 @@ function block(flags, body, { model = '9010', ver = 0x1200, load = 0x1000 } = {}
   const total = (F.sum32(head(0)) + F.sum32(body) + F.sum32(head(0))) >>> 0;
   const stored = new Uint8Array(body.length);
   for (let g = 0; g < body.length; g += 16) for (let k = 0; k < 16; k++) stored[g + F.PERM[k]] = body[g + k] ^ 0xff;
-  return cat(head(0), stored, head((-total) >>> 0));
+  return cat(head(0), stored, head(cks ? (-total) >>> 0 : 0));
 }
 
 // ---- firmware-free ---------------------------------------------------------------------------------------------
@@ -144,6 +144,10 @@ export function modsUnits() {
   `--main a container with a changed main block and resource block prefix: both blocks' patches: ${patchLine(ra.summary)}`);
   const pp = main(container(Amod, resPast));
   ok(pp.length === 2 && fields(pp) === 'container,resource' && pp[0].not_applied[1].why === '2 bytes of its resource block past the 256 the lab reads differ from the stock block\'s: not applied', `--main a change past the prefix: counted, not applied: ${JSON.stringify(pp[0].not_applied)}`);
+  const pc = main(cat(block(0x0100, Amod), block(0x0101, resIn, { load: 0x2000, ver: 0x0100, cks: false })));
+  ok(pc.length === 2 && fields(pc) === 'container,resource checksum' && pc[0].not_applied[1].why === 'the resource block\'s checksum total is not 0; the lab does not check it', `--main a resource block whose checksum was not recomputed: taken, and said: ${JSON.stringify(pc[0].not_applied)}`);
+  refusedAs(() => main(block(0x0100, Amod)), /: not a \.BIN of E901's firmware as the lab runs it, stock or modified$/, '--main a container without its resource block');
+  refusedAs(() => main(container(Amod, resIn).subarray(0, 64 + N + 100)), /: a container cut inside its block at 0x00001040 .*: not a \.BIN of E901's firmware/, '--main a container cut inside its resource block');
   const po = main(container(A, resIn));
   ok(po.length === 1 && po[0].block === 'resource' && id(container(A, resIn)).status === 'stock', '--main the release\'s main block with a changed resource block prefix: the resource patch alone');
   refusedAs(() => main(container(A, resIn), false), /: nothing to patch in the main code block; a change in another block is not seen here \(give it as --patch on that block\)$/, 'control: the same file without the stock resource block (bin/debug.mjs)');

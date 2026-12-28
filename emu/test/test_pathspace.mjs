@@ -1,16 +1,21 @@
 // A checkout whose path has characters a file URL escapes (a space, '%', '#'): the tools find their own files there.
 //   pathspaceUnits  (firmware-free) the tools copied to such a directory and run: the players' model list, fetch-fw's
-//                   check, a main that starts only as the process's own script; the rule in the sources that keeps it so
-//                   (fileURLToPath and pathToFileURL, never a URL's pathname or a 'file://' put before a path)
+//                   check, a main that starts only as the process's own script, through a symbolic link to its directory
+//                   too; the rules in the sources that keep it so (fileURLToPath and pathToFileURL, never a URL's
+//                   pathname or a 'file://' put before a path; mainUrl, never argv[1] as typed)
 //   node emu/test/test_pathspace.mjs
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
+import { mainUrl } from '../host/ismain.mjs';
 
 const REPO = path.resolve(fileURLToPath(new URL('../../', import.meta.url)));
-const RAW = /import\.meta\.url\)\.pathname|`file:\/\/\$\{/;
+// (a URL in a constant is in capitals here, TIMES_FILE; url.pathname and location.pathname are a request's)
+const RAW = /import\.meta\.url\)\.pathname|\b[A-Z][A-Z0-9_]*\.pathname|`file:\/\/\$\{|['"]file:\/\/['"]\s*\+/;
+// the script's own module told by argv[1] as typed: false through a symbolic link, and the tool exits 0 having done nothing
+const TYPED = /pathToFileURL\(process\.argv\[1\]|process\.argv\[1\] === fileURLToPath\(import\.meta\.url/;
 // (bin/test.mjs only spawns the test files by such paths; they, as it, are run from the developer's own checkout)
 const EXEMPT = new Set(['emu/bin/test.mjs']);
 
@@ -39,19 +44,29 @@ export function pathspaceUnits() {
     ok(check.status === 1 && /fetch-fw\.mjs/.test(check.stderr) && !/ENOENT|^ +at /m.test(check.stderr), `fetch-fw.mjs --check, no firmware there: ${said(check)}`);
     const usage = run('golden.mjs', '--no-such-option');
     ok(usage.status === 2 && /golden\.mjs/.test(usage.stderr), `golden.mjs with a wrong option, its main run: ${said(usage)}`);
+    const link = path.join(tmp, 'link');
+    fs.symlinkSync(path.join(root, 'emu'), link, 'junction');
+    for (const [tool, ...args] of [['bin/golden.mjs', '--no-such-option'], ['bin/pubaudit.mjs', '--no-such-option'], ['bin/run.mjs', '--no-such-option'], ['bin/debug.mjs', '--no-such-option'],
+      ['bin/checks.mjs', '--no-such-option'], ['checks/check_isa.mjs', '--no-such-option']]) {
+      const r = spawnSync(process.execPath, [path.join(link, tool), ...args], { env, encoding: 'utf8', timeout: 60000 });
+      ok(r.status === 2 && r.stderr.includes('no-such-option'), `${tool} with a wrong option, through a symbolic link: ${said(r)}`);
+    }
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
   const files = ['emu/bin', 'emu/checks', 'emu/host', 'tools'].flatMap(sources);
   ok(files.length > 60, `the sources read: ${files.length}`);
   for (const f of files) {
-    const n = fs.readFileSync(path.join(REPO, f), 'utf8').split('\n').findIndex((l) => RAW.test(l));
+    const lines = fs.readFileSync(path.join(REPO, f), 'utf8').split('\n'), n = lines.findIndex((l) => RAW.test(l)), k = lines.findIndex((l) => TYPED.test(l));
     ok(n < 0, `${f}:${n + 1}: a path by hand from a file URL (use fileURLToPath, pathToFileURL)`);
+    ok(k < 0, `${f}:${k + 1}: the main module told by argv[1] as typed (use host/ismain.mjs mainUrl)`);
   }
-  // the control: both forms are caught
-  ok(RAW.test("new URL('..', import.meta.url).pathname") && RAW.test('import.meta.url === `file://${process.argv[1]}`'), 'control: the rule sees both forms');
+  // the control: each form is caught, a request's path is not
+  const forms = ["new URL('..', import.meta.url).pathname", 'path.relative(process.cwd(), TIMES_FILE.pathname)', 'import.meta.url === `file://${process.argv[1]}`', "import.meta.url === 'file://' + process.argv[1]"];
+  ok(forms.every((x) => RAW.test(x)) && !RAW.test('url.pathname'), `control: the rule sees each form: ${forms.map((x) => RAW.test(x))}`);
+  ok(TYPED.test("import.meta.url === pathToFileURL(process.argv[1] ?? '').href") && TYPED.test('process.argv[1] === fileURLToPath(import.meta.url)'), 'control: the rule sees argv[1] as typed');
   return { checks, bad };
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+if (import.meta.url === mainUrl()) {
   const r = pathspaceUnits();
   console.log(`a checkout with a space in its path: ${r.checks - r.bad.length}/${r.checks}`);
   r.bad.forEach((x) => console.log('  ', x));

@@ -6,29 +6,30 @@
 //                of each with its records, its end after RUN_NS and its IRQ line until the status is cleared, a reset;
 //                and the pages beside them left alone
 //   personUnits  (firmware-free) the scene's person: where it stands, what is refused, the face and the eyes where the
-//                pattern draws them, none out of the frame or behind something
+//                pattern draws them, none out of the frame or behind something; the engines' source: no face of less
+//                than a pixel
 //   faceFacts    (the blocks) the rule's places on E143 against the literals read by hand, nothing on E146 and E147,
 //                and its refusals on copies: no FACE_MAIN start, no boot step, a bind of another queue, a second
 //                create, a second entry for an image; with none, no offer
 //   CASES        (E143) one session each, --case NAME:
 //     panel        the live control panel's face cell through every mode both ways and its OK screen: setting 241
 //                  (MODE_FACE_SCAN) takes its five values, FACE_EXEC gets 1 when a mode comes on, 2 when it goes off
-//                  and nothing between two modes; S1, S2 and REC with a mode on
+//                  and nothing between two modes; S1, S2 and a recording at Movie with a mode on
 //     function     the function 241 on a button turns the last mode on and off, each mode as the panel left it, and S1
 //                  and S2 work with it on
 //     person       the live view with someone in it: nothing with the mode off; with it on a white frame on the face,
 //                  at S1 a green one on the eye (a face too small for its eyes: on the face) and the lens on the
 //                  person; the frame moves with the person and goes with them, with the mode and with a face out of the
-//                  frame; S2 and REC with a face there
+//                  frame; S2 and a recording at Movie with a face there
 //     nobody       (control, the mutant face-none) the engines find nobody: no frame, and S1 focuses on the AF point
 //     noaim        (control, the mutant face-noaim) the frames are the same, but the lens goes to the AF point
-//     shoot        S1, REC and S2 with detection off: FACE_FD takes and answers 15, 10 and 9, S-TAKEREQ none of them,
-//                  no image is given, and every frame equals that of the mutant's session, which is
+//     shoot        S1, a recording and S2 with detection off: FACE_FD takes and answers 15, 10 and 9, S-TAKEREQ none of
+//                  them, no image is given, and every frame equals that of the mutant's session, which is
 //     no-tasks     (control, the mutant no-cpu3face) the same: S-TAKEREQ answers FACE_FD, and the panel's first step
 //                  stops at FACE_EXEC, the queue no task reads
 //     engine       the test's own call on core 3 of the engine's start (0x505202f0) with nothing set up is refused with
 //                  the engine's name and the reason
-//   faceBody     (E146, E147) no such task: nothing started or listed, and S1, S2 and REC ask for none
+//   faceBody     (E146, E147) no such task: nothing started or listed, and S1, S2 and a recording ask for none
 //   node emu/test/test_face.mjs [--units] [--case NAME]      (OM_EMU_MODEL=E146 or E147: faceBody)
 import fs from 'node:fs';
 import path from 'node:path';
@@ -36,10 +37,12 @@ import { createHash } from 'node:crypto';
 import { createMachine } from '../src/machine.mjs';
 import { FaceEngines, FACE_ENGINES, RUN_NS } from '../src/dev/faceeng.mjs';
 import { BUS } from '../src/core/mem.mjs';
+import { FaceLab } from '../src/lab/face.mjs';
 import * as SC from '../src/lab/scene.mjs';
 import { DRAWN } from '../src/lab/scenesubjects.mjs';
 import { faceTasks, taskStarts } from '../src/fw/facts.mjs';
 import { MODELS, romPath } from '../src/fw/models.mjs';
+import { notRun } from './testrun.mjs';
 import { MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
 import { PORTS } from '../src/fw/ports.mjs';
 
@@ -136,13 +139,25 @@ export function personUnits() {
   ok(at(board).length === 0 && sub.subject === 'humans' && !sub.face && Object.keys(sub.parts).length === 0, 'none behind something nearer: a body without a face');
   ok(at(behind).map((x) => x.depth_m).join() === '1' && at(add(someone(1, 0), someone(1.6, 0))).map((x) => x.depth_m).join() === '1', 'of two people one behind the other the nearer one\'s, whoever was added first');
   ok(Object.keys(SC.subjectsAt(one)[0].parts).join() === 'face,eye_1,eye_2' && JSON.stringify(SC.subjectsAt(one)[0].face) === JSON.stringify(f), 'the same face is the subject detection\'s part, with the two eyes');
+  // what S-FACEENG is given: whole pixels of the 640 x 480 frame, a face of less than one left out
+  const sees = (depth_m) => {
+    const s = add(someone(depth_m, 0)), x = Object.assign(Object.create(FaceLab.prototype), { c3: { s: { scene: { ...s, layers: s.layers.filter((l) => l.pattern === 'person') }, scene_step: () => ({ t: 0 }) } }, seen: [] });
+    x.see(0.75, (b) => b.map((v, k) => Math.floor(v * [640, 480][k & 1])));
+    return x.faces(0).map((q) => q.size);
+  };
+  ok(sees(1.6).length === 1 && sees(1.6)[0] > 50 && sees(10)[0] > 5 && sees(10000).length === 0, `a person at 1.6 m, 10 m and 10 km: ${JSON.stringify([1.6, 10, 10000].map(sees))}`);
+  // the detector's frame of 640 x 480 pixels: a face less than a pixel wide in it is not given to the engine, which has
+  // no record for one
+  const seen = (depth) => { const lab = { c3: { s: { scene: add(someone(depth, 0)), scene_step: () => ({ t: 0 }) } } }; FaceLab.prototype.see.call(lab, 0.75, (b) => b.map((v, i) => Math.round(v * (i & 1 ? 480 : 640)))); return lab.seen; };
+  const sizes = [1.6, 40, 1000, 10000].map((depth) => seen(depth).map((x) => x.size));
+  ok(sizes[0][0] > 50 && sizes[1][0] >= 1 && sizes[2].length === 0 && sizes[3].length === 0, `the face in the detector's frame at 1.6, 40, 1000 and 10000 m: ${JSON.stringify(sizes)}`);
   ok(JSON.stringify(scene({ preset: 'chart' }, { subject: someone(1.6) }, { subject: null })) === JSON.stringify(none), 'subject=none takes them away');
   return t;
 }
 
 const E143_FACE = { fd: { site: 0x501E9685, word: 0x600436B2 }, main: { site: 0x501E96A7, word: 0x600436B4 }, init: 0x505171AE, call: 0x5002427B, loads: [0x505171D3, 0x505171FA],
   queues: { exec: 0x600436F0, fd: 0x600436F2, flag: 0x600436DA }, offer: { entry: 0x5052183D, mode: 0xA32F3E06 } };
-export function faceFacts(notRun = (what, why) => console.log(`NOT RUN: ${what}: ${why}`)) {
+export function faceFacts() {
   const t = tester(), { ok } = t, TA_ST = 0x5002C546;
   for (const m of ['E143', 'E146', 'E147']) {
     const file = path.join(new URL('../../', import.meta.url).pathname, romPath(MODELS[m]));
@@ -184,7 +199,7 @@ async function open(mutant = null) {
       for (; at < rq.length; at++) if (rq[at].dir === 'out' && QUEUES.has(rq[at].queue)) asks.push(rq[at]);
       const w = r.ok ? s().frame()[2] : null;
       return { ok: r.ok, stop: r.ok ? null : String(r.error?.message ?? r.error), gui: JSON.stringify(r.gui ?? null), asks: asks.map((q) => `${q.task}>${q.name}:${q.command}`), requests: asks,
-        frame: w && createHash('sha256').update(new Uint8Array(w.buffer ?? w, w.byteOffset ?? 0, w.byteLength)).digest('hex').slice(0, 16) };
+        frame: w && createHash('sha256').update(Uint32Array.from(w)).digest('hex').slice(0, 16) };
     },
     mode: () => x.step(`setting:${FACE_SCAN}`).setting?.value,
     must(token) { const r = this.step(token); if (!r.ok) throw new Error(`${token}: ${r.stop}`); return r; },
@@ -217,7 +232,27 @@ function half(S, spot) {
   S.must('s1:up'); S.must('wait:300');
   return r;
 }
-const CENTRE = { x: 320, y: 240, half: 12 };
+// a recording at the mode dial's Movie (at P, REC is High Res Shot on E143 and E146; E147, whose dial has no Movie,
+// records at P) and the dial back: each token's record, whether it ran between the two REC and no longer after them,
+// the .MOV files it made, and from its first second the face mode, the images given and the faces found
+function recording(S) {
+  const s = S.s(), ca = s.camapp, face = s.cpu3.face, dial = s.status().mode_dial, movie = s.status().mode_dial_positions.findIndex((p) => p.name === 'MOVIE');
+  // S-RELSEQ's recording time, or S-MOVFRAMES counting (control camapp 3)
+  const rolling = () => ca.status().recording_s !== null || (ca.movframes != null && ca.movframes.stopped === null);
+  const files = () => s.storage.files.filter((f) => f.path.endsWith('.MOV')).length, n = files(), steps = [];
+  const go = (...tokens) => { for (const k of tokens) steps.push(S.must(k)); };
+  if (movie >= 0) go(`switch:mode_dial=${movie}`, 'wait:2500');
+  const before = rolling();
+  go('rec');
+  const n0 = face.offers;
+  go('wait:1000');
+  const on = rolling(), offers = face.offers - n0, faces = face.seen.length, mode = S.mode();
+  go('rec', 'wait:1500');
+  const r = { ran: !before && on && !rolling(), files: files() - n, mode, offers, faces };
+  if (movie >= 0) go(`switch:mode_dial=${dial}`, 'wait:2500');
+  return { ...r, steps };
+}
+const CENTRE = { x: 320, y: 240, half: 12 }, CHART = 3;       // the chart's distance (the lens starts at 8 m)
 // TAKE's requests to FACE_FD of an S2's take, S1's first: 15 with detection off, 16 with a mode on
 const SHOT = (n) => [`TAKE_MAIN>FACE_FD:${n}`, `TAKE_MAIN>FACE_FD:${n}`, 'TAKE_FOCUS>FACE_FD:10', 'TAKE_FOCUS>FACE_FD:9'];
 const PANEL = ['wait:1500', 's1', 'wait:800', 'ok', 'right', 'down'];
@@ -243,8 +278,8 @@ const CASES = {
     S.must('wait:800');
     const s2 = S.must('s2').asks; S.must('wait:1500');
     ok(s2.join() === SHOT(16).join() && S.s().camapp.images.length === 1, `S2 with it on: ${s2}, ${S.s().camapp.images.length} picture`);
-    for (const k of ['rec', 'wait:1000', 'rec', 'wait:1500']) S.must(k);
-    ok(S.mode() !== 0, 'REC with it on');
+    const { ran, files, mode } = recording(S);
+    ok(ran && files === 1 && mode !== 0 && S.mode() !== 0, `REC with it on: a recording ${ran}, ${files} file, the mode ${mode} in it and ${S.mode()} after it`);
     quiet(S, ok);
   },
   async function(S, ok) {
@@ -270,9 +305,9 @@ const CASES = {
   },
   async person(S, ok) {
     for (const k of ['scene:on', 'scene:preset=chart', PERSON(1.6), 'wait:1500', `SET:${BUTTON}=${FACE_SCAN}`, 'wait:500']) S.must(k);
-    const face = S.s().cpu3.face, FACE_AT = { x: 90, y: 257, half: 60 }, chart = 3, frame = () => marks(S, WHITE, FACE_AT);
+    const face = S.s().cpu3.face, FACE_AT = { x: 90, y: 257, half: 60 }, chart = CHART, frame = () => marks(S, WHITE, FACE_AT);
     const bare = frame(), off = half(S, CENTRE);
-    ok(face.offers === 0 && off.aim === null && off.status === 0 && off.at > 20 && off.lens !== 1.6, `with the mode off no image is given, no frame drawn, and S1 focuses on the AF point: ${JSON.stringify([face.offers, bare, off])}`);
+    ok(face.offers === 0 && off.aim === null && off.status === 0 && off.at > 20 && off.lens === chart, `with the mode off no image is given, no frame drawn, and S1 focuses on the AF point: ${JSON.stringify([face.offers, bare, off])}`);
     S.must('front1'); S.must('wait:600');
     const seen = face.seen.map(({ x, y, size, eyes }) => [x, y, size, ...eyes.map(([a, b]) => (a[0] + b[0]) / 2)]), drawn = frame();
     ok(S.mode() === 2 && face.offers > 3 && JSON.stringify(seen) === '[[90,257,86,71.5,108]]' && drawn > bare + 400, `with it on the face is found and a white frame drawn on it: ${JSON.stringify(seen)}, ${bare} and then ${drawn} white pixels there, ${face.offers} images`);
@@ -291,7 +326,9 @@ const CASES = {
     S.must('scene:subject=none'); S.must('wait:1000');
     const gone = half(S, CENTRE);
     ok(gone.aim === null && gone.at > 20 && gone.lens === off.lens, `nor is anybody with nobody there: ${JSON.stringify(gone)}`);
-    S.must(PERSON(1.6)); S.must('wait:500'); const back = frame();
+    S.must(PERSON(10000)); S.must('wait:1000');
+    ok(face.seen.length === 0, `a person 10 km away, whose face is less than a pixel, is not found: ${JSON.stringify(face.seen)}`);
+    S.must('scene:subject=none'); S.must(PERSON(1.6)); S.must('wait:500'); const back = frame();
     S.must('front1'); S.must('wait:600');
     const m = face.offers, left = frame(), after = half(S, CENTRE);
     ok(back > bare + 400 && left <= bare + 40 && face.offers === m && after.aim === null && after.lens === off.lens, `with the mode off again the frame goes: ${back} and then ${left} white pixels, ${JSON.stringify(after)}`);
@@ -300,10 +337,10 @@ const CASES = {
     const s2 = S.must('s2').asks; S.must('wait:1500');
     ok(s2.join() === SHOT(16).join() && S.s().camapp.images.length === 1, `S2 with a face found: ${s2}, ${S.s().camapp.images.length} picture`);
     S.must('ok'); S.must('wait:300');
-    for (const k of ['rec', 'wait:1000', 'rec', 'wait:1500']) S.must(k);
+    const { ran, files, mode, offers, faces } = recording(S);
+    ok(ran && files === 1 && mode === 2 && offers > 3 && faces === 1 && face.seen.length === 1, `REC with a face there: a recording ${ran}, ${files} file, the mode ${mode} in it, ${offers} images and ${faces} face in its first second, ${face.seen.length} after it`);
     const used = S.x.player.stand_ins_in_use();
     ok(['S-TAKEFACE', 'S-FACEENG', 'A-FACEENG-1'].every((q) => used.includes(q)) && face.engines.e.every((e) => e.runs > 0), `the session lists them: ${JSON.stringify(face.engines.e.map((e) => e.runs))}`);
-    ok(chart > 1.6 && off.lens === chart, `the chart is ${off.lens} m away`);
     quiet(S, ok);
   },
   async nobody(S, ok) {
@@ -311,18 +348,19 @@ const CASES = {
     const FACE_AT = { x: 90, y: 257, half: 60 }, bare = marks(S, WHITE, FACE_AT);
     S.must('front1'); S.must('wait:600');
     const face = S.s().cpu3.face, left = marks(S, WHITE, FACE_AT), s1 = half(S, CENTRE);
-    ok(face.offers > 3 && Math.abs(left - bare) <= 40 && s1.at > 20 && s1.lens !== 1.6, `control: with engines that find nobody no frame is drawn (${bare}, ${left}) and S1 is at the AF point: ${JSON.stringify(s1)}`);
+    ok(face.offers > 3 && Math.abs(left - bare) <= 40 && s1.at > 20 && s1.lens === CHART && s1.status === 0 && s1.aim === null, `control: with engines that find nobody no frame is drawn (${bare}, ${left}) and S1 is at the AF point: ${JSON.stringify(s1)}`);
     quiet(S, ok);
   },
   async noaim(S, ok) {
     for (const k of ['scene:on', 'scene:preset=chart', PERSON(1.6), 'wait:1500', `SET:${BUTTON}=${FACE_SCAN}`, 'wait:300', 'front1', 'wait:600']) S.must(k);
     const s1 = half(S, { x: 108, y: 243, half: 12 });
-    ok(s1.at > 60 && s1.lens !== 1.6, `control: the library's frame is on the eye and the lens at the AF point's chart: ${JSON.stringify(s1)}`);
+    ok(s1.at > 60 && s1.lens === CHART && s1.status === 0, `control: the library's frame is on the eye and the lens at the AF point's chart: ${JSON.stringify(s1)}`);
     quiet(S, ok);
   },
   async shoot(S, ok) {
-    const { runs, asks } = shoot(S), used = S.x.player.stand_ins_in_use(), c3 = S.s().cpu3;
-    ok(asks.map((q) => `${q.task}>${q.name}:${q.command}`).join() === ['TAKE_MAIN>FACE_FD:15', ...SHOT(15)].join() && asks.every((q) => q.answer === 'native'), `FACE_FD answers 15, 10 and 9 itself: ${JSON.stringify(asks.map((q) => [q.task, q.name, q.command, q.answer]))}`);
+    const { runs, asks, ran, files } = shoot(S), used = S.x.player.stand_ins_in_use(), c3 = S.s().cpu3;
+    ok(asks.map((q) => `${q.task}>${q.name}:${q.command}`).join() === ['TAKE_MAIN>FACE_FD:15', 'TAKE_MAIN>FACE_FD:15', ...SHOT(15)].join() && asks.every((q) => q.answer === 'native'), `FACE_FD answers 15, 10 and 9 itself: ${JSON.stringify(asks.map((q) => [q.task, q.name, q.command, q.answer]))}`);
+    ok(ran && files === 1, `a recording between them: ${ran}, ${files} file`);
     ok(['H-CPU3FACE', 'S-FACEDICT'].every((n) => used.includes(n)) && !used.includes('S-TAKEFACE') && c3.face.offers === 0 && c3.tasks_started.slice(0, 2).join() === '0x3008,FACE_FD,0x3009,FACE_MAIN' && JSON.stringify(c3.face.loads.map((l) => l.slice(0, 2))) === '[[32779,1],[32779,0]]',
       `the tasks started, the dictionary not read: ${JSON.stringify([c3.tasks_started, c3.face.loads])}`);
     quiet(S, ok);
@@ -351,9 +389,9 @@ const CASES = {
   },
 };
 function shoot(S) {
-  const runs = [], asks = [];
-  for (const k of ['wait:1500', 's1', 'wait:800', 'rec', 'wait:1000', 'rec', 'wait:1500', 's2', 'wait:1500']) { const r = S.must(k); runs.push(r.frame); asks.push(...r.requests); }
-  return { runs, asks };
+  const steps = ['wait:1500', 's1', 'wait:800'].map((k) => S.must(k)), rec = recording(S);
+  steps.push(...rec.steps, ...['s2', 'wait:1500'].map((k) => S.must(k)));
+  return { runs: steps.map((r) => r.frame), asks: steps.flatMap((r) => r.requests), ran: rec.ran, files: rec.files };
 }
 
 export async function faceSession(name) {
@@ -367,9 +405,9 @@ export async function faceBody() {
   let S = null;
   try {
     S = await open();
-    const { asks } = shoot(S), c3 = S.s().cpu3, used = S.x.player.stand_ins_in_use();
+    const { asks, ran, files } = shoot(S), c3 = S.s().cpu3, used = S.x.player.stand_ins_in_use();
     ok(c3 !== null && c3.face.f === null && c3.face.engines === null && c3.tasks_started.map(([, n]) => n).join() === 'DISP_FRAME' && !used.includes('H-CPU3FACE'), `${MODEL}: no face task to start: ${JSON.stringify(c3?.tasks_started)}`);
-    ok(asks.length === 0 && S.s().camapp.images.length === 1, `${MODEL}: S1, REC and S2 ask for none: ${JSON.stringify(asks)}, ${S.s().camapp.images.length} picture`);
+    ok(asks.length === 0 && ran && files === 1 && S.s().camapp.images.length === 1, `${MODEL}: S1, a recording and S2 ask for none: ${JSON.stringify(asks)}, a recording ${ran}, ${files} file, ${S.s().camapp.images.length} picture`);
   } catch (e) { ok(false, `${MODEL}: the session stopped: ${String(e?.stack ?? e).slice(0, 900)}`); } finally { S?.close(); }
   return t;
 }

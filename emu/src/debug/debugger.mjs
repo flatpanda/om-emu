@@ -30,7 +30,7 @@ import { REGS, regNumber } from './regs.mjs';
 import { DEBUG as VSC_DEBUG, DOORBELL, DOORBELL_STUB, DBG_ARG0, DBG_LAST_RESULT, DBG_T, DBG_EVENT_SOURCES,
   CMD_ADVANCE, CMD_RUN_TO_FRAME, CMD_RUN_TO_EVENT } from '../lab/display.mjs';
 
-const KINDS = { r: 1, w: 2, rw: 3, a: 3 };
+export const KINDS = { r: 1, w: 2, rw: 3, a: 3 };
 const KIND_STR = { 1: 'r', 2: 'w', 3: 'rw' };
 const u32le = (b) => (b[0] | b[1] << 8 | b[2] << 16 | b[3] << 24) >>> 0;
 const le4 = (v) => new Uint8Array([v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, (v >>> 24) & 0xff]);
@@ -200,11 +200,16 @@ export class Debugger {
       return { id: w.id ?? i, lo, hi, kind: KINDS[w.kind ?? 'w'], stop: (w.action ?? 'stop') === 'stop' };
     });
     if (ws.some((w) => w.stop)) this._noStops('a stopping watchpoint');
-    this.watched = ws;
-    this._setWatch();
+    this._arm('watched', ws);
   }
   getWatchpoints() {
     return this.watched.map((w) => ({ id: w.id, lo: w.lo, hi: w.hi, len: w.hi - w.lo, kind: KIND_STR[w.kind], action: w.stop ? 'stop' : 'log' }));
+  }
+  // a new list for watched or probed; one the machine refuses (a range that is empty or past 32 bits) leaves the old
+  _arm(key, list) {
+    const old = this[key];
+    this[key] = list;
+    try { this._setWatch(); } catch (e) { this[key] = old; throw e; }
   }
   // the machine's one watch list: watch()'s and the probes' ranges (probes)
   _setWatch() {
@@ -251,6 +256,7 @@ export class Debugger {
       return { kind, pc, ...extra, ...(cores ? { core: n } : {}), ...(only !== null ? { named: true } : {}), regs: this.regs(), lab_ns: this._now() };
     };
     const log = (r) => { if (r !== null) sink(r); };
+    this._arm('probed', on ? ranges : []);               // first: a refused range leaves the probes as they were
     this.probeSink = on ? sink : null;
     this.m.setProbes(armed ? [...at.keys()] : [], armed ? (pc) => log(hit('pc', pc, cores ? cores.cur : 0)) : null);
     this.lab.probeHook = armed ? (pc, hook) => log(hit('hook', pc >>> 0, 0, { hook })) : null;
@@ -260,8 +266,6 @@ export class Debugger {
         return r === null ? null : () => sink(r);
       } : null;
     }
-    this.probed = on ? ranges : [];
-    this._setWatch();
   }
   // The lab clock at a hit or probe, inside the running instruction: under machine time the instructions before it
   // are counted (src/dev/sched.mjs MachineTime.now), so a RAM access's hit has its own instruction's time and not the

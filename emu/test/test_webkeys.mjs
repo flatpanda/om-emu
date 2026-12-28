@@ -20,6 +20,8 @@ import { fileURLToPath } from 'node:url';
 import { keyOwner, focusKind, createFocusOrigin, buttonLabel } from '../web/ui.mjs';
 import { CONTROL_ROWS, BODY_CONTROLS } from '../src/lab/playui.mjs';
 import { notRun } from './testrun.mjs';
+import { atEnd } from '../host/atend.mjs';
+import { testCards } from '../checks/lib/cardenv.mjs';
 
 const EMU = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const J = JSON.stringify;
@@ -108,11 +110,12 @@ export async function webkeysBrowser() {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const prof = fs.mkdtempSync(path.join(process.env.TMPDIR || '/tmp', 'webkeys-'));
   const child = spawn(process.execPath, [path.join(EMU, 'bin/play.mjs'), '--model', 'E143', '--no-browser', '--nvram', 'off', '--card', 'off', '--debug-api', '--out', path.join(prof, 'play')],
-    { env: { ...process.env }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+    { env: testCards(), stdio: ['ignore', 'pipe', 'pipe'] });         // (in the test's process group: what stops the test stops it)
   let log = '';
   child.stdout.on('data', (d) => { log += d; }); child.stderr.on('data', (d) => { log += d; });
   let c = null;
-  const stop = () => { try { process.kill(-child.pid, 'SIGTERM'); } catch (_) { /* gone */ } c?.cleanup(); fs.rmSync(prof, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); };
+  const stop = () => { child.kill('SIGTERM'); c?.cleanup(); fs.rmSync(prof, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); };
+  const off = atEnd(stop);   // (also when a signal ends this test alone, which the player does not get)
   try {
     let url = null;
     for (let i = 0; i < 240 && !url; i++) { await sleep(500); url = /play: (http:\/\/127\.0\.0\.1:\d+\/\?t=[\w-]+)/.exec(log)?.[1] ?? null; }
@@ -300,6 +303,7 @@ export async function webkeysBrowser() {
     is(await sent(), ['touch down', 'touch up'], 'control: a left click on the monitor');
     const end = await settled();
     ok(end.phase === 'running', `the session running at the end: ${end.phase}`);
+    ok(p.thrown.length === 0, `thrown on the page, caught by nothing: ${J(p.thrown)}`);
     await p.close();
 
     // the page's own self-test, whose events are synthetic
@@ -309,9 +313,10 @@ export async function webkeysBrowser() {
     for (const t0 = Date.now(); !steps && Date.now() - t0 < 240000;) { await sleep(500); steps = await q.ev('window.RESULT?.steps ?? null'); }
     ok(downloadsOutside(c.downloads, c.downloadDir).length === 0, `no download outside the run's own directory: ${J(downloadsOutside(c.downloads, c.downloadDir))}`);
     ok(steps?.length > 15 && steps.every((s) => s.ok), `?selftest=1: ${steps?.filter((s) => s.ok).length} of ${steps?.length} steps: ${J(steps?.filter((s) => !s.ok) ?? null).slice(0, 600)}`);
+    ok(q.thrown.length === 0, `thrown on the page, caught by nothing: ${J(q.thrown)}`);
   } catch (e) {
     ok(false, `${e.stack || e}`.slice(0, 600));
-  } finally { stop(); }
+  } finally { off(); stop(); }
   return { ...t, checks: t.checks, notes };
 }
 

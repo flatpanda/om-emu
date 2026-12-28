@@ -27,11 +27,17 @@
 //                   it was when the display stayed on the black rec view
 //   menuSession     by keys, over the card of one RAW + JPEG shot (4.3.109). ART BKT switched on takes Multiple Exposure
 //                   off, and Multiple Exposure switched on takes ART BKT off: no multiple exposure of ART bracket shots.
-//                   Overlay offers the RAW file; chosen, the play module decodes it on the way back to the live view,
-//                   and the next shot stops by name at the application's Mode 4098 for the file's frame and the shot.
-//                   Control: with Overlay left off the same shot is the pair's first, and nothing stops
+//                   Overlay offers the RAW file, a chart's; chosen, the play module decodes it on the way back to the
+//                   live view, and the next shot, of a window, is one picture of both (4.8.60): REC levels the file's
+//                   frame by the file's own levels and adds the shot's; in the file on the card the chart's board is seen
+//                   in the window's bright pane, brighter than outside it. A shot id with no capture and no file's record
+//                   is refused by name. Control: with Overlay left off the same shot is the pair's first, with no file
 //   controlSession  the mode off: two shots, two files, none of the stand-ins in use
-//   node emu/test/test_multiexp.mjs [units|pair|view|alone|burst|overlay|menu|control]       (OM_EMU_MODEL=E146 or E147)
+//   twiceSession    at ISO 102400 the noise reduction runs twice over each frame, through REC's work buffer (4.3.121): one file,
+//                   the sum of the two frames. Control (E146, E147, whose buffer is a fixed place): without the board's
+//                   noise_pool the second shot stops by name
+//   node emu/test/test_multiexp.mjs [units|pair|cleaned|twice|view|alone|burst|overlay|menu|control]       (OM_EMU_MODEL=E146 or E147)
+import { watchRequests } from '../src/lab/imgwatch.mjs';
 import { fileURLToPath } from 'node:url';
 import { A, MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
 import { gainFields, sourceGain, COMBINE, GAIN_ONE } from '../src/lab/multiexp.mjs';
@@ -39,8 +45,10 @@ import { RecFile } from '../src/lab/rec.mjs';
 import { sceneRaw, rawPicture, resized, placeOf } from '../src/lab/rawscene.mjs';
 import { levelTables, sumTables, unpackRow, packRow } from '../src/dev/imgraw.mjs';
 import { levelBlend } from '../src/dev/vsccompose.mjs';
+import { ifd } from './test_raw.mjs';
 import { openVolume } from '../refs/volume.mjs';
 import { decodeJpeg } from '../refs/jpeg.mjs';
+import { settingNames } from '../host/setnames.mjs';
 import { DRIVE, setGroup } from './test_seqframes.mjs';
 
 const BODY_OPTS = ON_LAB_MODEL ? {} : { camapp: '3', cpu2: 'native', cpu3: 'native' };       // (test_take_native.mjs's)
@@ -48,7 +56,7 @@ const FRAMES = 266, AUTO_GAIN = 267, REC_STILL = 16;
 // TAKE_MAIN's takepic, and what it and its fills log for the shot id 0 (docs/hle-gaps/4.3.md 4.3.96)
 const TAKEPIC = A(0x503BCD51), NO_RECORD = [0x25000402, 0x25000409, 0x31100103, 0x25002402, 0x1E003005, 0x25000501];
 const codes = (E) => [...new Set(E.map((e) => `0x${e[0].toString(16)}`))].join(' ') || 'none';
-const NAMES = ['S-RAWSCENE', 'A-RAWSCENE-1', 'S-SUMSTAT', 'A-IMGRAW-1'];
+const NAMES = ['S-RAWSCENE', 'A-RAWSCENE-1', 'S-SUMSTAT', 'A-IMGRAW-1', 'H-WINDOW', 'S-RAWNR', 'A-RAWNR-1', 'S-IMGPRO11', 'A-IMGPRO11-1'];
 const tester = () => { const t = { checks: 0, bad: [], ok: (cond, what) => { t.checks++; if (!cond) t.bad.push(what); } }; return t; };
 
 export function multiUnits() {
@@ -113,7 +121,8 @@ async function open(settings, menu = true, opts = {}, onFrame = undefined, drive
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, onFrame };
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, take: 'native', ...BODY_OPTS, ...opts }, env);
   pl.open_session();
-  const s = pl.session, lab = s.lab, ca = s.camapp;
+  const s = pl.session, lab = s.lab, ca = s.camapp, requests = [];
+  watchRequests(lab, requests);
   const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
   const key = (k, d) => { s.key(k, d); ca.pump(); };
   // the application's still record requests as they come: {mode, shots: the block's +8.. ids, files: on the card then}
@@ -133,13 +142,15 @@ async function open(settings, menu = true, opts = {}, onFrame = undefined, drive
   idle(400);
   const shot = () => { const n = asked.length; key('s1', 'down'); idle(700); key('s2', 'down'); idle(300); key('s2', 'up'); key('s1', 'up'); idle(2500); return { files: ca.images.length, asked: asked.slice(n) }; };
   // REC's sums: the frames' buffers as they are at the request, and the target's after it
-  const sums = [], rec = s.storage.rec, multi_sum = rec.multi_sum.bind(rec);
+  // (before: a test's change of the frames' records first)
+  const sums = [], rec = s.storage.rec, multi_sum = rec.multi_sum.bind(rec), change = { before: null };
   rec.multi_sum = (w, id, raws) => {
-    const G = rec.raw_geometry(), frames = raws.map((r) => lab.sim.read(r.address, G.stride / 10 * 16 * G.height)), picture = multi_sum(w, id, raws);
-    sums.push({ G, raws, frames, picture, sum: lab.sim.read(rec.last_sum.address, frames[0].length), run: rec.last_sum });
+    change.before?.(raws.map((r) => lab.call(rec.shot.record.fn, { d0: r.id }, null, null, 2000000).a0 >>> 0), rec.sum_at);
+    const n = requests.length, G = rec.raw_geometry(), frames = raws.map((r) => lab.sim.read(r.address, G.stride / 10 * 16 * G.height)), picture = multi_sum(w, id, raws);
+    sums.push({ G, raws, frames, picture, sum: lab.sim.read(rec.last_sum.address, frames[0].length), run: rec.last_sum, requests: requests.slice(n) });
     return picture;
   };
-  return { pl, s, lab, ca, shot, idle, sums };
+  return { pl, s, lab, ca, shot, idle, sums, change };
 }
 // how many of the sum's pixels are not the two frames' own: each at the gains the run had, by the formula of
 // A-IMGRAW-1 written out (the levelling, then the sum), every 7th row; one: the gain that is 1.0
@@ -201,10 +212,16 @@ export async function pairSession() {
       ok(auto ? Math.abs(l - single) < 4 : l > single + 20, `${tag}: the file's mean luma ${l.toFixed(1)}, a single picture's ${single?.toFixed(1)}`);
       ok(x.sums.length === 1 && x.sums[0].raws.every((r) => r.white === 4095), `${tag}: the frames' clip level by REC's function, the saturation table at full scale: ${x.sums[0]?.raws.map((r) => r.white)}`);
       ok(NAMES.every((n) => x.pl.stand_ins_in_use().includes(n)), `${tag}: ${NAMES.join(', ')} in use`);
-      const gain = auto ? GAIN_ONE / 2 : GAIN_ONE, S = x.sums[0], { runs, wb, stats } = S.run;
+      const gain = auto ? GAIN_ONE / 2 : GAIN_ONE, S = x.sums[0], { runs, wb, stats, noise } = S.run;
       ok(x.sums.length === 1 && runs.map((r) => r.kind).join() === '1,1,11' && runs[2].gain.join() === `${gain * 8},${gain * 8}` && runs[2].black.join() === '1024,1024' && runs[2].add === 1024 && stats >= 1,
         `${tag}: REC_IMAGE levels each frame and adds them once, with the gain ${gain} each: ${JSON.stringify(runs)} (${stats} steps after it)`);
-      ok(runs[0].src === S.raws[0].address && runs[1].src === S.raws[1].address && runs[2].src === runs[0].dst && runs[2].src2 === runs[1].dst && runs[2].dst === S.run.address, `${tag}: from the two frames' buffers into the target's`);
+      // (docs/hle-gaps/4.3.md 4.3.121: each frame first through the noise reduction, into a buffer of its own)
+      ok(noise.length === 2 && [0, 1].every((k) => noise[k].src === S.raws[k].address && noise[k].dst === runs[k].src && noise[k].mode === 1 && noise[k].copy && noise[k].black === 1024) && noise[0].dst !== noise[1].dst,
+        `${tag}: the noise reduction of each frame before the sum: ${JSON.stringify(noise)}`);
+      const list = S.requests.filter((q) => [18, 1, 11].includes(q.kind)), of = (k) => list.filter((q) => q.kind === k);
+      ok(of(18).map((q) => q.source).join() === S.raws.map((r) => r.address).join() && of(1).map((q) => q.source).join() === runs.slice(0, 2).map((r) => r.src).join() && of(11).length === 1 && of(11)[0].stage === 0xF012 && list.at(-1).kind === 11,
+        `${tag}: the library's requests, two of kind 18 and two of kind 1 before the one of kind 11: ${S.requests.map((q) => `${q.kind} ${q.source.toString(16)}`)}`);
+      ok(runs[2].src === runs[0].dst && runs[2].src2 === runs[1].dst && runs[2].dst === S.run.address, `${tag}: from the two cleaned frames into the target's`);
       ok([0, 1].every((k) => runs[k].w.join() === wb[k].join() && runs[k].ob.join() === '1024,1024,1024,1024' && wb[k][0] > 128 && wb[k][3] > 128), `${tag}: the levelling's words are the records': ${JSON.stringify(wb)}`);
       const off = sumDiffers(S, gain), mutant = sumDiffers(S, gain, 2 * GAIN_ONE);
       ok(off === 0, `${tag}: the target's Bayer buffer is the frames' sum: ${off} pixels are not`);
@@ -221,6 +238,59 @@ export async function pairSession() {
       }
     } catch (e) { t.bad.push(`${tag}: ${e.message.slice(0, 600)}`); t.checks++; }
     x?.pl.close_session();
+  }
+  return { checks: t.checks, bad: t.bad };
+}
+
+// The noise reduction of a frame (docs/hle-gaps/4.3.md 4.3.121): not of one whose record says it is cleaned, and of one with
+// four different black levels, which are brought to the largest, the level REC then adds it by
+export async function cleanedSession() {
+  const t = tester(), { ok } = t, ob = [1020, 1024, 1032, 1016];
+  let x = null;
+  try {
+    x = await open([[AUTO_GAIN, 0], [FRAMES, 2]]);
+    const u16 = (v) => new Uint8Array(new Uint16Array(v).buffer);
+    x.change.before = (records, F) => { ok(records.every((r) => x.lab.sim.read(r + F.corrected, 1)[0] === 0), 'the frames\' records say they are not cleaned'); x.lab.sim.write(records[0] + F.corrected, Uint8Array.of(1)); x.lab.sim.write(records[1] + F.black, u16(ob)); };
+    x.shot(); x.shot();
+    const S = x.sums[0], { runs, noise } = S.run, level = runs.filter((r) => r.kind === 1);
+    ok(noise.length === 1 && noise[0].src === S.raws[1].address && level[0].src === S.raws[0].address && level[1].src === noise[0].dst, `the first frame, its record's flag set, goes into the sum as it is, the second through the noise reduction: ${JSON.stringify(noise)}`);
+    ok(noise[0]?.ob.join() === ob.join() && noise[0].black === 1032 && !noise[0].copy && level[1].ob.join() === '1032,1032,1032,1032' && level[0].ob.join() === '1024,1024,1024,1024', `four black levels ${ob} become their largest: ${JSON.stringify(level.map((r) => r.ob))}`);
+    // (the buffer is MM's and free by now, but nothing has taken it)
+    const bus = x.lab.sim.m.devices.bus, n = noise[0].pitch, a = new Uint16Array(S.G.stride), b = new Uint16Array(S.G.stride), row = new Uint8Array(n);
+    let far = 0;
+    for (let y = 0; y < S.G.height; y += 97) {
+      unpackRow(S.frames[1].subarray(y * n, (y + 1) * n), a); bus.read(noise[0].dst + y * n, row); unpackRow(row, b);
+      for (let c = 0; c < noise[0].width; c++) if (b[c] !== Math.min(4095, Math.max(0, a[c] + Math.floor((1032 - ob[2 * (y & 1) + (c & 1)]) / 4 + 0.5)))) far++;
+    }
+    ok(far === 0, `the cleaned frame's pixels are moved by their site's difference: ${far} are not`);
+  } catch (e) { t.bad.push(`the cleaned frame: ${e.message.slice(0, 900)}`); t.checks++; }
+  x?.pl.close_session();
+  return { checks: t.checks, bad: t.bad };
+}
+
+// Two passes of it, at the highest sensitivity: the first's output in REC's work buffer, 14 bits a pixel (A-RAWNR-2)
+export async function twiceSession() {
+  const t = tester(), { ok } = t, tag = 'ISO 102400', { BOARD } = await import('../src/fw/board.mjs'), { API_SET } = await import('../src/lab/menu.mjs');
+  const ISO = settingNames(MODEL).id('MODE_ISO_STILL'), HIGH = 3840, pool = BOARD.noise_pool;
+  for (const bare of ON_LAB_MODEL ? [false] : [false, true]) {
+    let x = null;
+    try {
+      if (bare) BOARD.noise_pool = null;
+      x = await open([[AUTO_GAIN, 0], [FRAMES, 2]]);
+      x.lab.call(API_SET, { d0: ISO, d1: HIGH }, null, null, 50000000); x.s.settle('test MODE_ISO_STILL'); x.idle(300);
+      ok(x.lab.get(ISO) === HIGH, `${tag}: MODE_ISO_STILL ${x.lab.get(ISO)}`);
+      const a = x.shot();
+      let b = null, stop = null;
+      try { b = x.shot(); } catch (e) { stop = e.message; }
+      if (bare) { ok(/S-RAWNR: the output's .* are not on the bus's memory/.test(stop ?? '') && x.ca.images.length === 0, `${tag}: control: without the buffer's memory the second shot stops by name: ${stop?.slice(0, 600)}`); continue; }
+      ok(stop === null && a.files === 0 && b?.files === 1 && card_files(x) === 1, `${tag}: one file after the second shot: ${stop?.slice(0, 600)}`);
+      const S = x.sums[0], { runs, noise } = S.run, of = (p) => noise.filter((q) => q.pass === p), [one, two] = [of(1), of(2)];
+      ok(noise.map((q) => q.mode).join() === '4,2,4,2' && [0, 1].every((k) => one[k].src === S.raws[k].address && two[k].src === one[k].dst && two[k].dst === runs[k].src), `${tag}: two passes of each frame, one after the other: ${JSON.stringify(noise)}`);
+      if (pool) ok(one.every((q) => q.dst >= pool[0] && q.dst + q.pitch * q.height <= pool[1]), `${tag}: the first one's output inside the board's noise_pool: ${one.map((q) => q.dst.toString(16))}`);
+      ok([...NAMES, 'A-RAWNR-2'].every((n) => x.pl.stand_ins_in_use().includes(n)), `${tag}: A-RAWNR-2 in use with ${NAMES.join(', ')}`);
+      const off = sumDiffers(S, GAIN_ONE), mutant = sumDiffers(S, GAIN_ONE, 2 * GAIN_ONE);
+      ok(off === 0 && mutant > 100000, `${tag}: the target's Bayer buffer is the frames' sum: ${off} pixels are not; control: ${mutant} with 4096 for 1.0`);
+    } catch (e) { t.bad.push(`${tag}: ${e.message.slice(0, 900)}`); t.checks++; } finally { if (bare) BOARD.noise_pool = pool; try { x?.pl.close_session(); } catch { /* the session has stopped */ } }
   }
   return { checks: t.checks, bad: t.bad };
 }
@@ -300,6 +370,13 @@ export async function overlaySession() {
 // have Live GND above it), its third page ART BKT fifth
 const PAGE = 'sub_dial:+1 sub_dial:+1 sub_dial:+1 sub_dial:+1 sub_dial:+1 wait:300', FIFTH = 'down down down down ok wait:500';
 const ME_ON = `${ON_LAB_MODEL ? '' : 'down '}${FIFTH} ok wait:400 down ok wait:500`, ART_ON = `${FIFTH} ok wait:400 down wait:200 ok wait:500`;
+// the gains of a RAW file's white balance at Auto, at the four sites in 128ths: its maker note's ImageProcessing tag 0x0101,
+// red, blue and the two greens in 256ths
+function autoGains(b) {
+  const at = (x, tag) => new DataView(b.buffer, b.byteOffset).getUint32(x[tag].at, true);
+  const base = ifd(b, at(ifd(b, new DataView(b.buffer, b.byteOffset).getUint32(4, true)), 0x8769))[0x927C].at, t = ifd(b, base + at(ifd(b, base + 16, base), 0x2040), base)[0x0101];
+  return [0, 2, 3, 1].map((k) => (b[t.at + 2 * k] | b[t.at + 2 * k + 1] << 8) >> 1).join();
+}
 export async function menuSession() {
   const { openSession } = await import('../host/session.mjs');
   const t = tester(), { ok } = t, tag = 'by the menu';
@@ -311,7 +388,13 @@ export async function menuSession() {
       const go = (keys) => { for (const k of keys.split(' ')) { const r = c.step(k); if (!r.ok) throw new Error(`${k}: ${r.error}`); } };
       const now = () => [FRAMES, 'MODE_BRACKET_PICT_ONOFF', 268].map((id) => c.step(`setting:${id}`).setting.value).join(' ');
       s.set_group(10, [1, 1]);
-      go('wait:500 scene:on wait:400 s1:down wait:700 s2:down wait:500 s2:up s1:up wait:3000');
+      // (a multiple exposure's frame on its own, so that its RAW file has the scene and its levels; at one
+      // white-balance preset, the shot over it at another. Overlay's menu puts the setting back to Auto before the file
+      // is read (X), and REC takes the file's Auto gains then, its tag 0x0101: neither the one shot's gains nor the other's)
+      const step = s.storage.rec.wb_step.bind(s.storage.rec), gains = [];
+      s.storage.rec.wb_step = (...a) => { const r = step(...a); gains.push(r.gains.slice(0, 4).join()); return r; };
+      s.set_group(9, [1, 4, 1, 1]);
+      go('wait:500 scene:preset=chart scene:on SET:266=2 wait:400 s1:down wait:700 s2:down wait:500 s2:up s1:up wait:3000 SET:266=0');
       ok(s.storage.files.map((f) => f.path.slice(-4)).sort().join() === '.JPG,.ORF', `${tag}: the RAW file: ${s.storage.files.map((f) => f.path)}`);
       go(`menu wait:300 ${PAGE}`);
       if (overlay) {
@@ -330,11 +413,37 @@ export async function menuSession() {
       go('menu:down menu:up wait:500 menu:down menu:up wait:800');
       const runs = cic();
       ok(runs.length === (overlay ? 1 : 0), `${tag}: the RAW file decoded ${runs.length} times with Overlay ${overlay ? 'on' : 'off'}`);
+      const rec = s.storage.rec, n = s.storage.files.length, sum = rec.multi_sum.bind(rec);
+      let raws = null;
+      rec.multi_sum = (w, id, r) => { const p = sum(w, id, r); raws = r; return p; };
+      s.set_group(10, [1, 0]);
+      s.set_group(9, [1, 11, 1, 1]);
+      go('scene:preset=window wait:400 s1:down wait:700 s2:down wait:500 s2:up s1:up wait:3000');
+      const files = s.storage.files.map((f) => f.path.replace(/^C:\\/, '').replaceAll('\\', '/')), added = files.slice(n);
+      if (!overlay) { ok(added.length === 0 && raws === null, `${tag}: the shot with Overlay off: ${added.length} files, ${raws === null ? 'no' : 'a'} sum`); continue; }
+      ok(added.join().endsWith('.JPG') && added.length === 1, `${tag}: the shot with Overlay on: one JPEG: ${added}`);
+      const card = s.storage.card, vol = openVolume((lba, k) => card.read(lba, k)), data = (p) => vol.data(vol.find(p)), autos = autoGains(data(files.find((p) => p.endsWith('.ORF'))));
+      ok(raws?.length === 2 && raws[0].file && !raws[1].file && raws[0].black === 256 && raws[0].white === 4095 && raws[0].wb.join() === autos && raws[1].wb.join() === gains.at(-1) && new Set([autos, gains[0], gains.at(-1)]).size === 3, `${tag}: REC's sum of the file's frame, its levels the file's, and the shot's: ${JSON.stringify(raws)}, the file's tag ${autos}, the two shots' gains ${gains[0]}; ${gains.at(-1)}`);
+      // (the file's frame goes in as it is, the shot's behind the noise reduction: docs/hle-gaps/4.3.md 4.3.121)
+      const did = rec.last_sum.runs, { noise } = rec.last_sum;
+      ok(did.map((r) => r.kind).join() === '1,1,11' && did[0].src === raws[0].address && did[0].limit === 4 * raws[0].white && noise.length === 1 && noise[0].src === raws[1].address && did[1].src === noise[0].dst, `${tag}: REC_IMAGE levels each and adds them: ${JSON.stringify(did)} ${JSON.stringify(noise)}`);
+      const luma = (p) => { const f = decodeJpeg(data(p)); return { w: f.width, h: f.height, y: f.components[0].samples }; };
+      const chart = luma(files.find((p) => p.endsWith('.JPG'))), both = luma(added[0]), { w, h } = chart;
+      // the board's squares in the chart's own file, a square's inner pixels alone; in the window's pane and beside it
+      const mean = (x0, x1, dark, pic) => {
+        const at = (x, y) => chart.y[y * w + x], is = (v) => (dark ? v < 100 : v > 200);
+        let sum = 0, k = 0;
+        for (let y = Math.round(h * 0.38); y < h * 0.62; y += 3) for (let x = Math.round(w * x0); x < w * x1; x += 3) if ([-12, 12].every((d) => is(at(x + d, y)) && is(at(x, y + d)))) { sum += pic.y[y * w + x]; k++; }
+        return k > 500 ? sum / k : NaN;
+      };
+      const [inDark, inLight, outDark, outLight] = [[0.36, 0.64, true], [0.36, 0.64, false], [0.05, 0.28, true], [0.05, 0.28, false]].map((q) => [mean(...q, chart), mean(...q, both)]);
+      const seen = `dark ${inDark.map((v) => v.toFixed())}, light ${inLight.map((v) => v.toFixed())} in the pane, dark ${outDark.map((v) => v.toFixed())}, light ${outLight.map((v) => v.toFixed())} beside it (the chart's file, the overlay)`;
+      ok(both.w === w && both.h === h && Math.abs(inDark[0] - outDark[0]) < 6 && inDark[1] > outDark[1] + 60, `${tag}: the window is in the picture: ${seen}`);
+      ok(inLight[1] > inDark[1] + 15 && outLight[1] > outDark[1] + 80, `${tag}: and the RAW file's chart: ${seen}`);
       let stop = null;
-      try { go('s1:down wait:700 s2:down wait:500 s2:up s1:up wait:3000'); } catch (e) { stop = e.message; }
-      ok(overlay ? /Mode 4098\): the shot \d+ is no frame .* but Overlay's \(setting 268\)/.test(stop ?? '') : stop === null, `${tag}: the shot with Overlay ${overlay ? 'on' : 'off'}: ${(stop ?? 'no stop').slice(0, 500)}`);
-    } catch (e) { t.bad.push(`${tag}, Overlay ${overlay ? 'on' : 'off'}: ${e.message.slice(0, 600)}`); t.checks++; }
-    c?.player.close_session?.();
+      try { s.camapp.multi_record({ id: 9, frames: [{ release: null, unread: { id: raws[1].id, no: 'no frame of the lab\'s' } }, { release: 1, raw: raws[1] }], sum: [0, 0, 16, 0] }); } catch (e) { stop = e.message; }
+      ok(stop === 'no frame of the lab\'s', `${tag}: a source that is neither a capture nor a RAW file's frame is refused: ${stop}`);
+    } catch (e) { t.bad.push(`${tag}, Overlay ${overlay ? 'on' : 'off'}: ${e.message.slice(0, 600)}`); t.checks++; } finally { c?.player.close_session?.(); }
   }
   return { checks: t.checks, bad: t.bad };
 }
@@ -392,8 +501,8 @@ export async function burstSession() {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const parts = { units: multiUnits, control: controlSession, pair: pairSession, view: viewSession, alone: aloneSession, burst: burstSession, overlay: overlaySession, menu: menuSession }, which = process.argv[2] ?? 'all';
-  if (which !== 'all' && !parts[which]) { console.error(`test_multiexp.mjs: ${which}: not units, pair, view, alone, burst, overlay, menu or control`); process.exit(2); }
+  const parts = { units: multiUnits, control: controlSession, pair: pairSession, cleaned: cleanedSession, twice: twiceSession, view: viewSession, alone: aloneSession, burst: burstSession, overlay: overlaySession, menu: menuSession }, which = process.argv[2] ?? 'all';
+  if (which !== 'all' && !parts[which]) { console.error(`test_multiexp.mjs: ${which}: not units, pair, cleaned, twice, view, alone, burst, overlay, menu or control`); process.exit(2); }
   let failed = 0;
   for (const k of which === 'all' ? Object.keys(parts) : [which]) {
     const r = await parts[k]();

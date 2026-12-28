@@ -100,7 +100,8 @@ export async function orientSession() {
       const x = step('exif:DCIM/100OMSYS/*.JPG').exif;
       ok(x?.Orientation === want, `${tag}: the picture's Orientation ${x?.Orientation}, want ${want}`);
       ok(ses.player.stand_ins_in_use().includes('H-ROTINIT') === (roll !== null), `${tag}: H-ROTINIT ${roll === null ? 'not ' : ''}in use`);
-      ok(ses.pokes === undefined || ses.pokes.length === 0, `${tag}: no poke`);
+      const { pokes } = ses.summary();
+      ok(Array.isArray(pokes) && pokes.length === 0, `${tag}: no poke: ${JSON.stringify(pokes)}`);
     } finally { ses.close?.(); }
   }
   return { checks, bad };

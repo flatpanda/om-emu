@@ -13,12 +13,12 @@ lab), I (inference), ? (unknown). The round that read it: `docs/hle-gaps/4.3.md`
   (below) is the word at run-time `0x6065ff90` (D).
 - **Request kinds (D).** The request's kind is the byte at its +16; the dispatch `0x5046d814` calls the handler the
   table `0x6065a834` gives: kinds 13, 14, 16 and 17 go to `0x5046daa2`, kind 6 to `0x5046dc32` (the others to
-  `0x5046d994` and handlers of their own, not read). Each start below has one call site and the go two, all in these
-  two handlers (D: a scan of every `call` in the block). `0x5046daa2` allocates the request's id (`0x5048ba51`, the
-  bitmap `0xa32edfcc`, udf07 at `0x5048ba86`), calls the request's callback with phases 1 and 4, starts the kind (13
-  `0x5050a73c`, 14 `0x5050a797`, 16 `0x5050a7f2`, 17 `0x5050a85d`), calls phase 5, the go `0x5050a8ba` and phase 6,
-  and returns 0 (`0x9e01` when a phase refuses, `0x9e02` without an id). Kind 6's handler starts it with `0x5050a6dd`
-  and the same go (`0x5046dc62`, `0x5046dc89`).
+  `0x5046d994` and handlers of their own: `docs/hle-gaps/4.3.md` 4.3.121). Each start below has one call site and the go
+  two, all in these two handlers (D: a scan of every `call` in the block). `0x5046daa2` allocates the request's id
+  (`0x5048ba51`, the bitmap `0xa32edfcc`, udf07 at `0x5048ba86`), calls the request's callback with phases 1 and 4,
+  starts the kind (13 `0x5050a73c`, 14 `0x5050a797`, 16 `0x5050a7f2`, 17 `0x5050a85d`), calls phase 5, the go
+  `0x5050a8ba` and phase 6, and returns 0 (`0x9e01` when a phase refuses, `0x9e02` without an id). Kind 6's handler
+  starts it with `0x5050a6dd` and the same go (`0x5046dc62`, `0x5046dc89`).
 - **The issue and its wait (D, X).** A request is issued through `0x50493824` (59 call sites in the library); its
   wait `0x50493617` waits up to 1000 ms (`0x5049362a`: `0x5048e410(1000)`; the request's halfword +36 replaces the
   timeout when it is not 0, `0x50493635..3f`) and then runs the kind's end through `0x5046d7cb`. X: with no end

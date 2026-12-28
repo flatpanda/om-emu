@@ -24,10 +24,10 @@ export function callAt(img, o) {
 
 // The run-time base of a main code block (MODELS image_base): {base, at, target}. The reset head runs in place from
 // flash and leaves it with one absolute jump into its run-time copy, `mov imm32,a0; jmp (a0)` (fc dc imm32 f0 f4),
-// exactly once in the block's first 0x400 bytes (X, all 32 unpacked bodies; D, e.g. E143 0x50000082 -> 0x600210c5,
+// exactly once in the block's first 0x400 bytes (X, all 33 unpacked bodies; D, e.g. E143 0x50000082 -> 0x600210c5,
 // E144 0x500000b6 -> 0x600210f9, E129 0x500000b6 -> 0x604000f9). The target lies in the copy's first page and the
 // copy starts at page offset 0x020: base = (target & ~0xfff) | 0x020, which gives bin/fw-survey.mjs's statistical
-// base on all 32 (X). Why 0x020: the 32-byte container head before the body at a 64 KiB-aligned flash load (I).
+// base on all 33 (X). Why 0x020: the 32-byte container head before the body at a 64 KiB-aligned flash load (I).
 // Throws when the head has no such jump, more than one, or a target below the page offset.
 export function imageBase(rom) {
   const hits = [];
@@ -1221,3 +1221,16 @@ export const HEAP_POOLS = 3, HEAP_GET_SPAN = 0xa0, HEAP_INDEX_SPAN = 0x40, HEAP_
 // family (E118 0x50176e8c.., E122 0x5018704d.., E120 0x5016c88b..), whose module has no PLAY_DECODE and no PLAY_LOADDRAW
 // (E118's PLAY_LOAD decodes, 0x50b1638e, and PLAY_IMAGE scales, 0x50b16cb2); any other set of names is refused.
 export const PLAY_START = [0xfc, 0xac, null, null, null, null, 0x18, 0xdd], PLAY_START_NAME = 14, PLAY_START_STEP = 0x1b, PLAY_TASKS_SMALL = 4;
+
+// The serial driver's register addresses by controller index, [table, stride], from its receive enable `extbu d0;
+// udfu01 N,d0; mov d0,a0; add TABLE,a0; mov (a0),a1; mov (a0),a0; mov (a0),d0; or 0x100,d0; mov d0,(a1)` (E148
+// 0x600729c0 at run time, D); rule names the asking rule in the error
+const SIO_ROW = [[0x14, 0xf9, 0x14], [0xf1, 0xe0, 0xfc, 0xd0], [0xf0, 0x04, 0xf0, 0x00, 0x70, 0xfa, 0xe4, 0x00, 0x01, 0x61]];
+export function sioRegs(img, rule) {
+  const rows = [];
+  for (let p = img.indexOf(0x14); p >= 0 && p + 22 <= img.length; p = img.indexOf(0x14, p + 1)) {
+    if (bytesAt(img, p, SIO_ROW[0]) && bytesAt(img, p + 4, SIO_ROW[1]) && bytesAt(img, p + 12, SIO_ROW[2])) rows.push([u32(img, p + 8), img[p + 3]]);
+  }
+  if (rows.length !== 1) throw new Error(`${rule}: ${rows.length} receive enables of the serial driver, want one`);
+  return rows[0];
+}

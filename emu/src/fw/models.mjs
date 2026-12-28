@@ -1,5 +1,6 @@
 // The camera models the lab knows: each one's firmware release (the .BIN the vendor's updater API serves for its code),
-// the two blocks the lab reads (main code, resources) and their digests (BLOBS.sha256 and the resource prefix). E143 is
+// the two blocks the lab reads (main code, resources) and their digests: the main block's (BLOBS.sha256 has it too for
+// E142, E143, E144, E146, E147 and E148) and that of the part of the resource block the lab reads. E143 is
 // the build every address in src/lab is written against; another model translates those addresses through A()
 // (src/fw/model.mjs, backed by src/fw/ports.mjs from bin/port.mjs and the cross-build map src/fw/xmap.mjs). `overrides`
 // places an E143 address the map cannot (hex E143 address -> {to: hex address or null, why}). `panels`: the TFT and EVF
@@ -57,7 +58,8 @@ const MOVIE_TIME_ERRLOG = [0x39000903, 'the movie time query\'s frame rate is 0:
 // A movie's album queries (E143 0x503dc9ca, 0x503dd346, 0x503dd43e, 0x503dd6e6, 0x503ddd40, the code's only sites, D):
 // the album manager answers 255 while its state byte (0xa33b0060) is not 2 ("[ALBM]yet init", 0x508b7548..0x508b756c, D),
 // and it is never 2 here, since S-ALBM returns from its init; the query logs this code and goes on without the movie's
-// album. LV to the EVF on a movie in playback asks three times (E143, E146, E147, X)
+// album. LV to the EVF on a movie in playback asks three times (E143, E146, E147, X). E137, E130 and E125 ask for a
+// still's too, as playback shows it (E137 0x502b57fd, the manager's answer at 0x506319f5, its state byte 0xa268111c; D, X)
 const ALBUM_ERRLOG = [0x0410800C, 'a movie\'s album is asked for: the album manager does not run (S-ALBM)'];
 
 // The start of the buffer the settings' text is written in and read from on E134, E139, E144 and E148 (the request
@@ -66,17 +68,19 @@ const ALBUM_ERRLOG = [0x0410800C, 'a movie\'s album is asked for: the album mana
 // texts are under 1 MiB (X); a longer one stops the session at the first byte past it
 const TEXT_BUFFER = [0xB0000000, 0xB0400000];
 
-// The lens's controller and the mechanism's unit on E144 and E148 (docs/hle-gaps/4.4.md 4.4.21; E148's code, run-time
-// addresses, D; X: both bodies' sessions run on them and touch no other register): the serial controller 0x9bb00000 with
-// IRQ 3 (open 0x6022eb79), whose DMA word is the address as it is (0x6022f81a), the detect pin 77 (0x6022e834), the FCS
-// unit's two words, and the mechanism's unit 0x9ba00000 the lens's attach powers (0x600f1808, its fields 0x600f1859)
-const LENS_BOARD_E144 = {
-  lens: {
-    ssc: 0x9BB00000, irq: 3, dma: 'address', detect: { pin: 77, word: 0x9B800BAC },
-    units: [{ name: 'fcs', base: 0x9BF00000, size: 0x770, words: [0x000, 0x068] }],
-  },
+// The mechanism's unit on the E144 family's bodies with a lens mount, which the lens's attach powers (docs/hle-gaps/4.4.md
+// 4.4.21; E148's code, run-time addresses 0x600f1808 and its fields 0x600f1859, D; the same words in the same code on E144,
+// E139, E134, E137, E142, E140 and E125, X, a scan; X: their sessions touch no other register). The lens's controller and
+// detect pin are read by src/fw/facts.mjs lensPort
+const MEC_BOARD_E144 = {
   mec: { base: 0x9BA00000, size: 0x1000, regs: { 0x000: 'reset', 0x004: 'power mask', 0x030: 'fields 0', 0x034: 'fields 1', 0x038: 'fields 2' } },
 };
+
+// The audio hardware of E134, E137, E139, E144 and E148 (AUDIO_OLD: MODELS audio and the board's; docs/hle-gaps/4.5.md
+// 4.5.11; E134's addresses, D, the other four's code the same but for theirs, X: test/test_audioold.mjs): the port at
+// 0x9bf00000 with byte addresses, its ISR 0x5080885b attached to IRQ 23 at level 3 (0x50808c92), the SCA at 0x9c600000,
+// its handler 0x5080b636 on IRQ 24 at level 5 (0x5080aa7c) (src/dev/audiosca.mjs)
+const AUDIO_OLD = { port: 0x9BF00000, irq: 23, sca: 0x9C600000, sca_irq: 24, addr_shift: 0, kind: 'old' };
 
 // FACE_BEAUTY, a CPU 1 task of E143's (src/lab/cpu1.mjs CPU1_STARTS), which E146 and E147 have not (D: no start in the
 // block logs the name "TSK_FACE_BEAUTY", src/fw/facts.mjs taskStarts; their CPU 1 has 96 static tasks to E143's 97): its
@@ -170,20 +174,23 @@ const LEARNING_SHA256 = [
 // `audio`: the audio hardware a session runs with --audio auto (the default) or on (src/lab/audiohw.mjs,
 // src/dev/audio.mjs; E143): AUD_MAIN's entry and id word, the id words of the CPU 0 tasks it starts and of its CPU 2
 // tasks [word, name] (the first, its wake-up, posts the reply), OlyTaStCpu and the wake-up's reply. A body without it
-// runs --audio auto as off and refuses --audio on
+// runs --audio auto as off and refuses --audio on. AUDIO_OLD: the five bodies before the OM-1 whose audio driver is
+// E143's but for the port's place, its byte addresses and the other SCA (src/dev/audiosca.mjs; docs/hle-gaps/4.5.md
+// 4.5.11): --audio on alone runs it there
 //
 // `ui_out`: UI_OUT, the module of the camera's lamps, its operation sounds and its sound input, where the lab runs it
 // (src/lab/play.mjs H-UIOUTSTART: E134, whose file layer asks it for the card's access lamp; E143, whose AF beep is a
 // request to it; E146 and E147, as E143). Its init and its static task are read by src/fw/facts.mjs uiOutStart (fact
-// ui_out_start). A body without it does not run UI_OUT
+// ui_out_start). A body without it runs UI_OUT under control camapp 3 alone, and the TGs never
 // `serv_main`: SERV_MAIN, the AF module's event service, where the lab runs it (src/lab/play.mjs H-SERVSTART: E143,
 // E146 and E147, whose camapp 3 posts the AF module's events to it at every shot): init, its init's entry, and task,
-// its static task's entry. A body without it does not run SERV_MAIN, but every other body but the E118 family
-// under control camapp 3, by the fact serv_main (src/fw/facts.mjs servMain; docs/model-survey.md findings 192, 198)
+// its static task's entry. A body without it does not run SERV_MAIN, but every other body does under
+// control camapp 3, by the fact serv_main (src/fw/facts.mjs servMain; docs/model-survey.md findings 192, 198, 216)
 // `lens_native`: the lens on the mount runs natively, the default (src/lab/lens.mjs with S-LENSMCU; OM_EMU_LENS=stand-in
 // takes S-LENS; docs/hle-gaps/4.4.md 4.4.2), on a body whose card's file system runs too; the driver's addresses are read
 // by src/fw/facts.mjs lensDriver (fact lens_driver). A body without it has S-LENS (src/lab/camapp.mjs), locked on the
-// mount (src/lab/play.mjs slens_locked; docs/hle-gaps/4.7.md 4.7.57)
+// mount (src/lab/play.mjs slens_locked; docs/hle-gaps/4.7.md 4.7.57); so has one with 'option', unless
+// OM_EMU_LENS=native asks for the native lens (docs/model-survey.md finding 220)
 // `res_nand`: the resource tables are loaded natively from the NAND at the play bring-up where the host gives the
 // NAND (env.nand; src/lab/resnand.mjs H-RESINIT, S-RESNAND): loader, USTART_L's resource loader; size and read,
 // res_size and res_read; slot, where USTART_L loads sound 0; erase, the NAND access's erase operation; sound {load,
@@ -609,10 +616,12 @@ export const MODELS = {
     // work_pool: the pool of REC's work buffers (its construction's words, 0x50512f29 and 0x50512f2f, D);
     // still_pool: the image library's pictures between a still's requests (0x505132ad, D);
     // hires_pool: that of a High Res Shot's composition (0x50513138 and 0x5051313e, D);
-    // gnd_pool: that of Live GND's two frames after the noise reduction (0x50512fe8 and 0x50512fee, D)
+    // gnd_pool: that of Live GND's two frames after the noise reduction (0x50512fe8 and 0x50512fee, D);
+    // noise_pool: the noise reduction's work buffer between two passes (0x50521cba and 0x50521cb3, D)
     board: { family: 'E143', vsc: { unapplied: VSC_UNAPPLIED }, play_banks: [0xC917E480, 0xD2B44480 + 4 * 0x99C6000],
       work_pool: [0x47FD8000, 0x47FD8000 + 0x2DFE3400], still_pool: [0x832F1080, 0x832F1080 + 0x19C2000], gio_keys: GIO_KEYS_E143,
-      hires_pool: [0x08000000, 0x08000000 + 0x6E000000], gnd_pool: [0x75FBB400, 0x75FBB400 + 0x4000000] },
+      hires_pool: [0x08000000, 0x08000000 + 0x6E000000], gnd_pool: [0x75FBB400, 0x75FBB400 + 0x4000000],
+      noise_pool: [0x79FBB400, 0x79FBB400 + 0x7FFB000] },
     vsc_extra: [0x6800, 0x1400],
     // the touch panel runs (no touch: false) since 2026-11-14, as E147's: E143's driver and controller with a close
     // that waits for the touch task before its release (0x501ea754: OlyEvSt of pattern 4 on its flag at 0x501ea77d,
@@ -972,11 +981,13 @@ export const MODELS = {
     // work_pool: the pool of REC's work buffers (its construction's words, 0x505220ad and 0x505220b3, D);
     // still_pool: the image library's pictures between a still's requests (0x505223d4, D);
     // hires_pool: that of a High Res Shot's composition (0x505222bc and 0x505222c2, D);
-    // gnd_pool: that of Live GND's two frames after the noise reduction (0x5052216c and 0x50522172, D)
+    // gnd_pool: that of Live GND's two frames after the noise reduction (0x5052216c and 0x50522172, D);
+    // noise_pool: the noise reduction's work buffer between two passes (0x50530ea2 and 0x50530e9b, D)
     board: {
       family: 'E143', library: { base: 0x3FFD0000, size: 0x30000, image: [0, 0x30000 - 0xEFE0, 0xEFE0] },
       vsc: { unapplied: VSC_UNAPPLIED }, play_banks: [0xC917E480, 0xD2B44480 + 4 * 0x99C6000], work_pool: [0x4DFD4400, 0x4DFD4400 + 0x31FE0C00], still_pool: [0x8C7D1800, 0x8C7D1800 + 0x19C2000],
       hires_pool: [0x08000000, 0x08000000 + 0x7D800000], gnd_pool: [0x7FFB5000, 0x7FFB5000 + 0x4000000],
+      noise_pool: [0x83FB5000, 0x83FB5000 + 0x7FFB000],
       gio_keys: { pins: [
         { pin: 18, word: 0x9B880680, status: 0x9B882F8C, enable: 0x9B8830CC, bits: [0x1, 0x2], irq: 66, shared: false },
         { pin: 20, word: 0x9B880700, status: 0x9B882F94, enable: 0x9B8830D4, bits: [0x1, 0x2], irq: 68, shared: false },
@@ -1072,7 +1083,9 @@ export const MODELS = {
     // three handlers (0x613e4cd2, 0x613e4cf2, 0x613e4d12: acknowledge +0x1020, +0xc18, +0x1c and set event-flag bits 1, 2, 4) on IRQs
     // 159, 160 and 161 at level 5; the C3D driver's clock and reset code (0x60cd1119..0x60cd1218) writes the page at +0x4000
     // (D, read in this body's run-time image). The device: src/dev/c3d.mjs
-    board: { family: 'E144', ...LENS_BOARD_E144, text_buffer: TEXT_BUFFER, c3d: { base: 0x9C200000, clock: 0x9C204000, irqs: { vg: 159, copy: 160, fill: 161 }, level: 5 }, stub_pages: [0x98800000, 0x98F20000, 0x9A200000, 0x9B800000, 0x9B801000, 0x9BC00000, 0x9BD00000, 0x98200000, 0x98600000, 0x98300000, 0x99E00000] },
+    // the audio hardware (AUDIO_OLD), with --audio on alone
+    audio: {},
+    board: { family: 'E144', audio: AUDIO_OLD, ...MEC_BOARD_E144, text_buffer: TEXT_BUFFER, c3d: { base: 0x9C200000, clock: 0x9C204000, irqs: { vg: 159, copy: 160, fill: 161 }, level: 5 }, stub_pages: [0x98800000, 0x98F20000, 0x9A200000, 0x9B800000, 0x9B801000, 0x9BC00000, 0x9BD00000, 0x98200000, 0x98600000, 0x98300000, 0x99E00000] },
   },
   E148: {
     name: 'OM-5 II', bin: 'OLY_E_148_1100_0000_0000.BIN', version: '1.1', res_block: 'blk017c0000.OE.0101.bin', checked: true,
@@ -1142,7 +1155,9 @@ export const MODELS = {
     // three handlers (0x613e4cd2, 0x613e4cf2, 0x613e4d12: acknowledge +0x1020, +0xc18, +0x1c and set event-flag bits 1, 2, 4) on IRQs
     // 159, 160 and 161 at level 5; the C3D driver's clock and reset code (0x60cd0df6..0x60cd0ef5) writes the page at +0x4000
     // (D, read in this body's run-time image). The device: src/dev/c3d.mjs
-    board: { family: 'E144', ...LENS_BOARD_E144, text_buffer: TEXT_BUFFER, c3d: { base: 0x9C200000, clock: 0x9C204000, irqs: { vg: 159, copy: 160, fill: 161 }, level: 5 }, stub_pages: [0x98800000, 0x98F20000, 0x9A200000, 0x9B800000, 0x9B801000, 0x9BC00000, 0x9BD00000, 0x98200000, 0x98600000, 0x98300000, 0x99E00000] },
+    // the audio hardware (AUDIO_OLD), with --audio on alone
+    audio: {},
+    board: { family: 'E144', audio: AUDIO_OLD, ...MEC_BOARD_E144, text_buffer: TEXT_BUFFER, c3d: { base: 0x9C200000, clock: 0x9C204000, irqs: { vg: 159, copy: 160, fill: 161 }, level: 5 }, stub_pages: [0x98800000, 0x98F20000, 0x9A200000, 0x9B800000, 0x9B801000, 0x9BC00000, 0x9BD00000, 0x98200000, 0x98600000, 0x98300000, 0x99E00000] },
     // through E144 (port_via): the map from E144 pairs 9.50M instructions with 41 conflicts, the one from E143 2.47M
     // with 66 (X: port.json port_via.map and map, bin/port.mjs), and the OM-5 it succeeds has the same main block size
     // and its resource block at the same file offset
@@ -1165,7 +1180,9 @@ export const MODELS = {
   // committed), pinned in BLOBS.sha256; rom_* and res_* are the main block's and the resource prefix's
   // digests by the lab's own path (src/fw/olyfw.mjs labBlocks, src/fw/resprefix.mjs resPrefix with the block's load
   // address, X). panels: the vendor's specification's dot counts as RGB pixels, 1.037M dots 720 x 480 and 2.36M dots
-  // 1024 x 768 (I: unchecked; nothing reads panels yet), null where it gives no geometry or the body has no EVF.
+  // 1024 x 768 (I), null where it gives no geometry or the body has no EVF. Read for the touch panel's bounds, the bodies
+  // without an EVF and the page's touch pixels. On the TGs it is not the composite's size, which is the channel's view:
+  // 1440 x 480 on E145, 960 x 480 on E129 and E132 (src/lab/display.mjs panel_view).
   // board.family: the family scan's (src/fw/board.mjs FAMILIES, whose comments name the bodies scanned, X); the
   // family's per-body facts are read by bin/port.mjs (src/fw/ports.mjs FACTS), none is given here.
   E139: {
@@ -1198,8 +1215,13 @@ export const MODELS = {
     // 32 x 67 = {77, its pin word, IRQ 40, the group handler, status 0x9b801e4c, enable 0x9b801f28, type-0 bit 0x40,
     // type-1 bit 0x80}, the words shared with the group's other pins (D); the message line is port 3, the word 0x64
     // (the port byte reader 0x50048fbd reads bit 31 of 0x58..0x68, D)
+    // the lens on the mount natively where asked for (OM_EMU_LENS=native; X: test/test_lens.mjs; docs/model-survey.md
+    // finding 220)
+    lens_native: 'option',
+    // the audio hardware (AUDIO_OLD), with --audio on alone
+    audio: {},
     board: {
-      family: 'E144', scpu: { ticks: true, events: { pending: 0x50, ports: 0x58, count: 5, irq: 166, message: 3 } },
+      family: 'E144', ...MEC_BOARD_E144, audio: AUDIO_OLD, scpu: { ticks: true, events: { pending: 0x50, ports: 0x58, count: 5, irq: 166, message: 3 } },
       text_buffer: TEXT_BUFFER,
       scpu_link: {
         ready: { pin: 77, word: 0x9B800BAC, status: 0x9B801E4C, enable: 0x9B801F28, bits: [0x40, 0x80], irq: 40, shared: true },
@@ -1305,8 +1327,13 @@ export const MODELS = {
     // 32 x 67 = {77, its pin word, IRQ 40, the group handler, status 0x9b801e4c, enable 0x9b801f28, type-0 bit 0x40,
     // type-1 bit 0x80}, the words shared with the group's other pins (D); the message line is port 3, the word 0x64
     // (the port byte reader 0x500486b8 reads bit 31 of 0x58..0x68, D)
+    // the lens on the mount natively where asked for (OM_EMU_LENS=native; X: test/test_lens.mjs; docs/model-survey.md
+    // finding 220)
+    lens_native: 'option',
+    // the audio hardware (AUDIO_OLD), with --audio on alone
+    audio: {},
     board: {
-      family: 'E144', scpu: { ticks: true, events: { pending: 0x50, ports: 0x58, count: 5, irq: 166, message: 3 } },
+      family: 'E144', ...MEC_BOARD_E144, audio: AUDIO_OLD, scpu: { ticks: true, events: { pending: 0x50, ports: 0x58, count: 5, irq: 166, message: 3 } },
       text_buffer: TEXT_BUFFER,
       scpu_link: {
         ready: { pin: 77, word: 0x9B800BAC, status: 0x9B801E4C, enable: 0x9B801F28, bits: [0x40, 0x80], irq: 40, shared: true },
@@ -1359,7 +1386,7 @@ export const MODELS = {
     date_prompt_panel: 206,
     // the card's file system natively (src/lab/storage.mjs; X: modelcheck's card); its HLS media side by the rule
     // as E144's (hls 'rule', X: test/test_storage.mjs --hls)
-    card_fs: { native: true, hls: 'rule' },
+    card_fs: { native: true, hls: 'rule', errlog: [ALBUM_ERRLOG] },
     // the accelerometer: as E144's (X: test/test_acc.mjs --session)
     acc_native: true,
     // REC_FILE natively, at the addresses src/fw/facts.mjs recFileQueue reads (X: test_storage's S2 file, its Exif
@@ -1370,7 +1397,12 @@ export const MODELS = {
     // three handlers (0x611c64d2, 0x611c64f2, 0x611c6512: acknowledge +0x1020, +0xc18, +0x1c and set event-flag bits 1, 2, 4) on IRQs
     // 159, 160 and 161 at level 5; the C3D driver's clock and reset code (0x60c2890b..0x60c28a0c) writes the page at +0x4000
     // (D, read in this body's run-time image). The device: src/dev/c3d.mjs
-    board: { family: 'E144', c3d: { base: 0x9C200000, clock: 0x9C204000, irqs: { vg: 159, copy: 160, fill: 161 }, level: 5 } },
+    // the lens on the mount natively where asked for (OM_EMU_LENS=native; X: test/test_lens.mjs; docs/model-survey.md
+    // finding 220)
+    lens_native: 'option',
+    // the audio hardware (AUDIO_OLD), with --audio on alone
+    audio: {},
+    board: { family: 'E144', ...MEC_BOARD_E144, audio: AUDIO_OLD, c3d: { base: 0x9C200000, clock: 0x9C204000, irqs: { vg: 159, copy: 160, fill: 161 }, level: 5 } },
     // the image engine's jobs 0-10 (src/dev/fenykl/, host/dspjob.mjs). bank: the program table in the .BIN's block
     // 0x106, one 16-byte entry per job {flash address, size, 0, 0}, the flash address mapped to the block's body as
     // address - load - 0x20 (D; X: entry 8 placed at its program address runs as job 8's copy, test/test_fenykl.mjs).
@@ -1379,15 +1411,18 @@ export const MODELS = {
     // instead, D). wrappers: each job's wrapper (notation), called with a0 = the job's record; it reloads the program
     // through load (bit 1 << job of the reload mask) and calls submit (job, 0, record, flags), which copies 17 words of
     // the record into a packet from alloc and posts it to CPU 1 (D). start (a0 = packet + 8, d0 = 0, d1 = 1) calls the
-    // job's setter from the table at setters, status reads the slot, finisher completes it, stop clears it (D, X: job
-    // 8 end to end). slots: the word per engine slot the start and status read the running packet from (D)
+    // job's setter from the table at setters. status answers the slot's bit 5, the engine's end (0x502f84dd). end is what
+    // the interrupt's code calls first (0x502f77df): the go and bit 10 cleared, bit 8 set, the job's own end entry from
+    // the table at 0x61e93110, and that entry's answer plus 1; where bit 0 of it is set, finisher completes the job
+    // (0x502f781a). stop clears the slot (D, X: job 8 end to end). slots: the word per engine slot the start and the
+    // interrupt's code read the running packet from (D)
     engine: {
       bank: 0x45b20020, programs: [0xa411f540, 0xa4170d40, 0xa41cc140, 0xa41e5540, 0xa41f9d40, 0xa420b540, 0xa4217540,
         0xa421c540, 0xa422b540, 0xa422d140, 0xa4265540],
       wrappers: [0x502f72e1, 0x502f72ee, 0x502f72fc, 0x502f7343, 0x502f738a, 0x502f73d1, 0x502f7421, 0x502f7471,
         0x502f74b8, 0x502f755b, 0x502f75a3],
-      load: 0x50146040, submit: 0x502f75cb, alloc: 0x50002327, start: 0x502f8539, status: 0x502f8484,
-      finisher: 0x502f8468, stop: 0x502f8429, setters: 0x61e92ff0, slots: 0x8ff001b0,
+      load: 0x50146040, submit: 0x502f75cb, alloc: 0x50002327, start: 0x502f8539, status: 0x502f84c5,
+      end: 0x502f8484, finisher: 0x502f8468, stop: 0x502f8429, setters: 0x61e92ff0, slots: 0x8ff001b0,
     },
     // the map from E144 pairs 7.94M instructions with 107 conflicts, the one from E139 7.43M with 99; through E144, 119
     // of the overrides carry (66 not null), 14 against the direct map's answer and 12 fail, through E139 109 (64), 15
@@ -1418,7 +1453,10 @@ export const MODELS = {
     // REC_FILE natively, at the addresses src/fw/facts.mjs recFileQueue reads (X: test_storage's S2 file, its Exif
     // Model 'E-P7')
     rec_native: true,
-    board: { family: 'E144' },
+    // the lens on the mount natively where asked for (OM_EMU_LENS=native; X: test/test_lens.mjs; docs/model-survey.md
+    // finding 220)
+    lens_native: 'option',
+    board: { family: 'E144', ...MEC_BOARD_E144 },
     // the map from E144 pairs 3.47M instructions with 116 conflicts, the one from E139 4.63M with 115, the one from
     // E137 3.92M with 141; through E144, 116 of the overrides carry (63 not null), 16 against the direct map's answer
     // and 10 fail, through E139 108 (63), 17 and 3, through E137 128 (65), 14 and 4 (X: port.json port_via.map,
@@ -1458,7 +1496,10 @@ export const MODELS = {
     // REC_FILE natively, at the addresses src/fw/facts.mjs recFileQueue reads (X: test_storage's S2 file, its Exif
     // Model 'E-M10MarkIV')
     rec_native: true,
-    board: { family: 'E144' },
+    // the lens on the mount natively where asked for (OM_EMU_LENS=native; X: test/test_lens.mjs; docs/model-survey.md
+    // finding 220)
+    lens_native: 'option',
+    board: { family: 'E144', ...MEC_BOARD_E144 },
     // the map from E142 pairs 6.56M instructions with 81 conflicts, the one from E144 3.49M with 111; through E142, 134
     // of the overrides carry (60 nulls) and none fails, through E144 118 (53) and 8 fail (X: port.json port_via.map,
     // carried, carry_failed, bin/port.mjs with each). The two ports give the same places but for three E143 addresses
@@ -1488,11 +1529,14 @@ export const MODELS = {
     // second_slot: the second card slot, its detect UI_IN's level alone (docs/hle-gaps/4.8.md 4.8.17). cab.copy_all: the
     // media control's command 2, whose case of the application's switch (0x507a0c24..) calls the picture file API's copy
     // all (0x502e8bf8, D); S-MDAEND takes its end (docs/hle-gaps/4.8.md 4.8.30; X: test/test_copyall.mjs)
-    card_fs: { native: true, hls: 'rule', second_slot: true, cab: { copy_all: 2 } },
+    card_fs: { native: true, hls: 'rule', errlog: [ALBUM_ERRLOG], second_slot: true, cab: { copy_all: 2 } },
     // REC_FILE natively, at the addresses src/fw/facts.mjs recFileQueue reads (X: test_storage's S2 file, its Exif
     // Model 'E-M1MarkII')
     rec_native: true,
-    board: { family: 'E144' },
+    // the lens on the mount natively where asked for (OM_EMU_LENS=native; X: test/test_lens.mjs; docs/model-survey.md
+    // finding 220)
+    lens_native: 'option',
+    board: { family: 'E144', ...MEC_BOARD_E144 },
     // the map from E134 pairs 4.22M instructions with 28 conflicts, the one from E139 3.85M (37), from E144 4.72M
     // (51); through E134 108 of the overrides carry (54 nulls) and 7 fail, 60 lab addresses stay unplaced, through
     // E139 96 (45), 13 and 60, through E144 104 (53), 20 and 68 (X: port.json port_via.map, carried, carry_failed,
@@ -1612,7 +1656,7 @@ export const MODELS = {
     date_prompt_panel: 206,
     // the card's file system natively (src/lab/storage.mjs; X: modelcheck's card); its HLS media side by the rule
     // as E144's (hls 'rule', X: test/test_storage.mjs --hls)
-    card_fs: { native: true, hls: 'rule' },
+    card_fs: { native: true, hls: 'rule', errlog: [ALBUM_ERRLOG] },
     // REC_FILE natively (src/lab/rec.mjs; src/fw/facts.mjs recFileInline: the REC version before the E144 family's;
     // X: test_storage's session, 2026-11-11)
     rec_native: true,

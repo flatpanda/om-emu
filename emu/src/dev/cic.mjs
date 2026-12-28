@@ -19,10 +19,10 @@
 //           +0x040 and +0x048 = 2: storage, only +0x048 = 1 starts
 //   +0x084 the raw frame >> 4 and +0x08c the strip >> 4, in both directions; +0x088 the columns in units of 32 bytes
 //   (the buffer's | the coded ones << 16; X: 268 and 261, 5360 and 5220 columns of 20 a unit at 12 bits,
-//   0x510172c1..0x51017334), +0x094 the limit >> 5 bytes, or the decoder's length in units of 32, +0x0c0 0 the encoder
-//   and 1 the decoder, +0x0c4 the depth's code (7: 12 bits), +0x0e4 the decoder's length in bytes, +0x104 the coded
-//   columns | the rows << 16, +0x108 the rows, +0x0c8..+0x0e0 and +0x100 the coding's 14 parameters (PARAM_WORDS; the
-//   strip's own tags hold them again), +0x090 0
+//   0x510172c1..0x51017334; 18 at 14 bits, E146 0x51021063), +0x094 the limit >> 5 bytes, or the decoder's length in
+//   units of 32, +0x0c0 0 the encoder and 1 the decoder, +0x0c4 the depth's code (7: 12 bits; 10: 14), +0x0e4 the
+//   decoder's length in bytes, +0x104 the coded columns | the rows << 16, +0x108 the rows, +0x0c8..+0x0e0 and +0x100 the
+//   coding's 14 parameters (PARAM_WORDS; the strip's own tags hold them again), +0x090 0
 //   +0x140  the length of the last strip coded (read and dropped once at a start)
 //   +0x16c  a word the driver reads after an encoder's end, which REC puts into the file's tag 0x0654 (0x50550400):
 //           A-CIC-2
@@ -38,7 +38,7 @@
 // its one caller has one (0x50503df5), so the words behind +0x140 stay unknown here.
 // On that layout nothing is coded: the encoder ends every run at the limit and the decoder is refused, as no session of
 // the lab's reaches either there.
-// Refused with a bus error at the start: a depth other than 12 bits (the packing of the others is not known), a
+// Refused with a bus error at the start: a depth other than 12 and 14 bits (the packing of the others is not known), a
 // parameter the driver does not write, a frame or a strip off the bus's memory, a strip that is no stream of the
 // encoder's (what the error bits mean is not known); and an offset no operand of the driver names, a value of +0x000 it
 // does not write, a width other than 4 and a debugger write.
@@ -48,12 +48,13 @@
 // The decoder leaves the buffer's columns behind the coded ones as they were (?).
 import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';
 import { hex8 } from '../util/hex.mjs';
-import { CicError, PACK12, decode, encode, packRow, unpackRow } from './ciccodec.mjs';
+import { CicError, PACK12, PACK14, decode, encode, packRow, packRow14, unpackRow, unpackRow14 } from './ciccodec.mjs';
 
 const SIZE = 0x1000;
 const STATUS = 0x004, ENABLE = 0x008, GO = 0x048, RAW = 0x084, COLUMNS = 0x088, STRIP = 0x08c, LIMIT = 0x094, DECODE = 0x0c0, DEPTH = 0x0c4, BYTES = 0x0e4, SIZE_WORD = 0x104, ROWS = 0x108, LENGTH = 0x140;
 const S_END = 4, S_LIMIT = 8;
-const DEPTH_12 = 7;
+// the depths whose packing is known, by +0x0c4's code
+const DEPTHS = { 7: { bits: 12, pack: PACK12, put: packRow, get: unpackRow }, 10: { bits: 14, pack: PACK14, put: packRow14, get: unpackRow14 } };
 const range = (lo, hi) => Array.from({ length: (hi - lo) / 4 + 1 }, (_, i) => lo + 4 * i);
 // the offsets every board's driver names
 const COMMON = [0x000, STATUS, ENABLE, 0x040, 0x044, GO, ...range(0x084, 0x094), ...range(0x0c0, 0x0e4), ...range(0x100, 0x108), 0x140, 0x16c, 0x180, 0x184];
@@ -71,7 +72,9 @@ const PARAM_WORDS = [['SepBitNum', 0x0c8, 0, 32], ['ThPred', 0x0cc, 0, 16], ['Im
 // the words a start writes before its go (a decoder's +0x0e4 too)
 const NEED = [...range(0x084, 0x094), ...range(0x0c0, 0x0e0), ...range(0x100, 0x108)];
 export const RUN_NS = 1e6;
-const RUNS_KEPT = 16;
+// the runs kept in the log: one shot's .ORFs are read from it at its end (src/lab/rec.mjs image_native), 27 at the ISO, A-B
+// and G-M brackets together (docs/hle-gaps/4.3.md 4.3.70)
+const RUNS_KEPT = 32;
 
 export class Cic {
   // bus: the memory (src/dev/bus.mjs); cfg: the board's cic {base, irq, layout}
@@ -141,10 +144,11 @@ export class Cic {
   // null: none), or the reason the run is refused
   code(run) {
     const [mem, used] = run.blocks, word = this.r(SIZE_WORD), width = word & 0xffff, height = word >>> 16;
-    if (run.depth !== DEPTH_12) return `the depth code ${run.depth}: only 12 bits (${DEPTH_12}) has a known packing`;
-    if (height !== this.r(ROWS) || width !== used * 2 * PACK12.pixels || used > mem || !width || !height) return `+0x088 ${hex8(this.r(COLUMNS))}, +0x104 ${hex8(word)} and +0x108 ${hex8(this.r(ROWS))} give no frame`;
+    const D = DEPTHS[run.depth];
+    if (!D) return `the depth code ${run.depth}: only 12 bits (7) and 14 (10) have a known packing`;
+    if (height !== this.r(ROWS) || width !== used * 2 * D.pack.pixels || used > mem || !width || !height) return `+0x088 ${hex8(this.r(COLUMNS))}, +0x104 ${hex8(word)} and +0x108 ${hex8(this.r(ROWS))} give no frame`;
     const params = Object.fromEntries(PARAM_WORDS.map(([k, o, at, bits]) => [k, bits === 32 ? this.r(o) : (this.r(o) >>> at) % 2 ** bits]));
-    const frame = { width, height, depth: 12 }, pitch = mem * 2 * PACK12.bytes, bytes = used * 2 * PACK12.bytes, raw = run.op === 'encode' ? run.src : run.dst;
+    const frame = { width, height, depth: D.bits }, pitch = mem * 2 * D.pack.bytes, bytes = used * 2 * D.pack.bytes, raw = run.op === 'encode' ? run.src : run.dst;
     if (!this.bus.span(raw, pitch * height)) return `the raw frame's ${height} rows of ${pitch} bytes from ${hex8(raw)} are not on the bus's memory`;
     if (run.op === 'decode') {
       const n = this.r(BYTES);
@@ -155,11 +159,11 @@ export class Cic {
       const px = decode(strip, frame, params);
       run.length = n;
       const data = new Uint8Array(bytes * height);
-      for (let y = 0; y < height; y++) packRow(px, y * width, data, y * bytes, width);
+      for (let y = 0; y < height; y++) D.put(px, y * width, data, y * bytes, width);
       return { status: S_END, data, at: raw, row: bytes, pitch };
     }
     const px = new Uint16Array(width * height), row = new Uint8Array(bytes);
-    for (let y = 0; y < height; y++) { this.bus.read(raw + y * pitch, row); unpackRow(row, 0, px, y * width, width); }
+    for (let y = 0; y < height; y++) { this.bus.read(raw + y * pitch, row); D.get(row, 0, px, y * width, width); }
     const strip = encode(px, frame, params);
     if (strip.length > run.limit) return { status: S_LIMIT, data: null };
     if (!this.bus.span(run.dst, strip.length)) return `the strip's ${strip.length} bytes from ${hex8(run.dst)} are not on the bus's memory`;

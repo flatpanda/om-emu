@@ -1,5 +1,6 @@
 // The camera's own sleep (src/lab/sleep.mjs H-TTIMER and H-SLEEP, the option sleep on; camapp.mjs S-LONGTIMER and
-// H-AWAKE; docs/hle-gaps/4.7.md 4.7.59), on E143, E146 and E147:
+// H-AWAKE; docs/hle-gaps/4.7.md 4.7.59), on E143, E146 and E147. H-SLEEP ends the session at the sleep's command; since
+// H-SUSPEND (test_suspend.mjs, 4.7.71) that is what a session without the other cores does, here by the mutant no-suspend:
 //   sleepSession  (firmware) on the body of OM_EMU_MODEL, through the Player. With sleep on: the firmware's own timer
 //                 task publishes the start's 3 s and 1 s timers (0x03010033, 0x03010032); a key sets the sleep's timer
 //                 (class 1, number 1) to MODE_SLEEP's 60 s, again at the next key, so a timer about to run out
@@ -24,7 +25,7 @@ async function player(opts, wall = () => performance.now() / 1000, env2 = {}) {
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: wall, ...env2 };
-  return new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true, ...opts }, env);
+  return new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true, ...(opts.sleep === 'on' ? { x_mutant: 'no-suspend' } : {}), ...opts }, env);
 }
 // one input through the Player's loop, its result
 function give(pl, inp) {
@@ -95,8 +96,10 @@ export async function sleepSession() {
     wait(pl, 6000);
     ok(seen.events.includes(0x03010033) && seen.events.includes(0x03010032), `the start's 3 s and 1 s timers run out in the firmware's own task: ${seen.events.map((e) => e.toString(16))}`);
     ok(pl.phase === 'off' && pl.error === null && pl.slept?.how === 'sleep', `without a key: the sleep's command (${pl.phase}, ${JSON.stringify(pl.slept)} ${pl.error?.message ?? ''})`);
+    // LV is a key too; the eye sensor's input is none
+    const look = [give(pl, { type: 'switch', id: 'eye', value: 1 }).error, give(pl, { type: 'key', id: 'lv', action: 'down' }).error];
+    ok(/no session/.test(look[0] ?? '') && look[1] === null && pl.phase === 'running' && pl.log.at(-1).input.woken_by === 'lv' && pl.session.device === 'tft', `LV wakes it too: ${JSON.stringify(look)} (${pl.phase}, ${JSON.stringify(pl.log.at(-1).input)})`);
     // MODE_SLEEP off
-    give(pl, { type: 'control', op: 'power', value: 1 });
     seen = watch(pl);
     give(pl, TOKEN('SET:32=0'));
     press(pl, 'info');

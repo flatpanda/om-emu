@@ -77,6 +77,10 @@ export class SysWatchdog {
     // CPU 0's task, as OlyTaSt starts it
     const w = lab.sim.read(f.words[0], 2), tid = w[0] | w[1] << 8, entry = [...lab.nk.tasks()].find(([t]) => t === tid)?.[1][0];
     if (entry === undefined || lab.nk.state(tid) !== 0x10) throw new FirmwareError(`H-SYSWDT: CPU 0's SYS_WDT, task ${tid} (the id word ${h8(f.words[0])}): ${entry === undefined ? 'none' : 'not dormant'}`);
+    // its queue's id word, the first halfword it loads (0x5003cd28): the sleep stops and starts it there (suspend.mjs)
+    const o = entry - NOTATION, code = lab.image.subarray(o, o + 0x80), at = code.findIndex((v, i) => v === 0xFC && code[i + 1] === 0xAC);
+    if (at < 0) throw new FirmwareError(`H-SYSWDT: CPU 0's SYS_WDT ${h8(entry)} loads no queue word`);
+    this.queue = new DataView(code.buffer, code.byteOffset + at + 2, 4).getUint32(0, true);
     lab.lt.allow.add(entry);
     const [rc] = lab.nk.svc('act_tsk', { d0: tid });
     if (rc !== K.E_OK) throw new FirmwareError(`H-SYSWDT: act_tsk(${tid}) = ${rc}`);

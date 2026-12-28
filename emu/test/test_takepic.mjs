@@ -78,6 +78,7 @@
 import { fileURLToPath } from 'node:url';
 import { settingNames } from '../host/setnames.mjs';
 import { MODEL as MODEL_IMPORTED } from '../src/fw/model.mjs';
+import { partNamed } from './testrun.mjs';
 
 const h8 = (v) => '0x' + (v >>> 0).toString(16);
 // the sequence's state-4 handler after the event id and the phase (0x50c5b2f2: d0 the phase, the id at (16,sp)); the
@@ -197,13 +198,14 @@ export async function takePicUnits() {
     && outF.calls[0]?.[1] === 0x04040025 && outF.afresult_step?.ok === false && AFRESULT_E143.ng === 0x04040025,
     `S-AFRESULT: in focus ${JSON.stringify(inF.calls)}, not in focus ${JSON.stringify(outF.calls)} (publish ${h8(AFRESULT_E143.publish)})`);
   ok(mf.calls.length === 0 && mf.afresult_step === null && mf.afresult_events === 0, `S-AFRESULT: none where S1 runs no AF (${JSON.stringify(mf.calls)})`);
-  const keyStub = (afr, { route = false, downs = ['s1'], funcs = [] } = {}) => {
+  const keyStub = (afr, { route = false, downs = ['s1'], funcs = [], asked = false } = {}) => {
     const st = { posts: [], timed: [], uploads: [], log: [], funcs: [...funcs], recording: null, takepic_held: null, takepic_due: null, takepic_on: route, shooting: true, s1_af: null, af_stage: null,
       native_cbs_step: new Set(), native_shot_started: false, afresult_step: afr, release: 0, views: new Map(),
       in_recview: false, s: { scene: null, opts: {}, lab: { lab_time: () => 0, get: (id) => (id === 19 ? 5 : 0) }, pressed: new Set(downs) },
-      timer: null, release_timer: () => null, release_bulb: () => false, release_refused() {}, takepic_auto_wait() {}, release_series: () => null, procap_start() {}, aebkt: null, aebkt_sync() {}, half_af: () => true, focus_ok: () => true, af_lock() {}, af_lock_post() {}, post(n) { st.posts.push(n); }, at(t, n) { st.timed.push(n); }, tick() {},
+      timer: null, release_timer: () => null, release_bulb: () => false, release_refused() {}, takepic_auto_wait() {}, release_series: () => null, several_with: () => null, merge_open() {}, procap_start() {}, aebkt: null, aebkt_sync() {}, half_af: () => true, focus_ok: () => true, af_lock() {}, af_lock_post() {}, post(n) { st.posts.push(n); }, at(t, n) { st.timed.push(n); }, tick() {},
       af_upload(i, f) { st.uploads.push([i, f.length]); } };
-    for (const m of ['key', 'relseq_retired', 'takepic_lists', 'release_start', 'release_expose', 'frame_open', 'release_recview', 'finger_down']) st[m] = CamApp.prototype[m];
+    for (const m of ['key', 'relseq_retired', 'takepic_lists', 'release_start', 'release_expose', 'frame_open', 'release_recview', 'finger_down', 's1_result', 'af_native']) st[m] = CamApp.prototype[m];
+    if (asked) st.native_cbs_step.add(camapp.CBS.START_FOCUS);
     st.key(downs);
     return st;
   };
@@ -211,6 +213,18 @@ export async function takePicUnits() {
   ok(native.posts.length === 0 && native.uploads.length === 1 && native.uploads[0][1] === 1 && native.afresult_step === null
     && relseq.posts.join() === 'START_FOCUS,END_FOCUS',
     `S-AFRESULT: S1 with the AF result in the step posts ${JSON.stringify(native.posts)} (want none; S-AFOSD ${JSON.stringify(native.uploads)}), without it S-RELSEQ's ${JSON.stringify(relseq.posts)}`);
+  // the AF's result after the key's step (docs/hle-gaps/4.4.md 4.4.24): with START_FOCUS in the step S1 waits for it, and
+  // S-SCENE focuses once when it comes; not without START_FOCUS (MF), nor under the mutant afresult-late, nor after S1 up
+  const late = ({ asked = true, mutant = null, up = false } = {}) => {
+    const st = keyStub(null, { route: true, asked }), before = st.s1_af;
+    st.focused = 0; st.procap_end = () => {}; st.s.opts = { mutant }; st.s.scene_focus = () => { st.focused += 1; };
+    if (up) st.key([], false, ['s1']);
+    st.af_native(true); st.af_native(true);
+    return [before, st.s1_af, st.focused, st.osd_native ?? false];
+  };
+  const lates = [late(), late({ asked: false }), late({ mutant: 'afresult-late' }), late({ up: true })];
+  ok(JSON.stringify(lates) === '[[false,true,1,true],[false,false,0,false],[false,false,0,false],[false,null,0,false]]',
+    `the AF's result after the key's step: [S1's AF before, after, S-SCENE's focuses, the firmware's frame]: ${JSON.stringify(lates)}`);
   // S-RELSEQ retired on S-TAKEPIC's native route (4.1.21): an S1 with no take-ready in its step and an S2 with no
   // take-picture request post nothing and time nothing; off the route (S-TAKEPIC off, control camapp 1) S-RELSEQ's
   // S2 posts its callbacks as before; a movie on the route stops the session
@@ -649,12 +663,12 @@ export async function takePicBodyEvents() {
     seen.length = 0; relseq.length = 0;
     key('s1', 'down'); idle(600);
     const s1 = seen.splice(0), i794 = s1.indexOf('event 794 in phase 102'), i781 = s1.indexOf('event 781 in phase 102');
-    // S-AFRESULT publishes only where the sequence posted START_FOCUS in the step (4.1.21): E146 and E147 start in MF
-    // (the focus-mode property reads 1, X), so there no 781 comes and no S-RELSEQ post either; where it does, before 794
+    // S-AFRESULT publishes only where the sequence posted START_FOCUS in the step (4.1.21): E146 and E147 start in S-AF
+    // (the lever's SW_1, 4.1.38), so each S1 posts it, one 781 comes before 794, and S-RELSEQ posts nothing
     const AFS = ca.afresult_events;
     ok(phase() === 103 && ca.takerdy_events === 1 && s1[0] === 'event 826 in phase 101' && i794 > 0
-      && (AF ? (AFS > 0 ? i781 > 0 && i781 < i794 : i781 < 0) && relseq.length === 0 : i781 < 0 && relseq.join() === 'START_FOCUS,END_FOCUS'),
-      `${MODEL}: S1 ${JSON.stringify(s1)}, phase ${phase()} (want 103); ${AF ? `S-AFRESULT (${AFS} event(s)): 781 before 794 where published, none else; no S-RELSEQ post` : 'no S-AFRESULT facts: no 781, S-RELSEQ\'s START_FOCUS and END_FOCUS'} (${JSON.stringify(relseq)})`);
+      && (AF ? AFS === 1 && i781 > 0 && i781 < i794 && relseq.length === 0 : i781 < 0 && relseq.join() === 'START_FOCUS,END_FOCUS'),
+      `${MODEL}: S1 ${JSON.stringify(s1)}, phase ${phase()} (want 103); ${AF ? `S-AFRESULT (${AFS} event(s)): one, 781 before 794; no S-RELSEQ post` : 'no S-AFRESULT facts: no 781, S-RELSEQ\'s START_FOCUS and END_FOCUS'} (${JSON.stringify(relseq)})`);
     seen.length = 0; relseq.length = 0;
     const p0 = posts.length, r0 = replies.length;
     key('s2', 'down'); idle(700);
@@ -681,10 +695,11 @@ export async function takePicBodyEvents() {
     seen.length = 0;
     const p2 = posts.length;
     key('s1', 'down'); idle(600); key('s2', 'down'); idle(700); key('s2', 'up'); key('s1', 'up'); idle(2000);
-    const second = seen.splice(0), take2 = posts.slice(p2).filter((x) => x.q === TAKE_Q && x.command === TAKE_COMMAND);
+    const second = seen.splice(0), af2 = second.indexOf('event 781 in phase 102'), take2 = posts.slice(p2).filter((x) => x.q === TAKE_Q && x.command === TAKE_COMMAND);
     ok(second.includes('event 791 in phase 106') && second.includes('event 790 in phase 106') && second.includes('event 786 in phase 109') && second.at(-1) === 'event 1078 in phase 111' && phase() === 101
+      && (AF ? ca.afresult_events === 2 && af2 > 0 && af2 < second.indexOf('event 794 in phase 102') : af2 < 0)
       && take2.length === 1 && ca.card_images() === 2 && ca.takepic_replies === 2 && ca.takecmpl_events === 2 && relseq.join() === (AF ? '' : 'START_FOCUS,END_FOCUS'),
-      `${MODEL}: a second full shot ${JSON.stringify(second)}, phase ${phase()}; pictures ${ca.card_images()}, replies ${ca.takepic_replies}, take-complete events ${ca.takecmpl_events}, S-RELSEQ's posts ${JSON.stringify(relseq)}`);
+      `${MODEL}: a second full shot ${JSON.stringify(second)}, phase ${phase()}; pictures ${ca.card_images()}, replies ${ca.takepic_replies}, take-complete events ${ca.takecmpl_events}, AF results ${ca.afresult_events}, S-RELSEQ's posts ${JSON.stringify(relseq)}`);
     ok(FREE ? take2[0]?.shot === 1 && frees.length === 1 && frees[0][0] === 1 && frees[0][1] === h8(W.free_return) && second.includes('788 for shot 1')
       : take2[0]?.shot === 2 && frees.length === 0 && allocs.length === 2,
       `${MODEL}: ${FREE ? 'S-TAKEFREE: the second shot on shot 1 again, freed through CapBuf_TakeBuff at its S1' : 'no S-TAKEFREE facts: the application frees nothing, the second shot is shot 2'} (request ${JSON.stringify(take2)}, frees ${JSON.stringify(frees)}, allocations ${JSON.stringify(allocs)})`);
@@ -697,6 +712,7 @@ export async function takePicBodyEvents() {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const which = process.argv[2] ?? 'all';
+  partNamed(which, ['all', 'units', 'session', 'normal']);
   const { MODEL } = await import('../src/fw/model.mjs');
   let r;
   if (which === 'units') r = await takePicUnits();

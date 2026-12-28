@@ -59,7 +59,7 @@ function status() {
     running: true, model: MODEL, name: MODEL_INFO.name, phase: pl?.phase ?? null, stopped: sess.stopped(), gui: lab ? st.gui_name ?? null : null,
     device: st.device ?? null, lab_ns: lab?.lab_time() ?? null, frame: pl?.frame?.[3] ?? null,
     panels: lab ? lab.panels.slice(-PANELS_MAX).map(([, p]) => p) : [], drawn_text: lab ? [...texts.keys()] : [],
-    ...(held ? { paused: paused() } : {}), nvram: st.nvram ?? null, patch: sum.patch, errors: sum.errors,
+    ...(held ? { paused: paused() } : {}), nvram: st.nvram ?? null, ...(sum.card_notes ? { card_notes: sum.card_notes } : {}), patch: sum.patch, errors: sum.errors,
   };
 }
 
@@ -83,6 +83,11 @@ function screenshot({ file, output = 'display', card } = {}) {
   return { ...(rec.stale ? { stale: rec.stale } : {}), ...kept, size: rec.size, device: rec.device, source: rec.source, gui: rec.gui, png: fs.readFileSync(target).toString('base64') };
 }
 
+// the picture with a start's or a step's answer: one that cannot be had is said beside what ran, not in its place
+function shot() {
+  try { return { screenshot: screenshot() }; } catch (e) { return { screenshot_error: e.message }; }
+}
+
 // om_start's arguments that are not openSession's options as they are, and the option's key of the others
 const OWN_ARGS = new Set(['model', 'nvram', 'settle_ms', 'wait_ms', 'screenshot']);
 const optionKey = (k) => k.replace(/_(.)/g, (_, c) => c.toUpperCase());
@@ -91,15 +96,15 @@ async function start(a) {
   // no download here, as bin/session.mjs
   if (await provision('mcp.mjs', { make: false })) throw new Error(`${MODEL}'s firmware is not here: node emu/bin/fetch-fw.mjs --model ${MODEL}`);
   const notes = [];
-  // every other argument is openSession's option of the name (card_put: cardPut); an empty text is an argument not given
-  const options = Object.fromEntries(Object.entries(a).filter(([k, v]) => !OWN_ARGS.has(k) && v !== '').map(([k, v]) => [optionKey(k), v]));
+  // every other argument is openSession's option of the name (card_put: cardPut)
+  const options = Object.fromEntries(Object.entries(a).filter(([k, v]) => !OWN_ARGS.has(k)).map(([k, v]) => [optionKey(k), v]));
   sess = await openSession({ model: MODEL, goOn: true, atStop, say: (line) => notes.push(line),
     ...(a.nvram === 'default' ? { nvramDefault: true } : { nvram: a.nvram ?? 'off' }), ...(a.settle_ms !== undefined ? { settle: a.settle_ms } : {}), ...options });
   watchText();
   let ok = sess.first.ok;
   const wait = a.wait_ms ?? BOOT_WAIT_MS;
   if (ok && wait > 0) ok = sess.step(`wait:${wait}`).ok;
-  return { ok, status: status(), notes, ...(ok && a.screenshot ? { screenshot: screenshot() } : {}) };
+  return { ok, status: status(), notes, ...(ok && a.screenshot ? shot() : {}) };
 }
 
 // om_step. The batch: the call whose tokens run now, answered when they are done, when one fails (openSession's goOn: the
@@ -145,9 +150,10 @@ function finish() {
   batch = null;
   if (error && sess.stopped()) error += '; the camera has stopped: a restart token starts it again, or om_start another';
   const left = a.tokens.slice(i);
-  reply(id, () => ({ ok: error === null, ...(error ? { error } : {}), ...(left.length ? { not_run: left } : {}), steps, status: status(), ...(a.screenshot && !error ? { screenshot: screenshot() } : {}) }));
+  reply(id, () => ({ ok: error === null, ...(error ? { error } : {}), ...(left.length ? { not_run: left } : {}), steps, status: status(), ...(a.screenshot && !error ? shot() : {}) }));
 }
 function atStop(rec) {
+  if (batch === null) return 'resume';           // lab time of another call (om_setting's write): no tokens would let it go
   held = rec;
   try {
     record(rec);
@@ -207,6 +213,7 @@ function setting(a) {
   }
   const before = debugOp('setting', { setting: a.setting }).setting;
   if (a.value === undefined) return before;
+  if (!held && debugOp('breakpoints').pcs.length) throw new Error(`om_setting: a breakpoint is armed, and only om_step can be held at one: write it with om_step's token SET:${before.id}=${a.value}, or give break:off first`);
   token(`SET:${before.id}=${a.value}`);
   const { value, hex } = debugOp('setting', { setting: before.id }).setting;
   return { id: before.id, name: before.name, before: before.value, value, hex };

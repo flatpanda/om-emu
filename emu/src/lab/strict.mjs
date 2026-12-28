@@ -169,8 +169,9 @@ export function allowed(list, kind, at, addr) {
   return null;
 }
 
-// One run's strict log, across its sessions (a host makes one and passes it as env.strict; src/lab/sim.mjs makes one
-// for OM_STRICT=1 when the host passes none). arm() for each machine gives src/core/mem.mjs setStrict's config.
+// One run's strict log, across its sessions (a host makes one and passes it as env.strict: host/session.mjs, and for
+// OM_STRICT checks/lib/env.mjs strictEnv in the other node hosts). arm() for each machine gives src/core/mem.mjs
+// setStrict's config.
 export class StrictLog {
   // cache: the data-cache model's options ({kib, ways}, src/core/dcache.mjs; true: its defaults), or null: none
   // allow: another allowlist by model than STRICT_ALLOW with the image's rules (stockRules, added by arm)
@@ -204,8 +205,17 @@ export class StrictLog {
     if (this.kinds !== null) this.r.reads.push({ lo: this.kinds.at, hi: this.kinds.end, cls: 'kind-table' });
     this.hold = new IrqHold({ nsPerInsn, report: (h) => this.held(h) });
     this.cache = this.cacheOpts ? new DataCache({ ...this.cacheOpts, report: (...x) => this.report(...x) }) : null;
-    return { hold: this.hold, fetch: (pc, len) => this.fetched(pc, len), stores: r.stores.map((x) => [x.lo, x.hi]), reads: this.r.reads.map((x) => [x.lo, x.hi]), report: (kind, a, w, dir, v) => this.report(kind, a, w, dir, v),
+    return { hold: this.hold, save: () => this.save(), back: (state) => this.back(state), fetch: (pc, len) => this.fetched(pc, len), stores: r.stores.map((x) => [x.lo, x.hi]), reads: this.r.reads.map((x) => [x.lo, x.hi]), report: (kind, a, w, dir, v) => this.report(kind, a, w, dir, v),
       ...(this.cache ? { cache: { model: this.cache, lo: 0x60000000, hi: (0x60000000 + dram) >>> 0 } } : {}) };
+  }
+  // what the watches follow of the machine's run, for its snapshot, and back at its restore (src/machine.mjs): the hold,
+  // the image's changed bytes, the modes that draw, the cache's lines. The findings are the log's and stay
+  save() {
+    return { hold: this.hold.save(), written: new Map(this.written), drawing: new Map(this.drawing), cache: this.cache?.save() ?? null };
+  }
+  back({ hold, written, drawing, cache }) {
+    this.hold.back(hold); this.written = new Map(written); this.drawing = new Map(drawing);
+    if (cache !== null) this.cache.back(cache);
   }
   // src/core/mem.mjs's report: kind 'misaligned', 'store' or 'read'; a the access's address (either view). The data-
   // cache model's: kind one of STRICT_CACHE_CLASSES, with its where, and for cache-dma-stale from: {device, pc, ret} of

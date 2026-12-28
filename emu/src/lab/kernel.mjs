@@ -5,7 +5,7 @@ import { A, MODEL_INFO, isUnmapped, IMAGE_BASE, IMAGE_END, fact } from '../fw/mo
 import { BOARD } from '../fw/board.mjs';
 import * as IRQ from './irq.mjs';
 import { CALLER, CORE_INDEX, DATA, ISR_CALLER, ISR_SP, SAVED, FirmwareError, disasm, install_core_index, runtime, where, cat, bytes, i32le } from './hle.mjs';
-import { SP, packRegs } from './sim.mjs';
+import { SP } from './sim.mjs';
 import { ValueError, AssertionError } from './errors.mjs';
 import { show } from '../util/show.mjs';
 import { hex, hexDigits as fx } from '../util/hex.mjs';
@@ -190,6 +190,12 @@ const INIT_TASK_ENTRY = A(0x5002CCA5);
 // with interrupts off up to the next idle point (docs/hle-gaps/4.1.md 4.1.27)
 export const TASK_PSW = 0x0F00;
 
+// CPU 0 stands in the firmware's own sleep (src/lab/suspend.mjs H-SUSPEND): thrown out of a wait of the lab task's at that
+// place, which the wait keeps (LabTask.parked) for the next one to go on from. regs: CPU 0's registers there
+export class Parked extends Error {
+  constructor(regs) { super('CPU 0 sleeps'); this.regs = regs; }
+}
+
 export class LabTask {
   constructor(nk, pri = 1, stack_top = null, stack_size = 0x60000, allow_tasks = []) {
     this.nk = nk; this.hle = nk.hle; this.sim = nk.hle.sim;
@@ -219,6 +225,8 @@ export class LabTask {
     // frame in the kernel, in a settle (after its interrupt sources) and where nothing else made a task ready, that runs
     // lab time to the next device event and returns true (false: no such wait); null without the DISPLAY task
     this.idle_time = null;
+    this.parked = null;           // Parked: CPU 0 sleeps, and the lab task's last wait has not returned
+    this.wait_target = null;      // the running wait's lab time (elapse_until), null in a settle
     this.wait_ended = null;       // called at the end of each settle and elapse_until (src/lab/appwait.mjs), or null
   }
   tcb(tid) { return this.nk.tcb(tid); }
@@ -234,8 +242,9 @@ export class LabTask {
     return this.hle._loop(IDLE_DONE, IDLE_SP, 20000);
   }
   _dispatch_code() {
-    const [dm, ds] = this.hle.frame(DISPATCH);
     const start = IDLE_DONE - 22;
+    if (this._dispatch_bytes !== undefined) { this.sim.write(start, this._dispatch_bytes); return start; }
+    const [dm, ds] = this.hle.frame(DISPATCH);
     const parts = [bytes(0x00)];
     let at = start + 1;
     for (const [fn, m, s] of [[LOCK, 0, 0], [DISPATCH, dm, ds], [UNLOCK, 0, 0]]) {
@@ -243,7 +252,8 @@ export class LabTask {
       at += 7;
     }
     if (at !== IDLE_DONE) throw new AssertionError('');
-    this.sim.write(start, cat(...parts, bytes(0xcb)));
+    this._dispatch_bytes = cat(...parts, bytes(0xcb));
+    this.sim.write(start, this._dispatch_bytes);
     return start;
   }
   start() {
@@ -276,7 +286,7 @@ export class LabTask {
     // calls (a0)` at 0x50017d99..0x50017dae, a2 = (0x97f00004)[core], D) and CPU 3's kcb[88], never built in the lab,
     // holds 0 for every level (X: the 2 ms tick's level 3 taken at the PDT get_result's entry went to address 0)
     const nest = this.nk.kcb(28), cur = this.nk.kcb(96), mine = this.tcb(this.tid), sim = this.sim, core = this.nk.cpu;
-    this.hle.call_psw = () => (sim.u32(CORE_INDEX) === core && sim.read(nest, 1)[0] === 0 && sim.u32(cur) === mine ? this.task_psw : 0);
+    this.hle.call_psw = () => (sim.u32(CORE_INDEX) === core && sim.u8(nest) === 0 && sim.u32(cur) === mine ? this.task_psw : 0);
     return this.tid;
   }
   // A task whose entry returns at once (`retf [],0` or `ret [],0`) runs no firmware code and is started as the
@@ -323,7 +333,7 @@ export class LabTask {
           this._irq_open = true;
           this.native_opens += 1;
           const regs = { ...r, psw: IRQ.IDLE_PSW, fault: 0 };
-          if (this.sim.packet('G' + packRegs(regs)) !== 'OK') throw new AssertionError('');
+          this.sim.put_registers(regs);
           return;
         }
         this._irq_open = false;
@@ -350,7 +360,7 @@ export class LabTask {
     if ((this.state(this.tid) & 0xF) === 2 || madeReady) {
       const start = this._dispatch_code();
       const regs = { ...this.sim.registers(), pc: start, sp: IDLE_SP, psw: this.task_psw, fault: 0, ...SAVED };   // H-TASKPSW
-      if (this.sim.packet('G' + packRegs(regs)) !== 'OK') throw new AssertionError('');
+      this.sim.put_registers(regs);
       return;
     }
     throw new FirmwareError(`all tasks blocked (lab task ${this.tid} state ${tts(this.state(this.tid))}) and no interrupt made one ready`);
@@ -367,8 +377,7 @@ export class LabTask {
   // (0x50017bdd: CPU 1 empties its list at its tick) up to the instruction limit (X: the main dial in a paused movie,
   // docs/hle-gaps/4.8.md 4.8.58)
   _wait_mark() {
-    const st = this.sim.m.timeState?.() ?? null;
-    return st === null ? null : `${st.retired},${st.t}`;
+    return this.sim.m.timeMark?.() ?? null;
   }
   _wait_untouched() { return this._wait_left !== null && this._wait_left !== undefined && this._wait_left === this._wait_mark() && !this._irq_waits(); }
   _irq_waits() {
@@ -382,6 +391,23 @@ export class LabTask {
     if (!this.sim.m.machineTime) return;
     this.sim.m.timeHold(false);
     this._wait_left = this._wait_mark();
+  }
+  // One wait of the lab task's: its call of twai_sem, whose return the idle point's signal makes. While CPU 0 sleeps
+  // (parked) the call is one already made: CPU 0 goes on where it stood, and the wait ends when that call returns or
+  // CPU 0 is back in its sleep with nothing to do before target
+  _wait_run(limit, target) {
+    const p = this.parked ?? null, hle = this.hle;
+    this.wait_target = target;
+    try {
+      if (p === null) return this.nk.svc('twai_sem', { d0: this.settle_sem, d1: 0xFFFFFFFF }, null, limit)[0];
+      this.parked = hle.asleep = null;
+      this.sim.set_registers(p.regs);
+      return s32(hle.call_on(limit).d0);
+    } catch (e) {
+      if (!(e instanceof Parked)) throw e;
+      this.parked = hle.asleep = e;
+      return E_OK;
+    } finally { this.wait_target = null; }
   }
   make_settle_sem() {
     const pk = new Uint8Array(12), dv = new DataView(pk.buffer);
@@ -415,8 +441,8 @@ export class LabTask {
     this._settle_current = log;
     if (this.nk.intc !== null) this._accepted_seen = this.nk.intc.u32(IRQ.D_ACCEPTED_TOTAL);
     let rc;
-    this._wait_hold(this._wait_untouched());
-    try { [rc] = this.nk.svc('twai_sem', { d0: this.settle_sem, d1: 0xFFFFFFFF }, null, limit); }
+    this._wait_hold(!this.parked && this._wait_untouched());
+    try { rc = this._wait_run(limit, null); }
     finally { this.on_idle = previous; this.settling = false; this._settle_current = null; this._wait_end(); }
     if (rc !== E_OK) throw new FirmwareError(`settle: twai_sem = ${rc}`);
     this.wait_ended?.();
@@ -442,8 +468,8 @@ export class LabTask {
     this._settle_current = log;
     if (this.nk.intc !== null) this._accepted_seen = this.nk.intc.u32(IRQ.D_ACCEPTED_TOTAL);
     let rc;
-    this._wait_hold(this._wait_untouched());
-    try { [rc] = this.nk.svc('twai_sem', { d0: this.settle_sem, d1: 0xFFFFFFFF }, null, limit); }
+    this._wait_hold(!this.parked && this._wait_untouched());
+    try { rc = this._wait_run(limit, target); }
     finally { this.on_idle = previous; this.settling = false; this._settle_current = null; this._wait_end(); }
     if (rc !== E_OK) throw new FirmwareError(`elapse: twai_sem = ${rc}`);
     this.wait_ended?.();
@@ -454,18 +480,18 @@ export class LabTask {
 
 // The firmware's sns_ctx (SVC.sns_ctx) read in place: true while the running CPU is outside a task's context (the
 // nesting byte its KCB +28 points to, which in_interrupt raises, is not 0)
-export function non_task_context(lab) { return lab.sim.read(lab.nk.kcb(28), 1)[0] !== 0; }
+export function non_task_context(lab) { return lab.sim.u8(lab.nk.kcb(28)) !== 0; }
 export function in_interrupt(lab, body) {
   const sim = lab.sim, nk = lab.nk;
   const nest = nk.kcb(28), flags = nk.kcb(16);
-  const n = sim.read(nest, 1)[0], f = sim.read(flags, 1)[0];
+  const n = sim.u8(nest), f = sim.u8(flags);
   if (n + 1 > 255) throw new ValueError('bytes must be in range(0, 256)');
   sim.write(nest, bytes(n + 1));
   sim.write(flags, bytes(f | 1));
   try { return body(); }
   finally {
     sim.write(nest, bytes(n));
-    if (n === 0) sim.write(flags, bytes(sim.read(flags, 1)[0] & ~1 & 0xFF));
+    if (n === 0) sim.write(flags, bytes(sim.u8(flags) & ~1 & 0xFF));
   }
 }
 export function isr_call(lab, fn, regs = null) {

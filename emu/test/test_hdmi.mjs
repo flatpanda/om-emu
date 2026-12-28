@@ -70,7 +70,8 @@
 //                channel 0 composed at the format's size with the GUI on it, 1080i refused with FIELD_MODE; 0x39 written
 //                for 480p alone; the colorimetry change and the open of a 3840 wide format's infoframes run as functions
 //                with the output open; then the live view on 480p (the whole 4:3 scene) and 720p, and no request once
-//                the cable is out. Controls: with 0x38 refused the 480p open ends the session, with the AVI words
+//                the cable is out; the 1080i60 sink and the live view in either order, the second refused by name.
+//                Controls: with 0x38 refused the 480p open ends the session, with the AVI words
 //                refused the colorimetry change does
 //   hdmiLossSession  (firmware, E143, E146 or E147; docs/hle-gaps/4.9.md 4.9.14) the default control: the sink noddc, whose
 //                DDC acknowledges nothing: on E143 and E146 a command each 1000 ticks for as long as the lab looks, with no
@@ -94,7 +95,7 @@ import { BUS } from '../src/core/mem.mjs';
 import { BOARD } from '../src/fw/board.mjs';
 import { PLUG, UNPLUG, LINES, HPD, RX_SENSE, EDID, W_EDID_LEN, W_DDC_READS, W_SCDC_WRITES, W_DDC_REFUSE, W_DDC_REFUSED } from '../src/dev/hdmi.mjs';
 import { sinkEdid, sinkByName, SINKS, SINK_NAME, SINK_VICS } from '../src/lab/edid.mjs';
-import { EXPECTED_ERRLOG, OPENED_WORD } from '../src/lab/display.mjs';
+import { A_HILIGHT_ON_BIT, EXPECTED_ERRLOG, OPENED_WORD } from '../src/lab/display.mjs';
 
 const throwsAs = (fn, cls) => { try { fn(); return false; } catch (e) { if (e === cls || e instanceof cls) return true; throw e; } };
 const le32 = (v) => new Uint8Array([v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255]);
@@ -558,6 +559,7 @@ export async function hdmiMenuSession() {
   try { await menuBody(ok, bad); } catch (e) { ok(false, `${(await import('../src/fw/model.mjs')).MODEL}: session: ${e.message.slice(0, 600)}`); }
   return { checks, bad };
 }
+const DETAIL = 'SS_PLAY_SINGLE/ID_ST_DISP_DETAIL', NO_PICTURE = 'SS_PLAY_SINGLE/ID_ST_NO_PICTURE';
 async function menuBody(ok, bad) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
@@ -591,6 +593,7 @@ async function menuBody(ok, bad) {
     lab.vsc.set_assume(0, bits);
     return c;
   };
+  const gui = () => lab.state_names.get(lab.state());
   const pics = {};
   const take = (name) => {
     const c = lab.compose('hdmi', true, true), [n, total] = c.raw.length ? nonBackground(c.raw, bg) : [0, 1];
@@ -620,7 +623,8 @@ async function menuBody(ok, bad) {
   // (A-HILIGHT-1 takes the unit written off too, so the control drops both)
   ok(noA20.status === 'FEATURE_UNOBSERVED' && at(HILIGHT1_OFF)(noA20),
     `${MODEL}: control, channel 0 without A20 and A-HILIGHT-1: playback's HILIGHT1 refused: ${noA20.status} ${JSON.stringify(noA20.errors.slice(0, 2))}`);
-  run('info', 'INFO');
+  const before = gui(), info = run('info', 'INFO');
+  ok(before === NO_PICTURE && gui() === NO_PICTURE && same(info, play), `${MODEL}: with no picture on the card INFO changes nothing: ${before}, ${gui()}, the same picture ${same(info, play)}`);
   const live = run('play', 'PLAY back');
   ok(live.n === back.n, `${MODEL}: the shooting screen after playback: ${live.n} pixels, ${back.n} before`);
   run('s1', 'S1');
@@ -631,8 +635,10 @@ async function menuBody(ok, bad) {
   const pic = run('play', 'PLAY of the shot');
   ok(pic.drawn & 1, `${MODEL}: playback shows the picture taken as channel 0's IMG1: drawn ${pic.drawn}`);
   // INFO over the picture, to its detail view, whose highlight unit is drawn on channel 0 as on the panels (A-HILIGHT-1,
-  // A-HILIGHT-2; test_hilight.mjs), and round again
-  for (let k = 1; k <= 5; k++) run('info', `INFO ${k} on the picture`);
+  // A-HILIGHT-2; test_hilight.mjs), and round again; the other views have the unit off
+  const infos = Array.from({ length: 5 }, (_, k) => { const p = run('info', `INFO ${k + 1} on the picture`); return { gui: gui(), on: Boolean(p.assumed & A_HILIGHT_ON_BIT), other: !same(p, pic) }; });
+  ok(infos.some((x) => x.gui === DETAIL) && infos.some((x) => x.gui !== DETAIL) && infos.every((x) => x.on === (x.gui === DETAIL)) && infos.every((x) => x.gui !== DETAIL || x.other),
+    `${MODEL}: INFO's detail view has its highlight unit on channel 0, the other views not: ${JSON.stringify(infos)}`);
   run('play', 'PLAY back again');
   ok(errs.every((c) => c === PALETTE_AGAIN), `${MODEL}: the keys log the palette set's warning alone: ${JSON.stringify([...new Set(errs)].map((c) => '0x' + c.toString(16)))}`);
   pl.run_input({ type: 'hdmi', action: 'unplug' });
@@ -776,8 +782,9 @@ async function liveBody(ok) {
     const p = sp.lab.sim.m.devices.vsc.img1(0), at = p && [p.x0, p.y0, p.w, p.h];
     let err = null;
     try { err = ps.run_input({ type: 'key', id: 'info', action: 'down' }).error ?? null; if (!err) { idle(ps, 150); ps.run_input({ type: 'key', id: 'info', action: 'up' }); idle(ps, 500); } } catch (e) { err = e.message; }
-    ok(waits && (mutant ? JSON.stringify(at) === JSON.stringify([...VIEW.at, ...VIEW.size]) && /HIST_UNMODELLED/.test(err ?? '') : JSON.stringify(at) === '[0,0,1920,1080]' && err === null),
-      `${MODEL}: a shot, the plug, PLAY and INFO${mutant ? `, the mutant ${mutant} (control)` : ''}: a request waited (${waits}), the picture at ${JSON.stringify(at)}, INFO ${err?.slice(0, 200) ?? 'ok'}`);
+    const view = sp.lab.state_names.get(sp.lab.state());
+    ok(waits && view === DETAIL && (mutant ? JSON.stringify(at) === JSON.stringify([...VIEW.at, ...VIEW.size]) && /HIST_UNMODELLED/.test(err ?? '') : JSON.stringify(at) === '[0,0,1920,1080]' && err === null),
+      `${MODEL}: a shot, the plug, PLAY and INFO${mutant ? `, the mutant ${mutant} (control)` : ''}: a request waited (${waits}), the picture at ${JSON.stringify(at)}, INFO to ${view}, ${err?.slice(0, 200) ?? 'ok'}`);
     if (!err) {
       key(ps, 'play'); idle(ps, 500);
       const c = look(ps);
@@ -796,8 +803,8 @@ async function liveBody(ok) {
     idle(as, 300);
     key(as, 's2');
     idle(as, 2500);
-    const c = look(as), g = sa.hdmi_view.sent.size;
-    ok(good(c) && (c.drawn & 1) && JSON.stringify(g) === JSON.stringify(size), `${MODEL}: Image Aspect ${name} on channel 0: ${g}, ${c.status} ${JSON.stringify(c.errors)}, drawn ${c.drawn}`);
+    const c = look(as), { size: g, at } = sa.hdmi_view.sent;
+    ok(good(c) && (c.drawn & 1) && JSON.stringify([g, at]) === JSON.stringify([size, [(1920 - size[0]) / 2, 0]]), `${MODEL}: Image Aspect ${name} on channel 0: ${g} at ${at}, ${c.status} ${JSON.stringify(c.errors)}, drawn ${c.drawn}`);
   }
   as.close_session();
 
@@ -922,6 +929,24 @@ async function sinkBody(ok) {
     ok(view.sends === before && view.start === null && ls.lab.sim.u32(OPENED_WORD) === 1, `${MODEL} ${name}: the unplug sends nothing: ${before}, ${view.sends}`);
   }
   lv.close_session();
+
+  // the interlaced sink and the live view, whose histogram the unit refuses: the second of the two is refused by name and
+  // the session goes on; with the first taken back, the other is taken (play.mjs two_fields_refused)
+  const tf = open(), t1 = tf.session, refusedBy = (inp) => { try { tf.run_input(inp); return null; } catch (e) { return `${e.name}: ${e.message}`; } }, live = (on) => ({ type: 'scene', change: { liveview: on } }), i60 = { type: 'hdmi', action: 'plug', sink: '1080i60' };
+  tf.run_input(i60);
+  const one = refusedBy(live(true));
+  idle(tf, 1500);
+  const still = refusedBy({ type: 'scene', change: { ev: 9 } });
+  unplug(tf);
+  const back = refusedBy(live(true));
+  idle(tf, 500);
+  const two = refusedBy(i60);
+  idle(tf, 1500);
+  const plain = refusedBy({ type: 'hdmi', action: 'plug', sink: '1080p60' });
+  ok([one, two].every((x) => /^ValueError: .*1080i60 and the scene's live view do not go together/.test(x ?? '')) && [still, back, plain].every((x) => x === null) && t1.scene.liveview && t1.hdmi_plugged,
+    `${MODEL}: the interlaced sink and the live view, in either order: ${J([one, two])}; another change, the live view after the unplug, another sink: ${J([still, back, plain])}`);
+  idle(tf, 500);
+  tf.close_session();
 
   // the control: the word 0x38 refused, as the model had it until 2026-12-25
   const cl = open(), dev2 = cl.session.lab.sim.m.devices.hdmi, write2 = dev2.write.bind(dev2);
@@ -1163,16 +1188,17 @@ async function forceBody(ok) {
   ok(due === null && slice && pl.phase === 'off' && pl.error === null && pl.slept === null && pl.own_off?.reason === 'FORCE' && last.input.type === 'internal' && last.input.what === 'power off',
     `${MODEL}: with --sleep on it is not the sleep: ${J(due)}, ${pl.phase}, ${J([pl.slept, pl.own_off])}, ${J(last?.input)}`);
 
-  // the control: no watch on shutDown
+  // the control: no watch on shutDown: the power-off runs on to a NAND write the lab does not model (X)
   pl = open();
   pl.session.lab.hooks.delete(runtime(POWER_OFF.shutdown.entry));
   let err = null;
   try { pl._apply(MENU); for (let i = 0; i < 40 && pl.session; i++) pl.session.idle_slice(pl.session.lab.lab_time() + 50e6); } catch (e) { err = e.message; }
-  ok(err !== null && pl.phase !== 'off', `${MODEL}: control, unwatched the power-off ends in an error: ${pl.phase} ${err?.slice(0, 200)}`);
+  ok(pl.phase !== 'off' && /S-FSNAND: NAND access 0x10100 /.test(err ?? ''), `${MODEL}: control, unwatched the power-off ends in an error: ${pl.phase} ${err?.slice(0, 200)}`);
   try { pl.close_session(); } catch { /* the session stopped */ }
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
+  (await import('./testrun.mjs')).partNamed(process.argv.slice(2), ['--session', '--camapp3', '--menu', '--live', '--sinks', '--loss', '--force']);
   const u = hdmiUnits();
   console.log(`HDMI port units: ${u.checks - u.bad.length}/${u.checks}`);
   u.bad.forEach((x) => console.log('  ', x));

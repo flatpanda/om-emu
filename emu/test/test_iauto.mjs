@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { sceneStart } from '../src/lab/camapp.mjs';
 import { openVolume } from '../refs/volume.mjs';
 import { readExif } from '../refs/exif.mjs';
+import { partNamed } from './testrun.mjs';
 
 const TV = 41002, AV = 41018;                                  // the settings the plan's Tv and Av are published to
 
@@ -82,6 +83,7 @@ export async function iautoSession() {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   process.env.OM_EMU_CARD ??= 'off';
   const parts = { units: ['iAUTO\'s start scene by rule', sceneStartUnits], session: ['iAUTO\'s exposure plan', iautoSession] };
+  partNamed(process.argv[2], Object.keys(parts));
   let failed = 0;
   for (const [k, [name, run]] of Object.entries(parts)) {
     if (process.argv[2] && process.argv[2] !== k) continue;

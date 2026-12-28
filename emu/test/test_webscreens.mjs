@@ -23,6 +23,8 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { notRun } from './testrun.mjs';
+import { atEnd } from '../host/atend.mjs';
+import { testCards } from '../checks/lib/cardenv.mjs';
 
 const EMU = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const J = JSON.stringify;
@@ -102,9 +104,10 @@ export async function webScreens({ png = null, pages = ['play', 'index'], window
   const prof = fs.mkdtempSync(path.join(process.env.TMPDIR || '/tmp', 'webscreens-'));
   let child = null, server = null, c = null, log = '';
   const stop = () => {
-    try { if (child) process.kill(-child.pid, 'SIGTERM'); } catch (_) { /* gone */ }
+    child?.kill('SIGTERM');
     server?.close(); c?.cleanup(); fs.rmSync(prof, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   };
+  const off = atEnd(stop);   // (also when a signal ends this test: the player is in a group of its own)
   const until = async (p, expr, what, ms = 180000) => { for (const t0 = Date.now(); Date.now() - t0 < ms;) { if (await p.ev(expr)) return; await sleep(200); } throw new Error(`${what}: not within ${ms / 1000} s: ${await p.ev(`document.getElementById('ovl').textContent + ' ' + document.getElementById('status').textContent`)}`); };
   // the monitor, then the viewfinder by the eye sensor's button; the touches are kept, not sent on
   const run = async (p, where) => {
@@ -115,13 +118,14 @@ export async function webScreens({ png = null, pages = ['play', 'index'], window
     await until(p, `document.querySelector('#screen').classList.contains('evf')`, `${where}: the viewfinder`);
     await look(p, t, `${where}, viewfinder`, { png, windows });
     await controls(p, t, where);
+    t.ok(p.thrown.length === 0, `${where}: thrown on the page, caught by nothing: ${JSON.stringify(p.thrown)}`);
   };
   const keep = (b) => `(${b}?.type === 'touch' && TOUCHES.push([${b}.action, ${b}.x, ${b}.y]))`;
   try {
     c = await startChrome({ chrome, prof: path.join(prof, 'chrome'), name: 'webscreens' });
     if (pages.includes('play')) {
       child = spawn(process.execPath, [path.join(EMU, 'bin/play.mjs'), '--model', MODEL, '--no-browser', '--nvram', 'off', '--card', 'off', '--out', path.join(prof, 'play')],
-        { env: { ...process.env, OM_EMU_CARD: 'off' }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+        { env: testCards(), stdio: ['ignore', 'pipe', 'pipe'] });         // (in the test's process group: what stops the test stops it)
       child.stdout.on('data', (d) => { log += d; }); child.stderr.on('data', (d) => { log += d; });
       let url = null;
       for (let i = 0; i < 600 && !url; i++) { await sleep(200); url = /play: (http:\/\/127\.0\.0\.1:\d+\/\?t=[\w-]+)/.exec(log)?.[1] ?? null; }
@@ -130,7 +134,7 @@ export async function webScreens({ png = null, pages = ['play', 'index'], window
       await p.ev(`(() => { const f = window.fetch; window.TOUCHES = []; window.fetch = (u, o) => { const b = o?.method === 'POST' && String(u).startsWith('/api/input') ? JSON.parse(o.body) : null; return ${keep('b')} ? Promise.resolve(new Response('{}')) : f(u, o); }; })()`);
       await run(p, 'play.html');
       await p.close();
-      process.kill(-child.pid, 'SIGTERM'); child = null;
+      child.kill('SIGTERM'); child = null;
     }
     const { OM_BIN, OM_FW_DIR } = process.env, pin = binPin(MODEL_INFO);
     const bin = [OM_BIN, OM_FW_DIR && path.join(OM_FW_DIR, MODEL_INFO.bin), pin && path.join(EMU, '..', pin.rel)].find((f) => f && path.basename(f) === MODEL_INFO.bin && fs.existsSync(f));
@@ -153,7 +157,7 @@ export async function webScreens({ png = null, pages = ['play', 'index'], window
       await p.S('DOM.setFileInputFiles', { files: [bin], nodeId });
       await run(p, 'index.html');
     }
-  } catch (e) { t.ok(false, e.message); } finally { stop(); }
+  } catch (e) { t.ok(false, e.message); } finally { off(); stop(); }
   return t;
 }
 

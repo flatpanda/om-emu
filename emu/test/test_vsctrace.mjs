@@ -25,6 +25,7 @@ import { TABLES, vscNames } from '../src/dev/vscregs.mjs';
 import { IMAGE_BASE, MODEL } from '../src/fw/model.mjs';
 import { BOARD } from '../src/fw/board.mjs';
 import { BANKS } from '../src/dev/intc.mjs';
+import { partNamed } from './testrun.mjs';
 
 const V = BOARD.vsc, G = V.regs, J = JSON.stringify, h8 = (v) => (v >>> 0).toString(16).padStart(8, '0');
 const at = (ch, off) => V.base + ch * V.stride + off;
@@ -253,6 +254,7 @@ export async function vscTraceSession() {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  partNamed(process.argv.slice(2), ['--units', '--session']);
   let n = 0;
   for (const [name, f] of [['units', vscTraceUnits], ['session', vscTraceSession]]) {
     if (process.argv.length > 2 && !process.argv.includes(`--${name}`)) continue;

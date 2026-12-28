@@ -11,11 +11,13 @@
 //                   take() in order with their start times; +0x20 bit 24 (the port enable's) kept as storage; refused:
 //                   an RX start without RX enabled, an RX arm of an empty slot, a start without the port and TX enabled
 //                   or with another format, an arm of a slot outside memory, another +0x44 bit, a halfword, a debugger
-//                   write, an SCA run that is not a copy; the direct play's template
+//                   write, an SCA run that is not configured; the direct play's template
 //                   with the whole sound in slot A and slot B armed empty: one interrupt at A's end with TX enable
 //                   cleared by the port, then none; the SCA page's storage; its copy (A-SCA-1, docs/hle-gaps/4.5.md
 //                   4.5.7) in the driver's register order: the bytes at the run's end and not before, status bit 5 and
-//                   IRQ 45 by +0x08 until the handler's write, both formats, and each other word refused by name;
+//                   IRQ 45 by +0x08 until the handler's write, both formats; the seven presets of the driver (4.5.10):
+//                   each output its matrix's sums, two inputs at the full gain held at the range; and each word no
+//                   preset has refused by name;
 //                   the sound IC's register file (a write kept, a read answering it, a read of an unwritten register
 //                   and another frame refused) and its volume registers; the sink: consecutive slots merged into one
 //                   event of source 'native', a gap starting another, nothing emitted (but counted) without an audio
@@ -59,11 +61,11 @@
 //                   The 24-bit 96 kHz formats (docs/hle-gaps/4.5.md 4.5.5): the units take the driver's 24-bit
 //                   templates in RX and TX, 2304 bytes in 4 ms, and refuse a 24-bit word paired with a 16-bit one; the
 //                   session plays a 96 kHz 24-bit WAV through the copy task, its samples' upper 16 bits out in order
-//   node emu/test/test_audiohw.mjs [--session]
+//   node emu/test/test_audiohw.mjs [--session] [--presets] [--two]
 import { createMachine } from '../src/machine.mjs';
 import { BUS } from '../src/core/mem.mjs';
 import { BOARD } from '../src/fw/board.mjs';
-import { CTRL, TX_CTRL, TX_ADDR, TX_LEN, TX_STATUS, TX_IE, RX_IE, TX_FMT_A, ARM, S_READY, S_SLOT, S_DONE, SCA_START, SCA_STATUS, SCA_IE, SCA_GO, SCA_SRC, SCA_DST, SCA_LENS, SCA_DONE, RX_CTRL, RX_STATUS, RX_ADDR, RX_LEN, RX_ARM, R_DONE, RX_FMT_A } from '../src/dev/audio.mjs';
+import { CTRL, TX_CTRL, TX_ADDR, TX_LEN, TX_STATUS, TX_IE, RX_IE, TX_FMT_A, ARM, S_READY, S_SLOT, S_DONE, SCA_START, SCA_STATUS, SCA_IE, SCA_GO, SCA_SRC, SCA_SRC2, SCA_DST, SCA_LEN, SCA_LEN2, SCA_OUT_LENS, SCA_MATRIX, SCA_DONE, RX_CTRL, RX_STATUS, RX_ADDR, RX_LEN, RX_ARM, R_DONE, RX_FMT_A } from '../src/dev/audio.mjs';
 import { Wm8946, Wm8946Error, VOLUME_REGS } from '../src/lab/wm8946.mjs';
 import { AudioHw, NATIVE_SOURCE } from '../src/lab/audiohw.mjs';
 import { AudioOut } from '../src/lab/audio.mjs';
@@ -119,6 +121,13 @@ function portTests(ok) {
   clock.advance(t0 + 2 * PERIOD_NS, true);
   const st2 = rd(TX_STATUS), t2 = p.take();
   ok(st2 === (S_DONE[1] | S_SLOT) && t2.length === 1 && t2[0].t_ns === t0 + PERIOD_NS && same(t2[0].bytes, b0) && p.playing?.slot === 0, `slot B ends 4 ms later (0x${st2.toString(16)}), its bytes at its start time, the re-armed slot A playing`);
+  // H-CPU0SERVE's question (txDue): B's interrupt waits and no slot is armed after A, so within the last 2 ms it is due
+  const near = [p.txDue(2e6)];
+  clock.advance(t0 + 2.75 * PERIOD_NS, true); near.push(p.txDue(2e6));
+  p.txStatus = 0; near.push(p.txDue(2e6)); p.txStatus = st2;
+  p.armed[1] = { addr: B0, len: SLOT }; near.push(p.txDue(2e6)); p.armed[1] = null;
+  p.playing.last = true; near.push(p.txDue(2e6)); p.playing.last = false;
+  ok(String(near) === 'false,true,false,false,false', `an underrun is due in the slot's last 2 ms with its interrupt not taken and no slot armed, not before, without the bit, with a slot armed or in the last slot (${near})`);
   clock.advance(t0 + 3 * PERIOD_NS, true);       // the interrupt not taken: an overrun; slot B not armed: an underrun
   const t3 = p.take();
   ok(p.stats.overruns === 1 && p.stats.underruns === 1 && p.playing === null && t3.length === 1 && same(t3[0].bytes, a1), `an end with the last interrupt not taken counts an overrun, and with the other slot not armed an underrun (${JSON.stringify(p.stats)})`);
@@ -216,7 +225,15 @@ function portTests(ok) {
   ok(p.scaRead(0x08, 4, false) === 0x3e0 && p.scaRead(0x3b0, 4, false) === 1 && !intc.line[BOARD.audio.sca_irq], 'the SCA page keeps its init\'s writes; its IRQ stays low');
 }
 
-// the SCA's copy (A-SCA-1): the words of the driver's template 0x60dbf368 / 0x60dbf5f0 that decide it, as 0x50aab688
+// the driver's seven presets of the SCA: [number, the formats of input 1, input 2 and the output, the matrix's words
+// that are not 0] (E143 0x60dbf368 on, D; presetSession reads them from the image)
+const one = 0x02000200, half = 0x01000100;
+const words = (...at) => { const w = []; for (const [i, g] of at) w[i] = g; return w; };
+const PRESETS = [[1, [0x111, 0x100, 0x111], words([0, one], [5, one])], [2, [0x121, 0x100, 0x121], words([0, one], [5, one])], [3, [0x110, 0x100, 0x111], words([0, one], [4, one])],
+  [4, [0x111, 0x100, 0x110], words([0, half], [1, half])], [5, [0x111, 0x111, 0x111], words([0, half], [2, half], [5, half], [7, half])],
+  [6, [0x111, 0x111, 0x110], words([0, half], [2, half])], [7, [0x110, 0x110, 0x110], words([0, half], [2, half])]];
+
+// the SCA (A-SCA-1): the words of the driver's templates (0x60dbf368 on) that decide it, as 0x50aab688
 // writes them, then the run's in the driver's order (0x50aabd6a, 0x50aabcfe)
 function scaTests(ok) {
   const m = createMachine({ rom: new Uint8Array(0x100), insnLimit: 0, audio: true });
@@ -227,8 +244,8 @@ function scaTests(ok) {
   const same = (x, y) => x.every((v, i) => v === y[i]);
   const setup = (fmt, more = []) => {
     m.dbgWrite(FROM, src); m.dbgWrite(TO, blank);
-    for (const [o, v] of [[0x14, 0], [0x40, fmt], [0x5c, 0x100], [0x68, 0], [0x78, fmt], [0x170, 0x02000200], [0x180, 0], [0x184, 0x02000200], [SCA_SRC, FROM >>> 4], [SCA_DST, TO >>> 4],
-      ...SCA_LENS.map((l) => [l, LEN]), ...more]) wr(o, v);
+    for (const [o, v] of [[0x14, 0], [0x40, fmt], [0x5c, 0x100], [0x68, 0], [0x78, fmt], [0x244, 0x4000], [0x2cc, 0], [SCA_SRC, FROM >>> 4], [SCA_DST, TO >>> 4],
+      ...[0, 1, 2, 3, 4, 5, 6, 7].map((i) => [SCA_MATRIX + 4 * i, i === 0 || i === 5 ? 0x02000200 : 0]), ...[SCA_LEN, ...SCA_OUT_LENS].map((l) => [l, LEN]), ...more]) wr(o, v);
     wr(SCA_START, rd(SCA_START) | 1); wr(0x00, 0); wr(0x3b0, 0); wr(0x3b4, 0); wr(SCA_START, 1); wr(0x344, 1);
   };
   wr(SCA_IE, 0x3e0);
@@ -243,8 +260,39 @@ function scaTests(ok) {
     wr(SCA_STATUS, rd(SCA_STATUS));
     ok(rd(SCA_STATUS) === 0 && !line(), `SCA 0x${fmt.toString(16)}: the handler's write clears both`);
   }
-  for (const [what, more, want] of [['a mono source', [[0x40, 0x110]], /from format 0x110 to 0x111/], ['a second source', [[0x68, LEN]], /\+0x68 = 0x00000300/], ['another gain', [[0x170, 0x01000200]], /\+0x170 = 0x01000200/],
-    ['two lengths', [[SCA_LENS[1], 64]], /lengths 768, 64, 768/], ['a source outside memory', [[SCA_SRC, 0x100000]], /not in memory/]]) {
+  // the driver's seven presets on samples made here: the output against the same sums over arrays of numbers. Input 2
+  // is another ramp; the last frames are the extremes, where a mix of two full-scale sounds stays inside the range
+  const FROM2 = 0xA4300000, N = 192;
+  const wave = (n, width, k) => { const top = 2 ** (8 * width - 1); return Array.from({ length: n }, (_, i) => (i >= n - 4 ? [top - 1, top - 1, -top, -top][i - n + 4] : ((i * k * 7919 + 13) % (2 * top)) - top)); };
+  const pack = (xs, width) => Uint8Array.from(xs.flatMap((v) => Array.from({ length: width }, (_, n) => v >> 8 * n & 255)));
+  const run = (n, f, words, two, more = []) => {
+    const width = f[0] >> 4 & 15 ? (f[0] & 0x20 ? 3 : 2) : 0, ch = f.map((v) => (v === 0x100 ? 0 : 1 + (v & 1)));
+    const a = wave(N * ch[0], width, 1), b = wave(N * ch[1], width, 3), len = ch.map((c) => c * N * width);
+    const m1 = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => [SCA_MATRIX + 4 * i, words[i] ?? 0]);
+    setup(f[0], [[0x5c, f[1]], [0x78, f[2]], [0x2cc, two ? 0x4000 : 0], [SCA_LEN, len[0]], [SCA_LEN2, len[1]], [SCA_SRC2, two ? FROM2 >>> 4 : 0], ...SCA_OUT_LENS.map((l) => [l, len[2]]), ...m1, ...more]);
+    m.dbgWrite(FROM, pack(a, width)); if (two) m.dbgWrite(FROM2, pack(b, width));
+    m.dbgWrite(TO, new Uint8Array(len[2] + 16).fill(0xee));
+    wr(SCA_GO, 1);
+    const ns = p.scaRun.end - clock.t;
+    clock.advance(p.scaRun.end, false);
+    wr(SCA_STATUS, rd(SCA_STATUS));
+    const got = new Uint8Array(len[2] + 16), src = [0, 1, 2, 3].map((k) => (i) => (k < 2 ? a[i * ch[0] + k] : b[i * ch[1] + k - 2]));
+    p.bus.read(TO, got);
+    const want = pack(Array.from({ length: N * ch[2] }, (_, o) => { let v = 0; for (let k = 0; k < 4; k++) { const g = words[4 * (o % ch[2]) + k] ?? 0; if (g) v += (g & 0xffff) * src[k](Math.floor(o / ch[2])); } return Math.floor((v + 256) / 512); }), width);
+    return { ok: same(want, got.subarray(0, len[2])) && got.subarray(len[2]).every((v) => v === 0xee), ns, longest: Math.max(...len) };
+  };
+  for (const [n, f, w] of PRESETS) {
+    const g = run(n, f, w, f[1] !== 0x100);
+    ok(g.ok && g.ns === g.longest * 10, `SCA preset ${n}: the output is the matrix's sums, and nothing past its length: ${JSON.stringify(g)}`);
+  }
+  ok(run(0, [0x111, 0x111, 0x111], words([0, one], [2, one], [5, one], [7, one]), true).ok === false, 'SCA, control: two inputs at the full gain pass the range, and the output is held at it, not wrapped');
+  for (const [what, more, want] of [['a mono source of the stereo length', [[0x40, 0x110]], /lengths 768, 0, 768, 768 at 0x110, 0x100, 0x111/], ['the length of a second source that is off', [[SCA_LEN2, LEN]], /\+0x68 = 0x00000300/],
+    ['a gain of two halves', [[0x170, 0x01000200]], /\+0x170 = 0x01000200: the gain's halves differ/], ['a gain of the source that is off', [[0x178, half]], /\+0x178 = 0x01000100: a gain for a channel that is not there/],
+    ['a gain of a channel the output does not have', [[0x40, 0x110], [0x78, 0x110], [0x184, one]], /\+0x184 = 0x02000200: a gain for a channel/], ['a format no preset has', [[0x40, 0x101]], /the format \+0x40 = 0x00000101/],
+    ['the source\'s format off', [[0x40, 0x100]], /the format \+0x40 = 0x00000100/], ['16 bits to 24', [[0x78, 0x121]], /none of the driver's presets/], ['two inputs of different formats', [[0x5c, 0x110], [0x2cc, 0x4000]], /none of the driver's presets/],
+    ['two inputs with the word of one', [[0x5c, 0x111], [SCA_LEN2, LEN], [SCA_SRC2, FROM2 >>> 4]], /\+0x2cc = 0x00000000/], ['input 1\'s word away', [[0x244, 0]], /\+0x244 = 0x00000000/],
+    ['two lengths', [[SCA_OUT_LENS[0], 64]], /lengths 768, 0, 64, 768/], ['a length that is not whole frames', [SCA_LEN, ...SCA_OUT_LENS].map((l) => [l, 766]), /lengths 766/], ['no length', [SCA_LEN, ...SCA_OUT_LENS].map((l) => [l, 0]), /lengths 0/],
+    ['a source outside memory', [[SCA_SRC, 0x100000]], /not in memory/]]) {
     setup(0x111, more);
     const said = [], stderr = m.stderr;
     m.stderr = (x) => said.push(x);
@@ -655,7 +703,7 @@ export async function audioHwSession() {
   watch(COPY_CMD3, () => { cmd3 += 1; }, 'cmd3');
   watch(POST_END, () => { postEnds += 1; }, 'post_end');
   ok(!hooked.length, `the test's observers replace no hook of the lab's: ${JSON.stringify(hooked)}`);
-  const codec0 = st.codec.writes;
+  const codec0 = st.codec.writes, waits0 = lab.display_task?.vsync_waits ?? 0;
   // UI_OUT's sound handler's sends (0x5014f7e0, D), from the lab task, with lab time running while it waits
   const FRAMES = 4800, { wav, pcm } = labWav(FRAMES);
   sim.write(WAV_AT, wav);
@@ -707,9 +755,10 @@ export async function audioHwSession() {
   ok(native.reduce((n, e) => n + e.samples.length, 0) === pcm.length, 'and session.audio has as many, behind the sound IC\'s gains');
   ok(native.length >= 1 && backToBack && native.every((e) => e.rate === 48000 && e.channels === 2), `as back-to-back 48 kHz stereo events: ${JSON.stringify(native.map((e) => [e.t_lab_ns, e.frames]))}`);
   // with K-DISPVSYNC (the default with the DISPLAY task) the DISPLAY task's vsync waits move lab time at the kernel's
-  // idle point, event by event, so this session makes no one-jump move while the port plays (X): either path keeps pace
-  const vw = lab.display_task?.vsync_waits ?? 0;
-  ok(hw.status().time_steps > 0 || vw > 0, `H-AUDTIME took the lab's time jumps event by event while the port played, or the DISPLAY task's waits went through the kernel's idle (K-DISPVSYNC): ${hw.status().time_steps} steps, ${vw} waits`);
+  // idle point, event by event, so this session makes no one-jump move while the port plays (X). H-AUDTIME's own step
+  // is asked for at this session's end
+  const waits = (lab.display_task?.vsync_waits ?? 0) - waits0;
+  ok(hw.status().time_steps === 0 && waits > 0, `while the port played the DISPLAY task's waits went through the kernel's idle (K-DISPVSYNC), with no jump for H-AUDTIME: ${hw.status().time_steps} steps, ${waits} waits`);
   // the same sound twice more, each after the release UI_OUT sends when a sound's post_end (the descriptor's +68, its
   // 0x5014fc6e) has called it: its end handler 0x5014fb87, cmd 0x49 (command_play_end) and the player's close
   // 0x50aa9795. The post_end comes from the period callback's end (0x50aad3c4) at the IRQ 43 of the sound's last
@@ -798,6 +847,11 @@ export async function audioHwSession() {
   ok(leak.every((p) => p.stops === 1 && p.got.length === pcm.length) && slotsUsed() === 2 && slotFree().every((f) => !f), `without a release two plays hold both slots: count ${slotsUsed()}`);
   const third = playOnce('leak 3', false);
   ok(third.cmd3 === 0 && third.stops === 0 && !third.idle && third.got.length > pcm.length, `the third finds no slot: no cmd 3, no stop, the port plays the ring on (${third.got.length / 2} frames)`);
+  // H-AUDTIME in the session: a stand-in's 20 ms jump with the port playing passes five slot ends, IRQ 43 at each
+  const jump = { runs: isr.length, slots: port.stats.slots, underruns: port.stats.underruns, steps: hw.steps, busy: port.busy() };
+  lab.advance(20e6, 'test: a jump while the port plays');
+  ok(jump.busy && hw.steps - jump.steps === 1 && port.stats.slots - jump.slots === 5 && isr.length - jump.runs === 5 && port.stats.underruns === jump.underruns,
+    `H-AUDTIME takes a 20 ms jump event by event: busy ${jump.busy}, ${hw.steps - jump.steps} step, ${port.stats.slots - jump.slots} slots, ${isr.length - jump.runs} interrupts, ${port.stats.underruns - jump.underruns} underruns`);
   ok(pl.phase === 'running', `the session runs on: ${pl.phase} ${pl.error?.message ?? ''}`);
   pl.close_session();
   // --audio off
@@ -809,6 +863,97 @@ export async function audioHwSession() {
   return { checks, bad };
 }
 
+// The SCA's presets in the image (D), and two sounds at once (docs/hle-gaps/4.5.md 4.5.10; A-SCA-1). presetSession: the
+// seven templates of 648 bytes at 0x60dbf368 (E146's and E147's addresses below) hold what the units above ran, and no
+// other word tells them apart; the control, a table with one word changed, does not match
+const PRESETS_AT = { E143: 0x60DBF368, E146: 0x60DD0418, E147: 0x60DDBBD8 }, PRESET_SIZE = 648;
+export async function presetSession() {
+  const { MODEL, IMAGE_BASE } = await import('../src/fw/model.mjs');
+  const { loadImage } = await import('../checks/lib/env.mjs');
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(`${MODEL}: ${what}`); };
+  const img = loadImage(), base = PRESETS_AT[MODEL], off = base - IMAGE_BASE;
+  const dv = new DataView(img.buffer, img.byteOffset + off, 7 * PRESET_SIZE), at = (n, o) => dv.getUint32((n - 1) * PRESET_SIZE + o, true);
+  const MATRIX = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => 0x120 + 4 * i), DIFFER = [0x10, 0x2c, 0x48, ...MATRIX, 0x20c];
+  const holds = (list) => list.every(([n, f, w]) => [0x10, 0x2c, 0x48].every((o, i) => at(n, o) === f[i]) && MATRIX.every((o, i) => at(n, o) === (w[i] ?? 0)) && at(n, 0x20c) === (f[1] === 0x100 ? 0 : 0x4000) && at(n, 0x184) === 0x4000);
+  ok(holds(PRESETS), `the seven presets at 0x${base.toString(16)} have the formats and the matrices the lab runs`);
+  ok(!holds(PRESETS.map(([n, f, w]) => (n === 7 ? [n, f, words([0, half], [1, half])] : [n, f, w]))), 'control: another matrix for preset 7 does not match');
+  const same = Array.from({ length: PRESET_SIZE / 4 }, (_, i) => 4 * i).filter((o) => !DIFFER.includes(o) && ![2, 3, 4, 5, 6, 7].every((n) => at(n, o) === at(1, o)));
+  ok(same.length === 0, `no other word differs: ${same.map((o) => `+0x${o.toString(16)}`)}`);
+  return { checks, bad };
+}
+
+// twoSoundSession (E143): two sounds the driver plays at once, the second 40 ms into the first, on the speaker (preset
+// 7) and on the headphone (preset 5): the port has the first alone, then half the sum of both, then the second alone
+export async function twoSoundSession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { loadImage, loadBlock, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { runtime } = await import('../src/lab/hle.mjs');
+  const FRAMES = 4800, one = labWav(FRAMES), two = labWav(FRAMES);
+  // the second sound: the first's left and right exchanged and its sign turned, so that no sum hides behind the other
+  for (let i = 0; i < FRAMES; i++) { two.pcm[2 * i] = -3 * one.pcm[2 * i + 1]; two.pcm[2 * i + 1] = 7 - one.pcm[2 * i]; }
+  two.wav.set(new Uint8Array(two.pcm.buffer), 44);
+  for (const [tag, plug, format] of [['the speaker', false, 0x110], ['the headphone', true, 0x111]]) {
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true, audio: 'on' },
+      { rom: loadImage(), resBlock: loadBlock(), createHash, wallClock: () => performance.now() / 1000, onAudio: () => {} });
+    try {
+      pl.open_session();
+      const s = pl.session, lab = s.lab, sim = lab.sim, port = s.audio_hw.port, { collect } = tapPort(port);
+      if (plug) { pl.submit({ type: 'switch', id: 'fw_1711', value: 0 }); pl.tick(); }
+      const plans = [], plan = port.scaPlan.bind(port);
+      port.scaPlan = () => { const p = plan(); if (p.src?.[1]) plans.push([0x40, 0x5c, 0x78].map((o) => port.scaRead(o, 4, false))); return p; };
+      const timed = (fn) => {
+        const prev = lab.lt.on_idle;
+        lab.lt.on_idle = () => { lab.run_to_event(lab.lab_time() + 1e9); return 'again'; };
+        try { return fn(); } finally { lab.lt.on_idle = prev; }
+      };
+      const q = sim.read(EXEC_QUEUE, 2), qid = q[0] | q[1] << 8;
+      const vols = lab.alloc(new Uint8Array(new Int32Array([100, 100, 100, 0]).buffer), 16);
+      const send = (cmd, fill) => {
+        const m = new Uint8Array(64), md = new DataView(m.buffer);
+        m[0] = cmd; fill(md);
+        return timed(() => lab.call(SYNC_SEND, { d0: qid, a0: lab.alloc(m, 16), d1: 1 }, null, null, 2000000)).d0 | 0;
+      };
+      const play = ({ wav }, at) => {
+        sim.write(at, wav);
+        const desc = new Uint8Array(96), dd = new DataView(desc.buffer);
+        dd.setUint32(0, 1, true); dd.setUint32(4, at, true); dd.setUint32(8, wav.length, true); dd.setUint32(68, runtime(RETF), true);
+        const d = lab.alloc(desc, 16), rec = lab.alloc(new Uint8Array(8), 16), ends = lab.alloc(new Uint8Array(64), 16);
+        s.begin('99-audiohw two sounds');
+        const opened = timed(() => lab.call(OPEN, { a0: rec, d0: 300 }, null, null, 200000)).d0 | 0, player = sim.read(rec + 4, 1)[0];   // the player's number (0x50aaa5b6, D)
+        const post = (md) => { md.setUint32(4, player, true); md.setUint32(12, d, true); md.setUint32(40, ends, true); };
+        const r = [opened, send(0x22, (md) => md.setUint32(48, vols, true)), send(0x41, post), send(0x45, post)];
+        s.settle('audiohw two sounds'); s.end('audiohw two sounds', 'debug', [], []);
+        return { player, r };
+      };
+      s.idle_slice(lab.lab_time() + 1000e6);                              // a plug's own sounds and changes done
+      collect(0);
+      const n0 = port.stats.slots, first = play(one, WAV_AT);
+      s.idle_slice(lab.lab_time() + 40e6);
+      const second = play(two, WAV_AT + 0x8000);
+      s.idle_slice(lab.lab_time() + 200e6);
+      s.audio_hw.drain();
+      const all = collect(0), got = all.subarray(all.length - 384 * (port.stats.slots - n0));
+      ok(first.player !== second.player && [...first.r, ...second.r].every((x) => x === 0), `${tag}: two players opened, that and their sends answered 0: ${JSON.stringify([first, second])}`);
+      // the second's first period, by the length: it ends the whole
+      const o = got.length - two.pcm.length, a = (i) => one.pcm[i] ?? null, b = (i) => (i < o ? null : two.pcm[i - o] ?? null);
+      const want = (halve) => (v, i) => { const x = a(i), y = b(i); return v === (x === null ? y : y === null ? x : halve ? Math.floor((x + y) / 2 + 0.5) : x + y); };
+      ok(o > 0 && o % 384 === 0 && o < one.pcm.length && got.every(want(true)), `${tag}: the first alone for ${o / 2} frames, half the sum of both for ${(one.pcm.length - o) / 2}, then the second alone (${got.length / 2} frames, first wrong at ${got.findIndex((v, i) => !want(true)(v, i))})`);
+      ok(!got.every(want(false)), `${tag}, control: the plain sum is not what the port has`);
+      const runs = (one.pcm.length - o) / 384;
+      ok(plans.length === runs && plans.every((p) => p.every((f) => f === format)), `${tag}: one mix a period of both, ${plans.length} of ${runs}, on the format 0x${format.toString(16)} on all sides: ${JSON.stringify([...new Set(plans.map(String))])}`);
+      ok(pl.phase === 'running' && port.playing === null && port.stats.underruns === 0 && pl.stand_ins_in_use().includes('A-SCA-1'), `${tag}: the port idle after both, A-SCA-1 listed: ${pl.phase}, ${JSON.stringify(port.status())}`);
+    } catch (e) { checks++; bad.push(`${tag}: ${e.message.slice(0, 600)}`); }
+    pl.close_session();
+  }
+  return { checks, bad };
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   const u = audioHwUnits();
   console.log(`audio port, sound IC and sink units: ${u.checks - u.bad.length}/${u.checks}`);
@@ -817,6 +962,13 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   if (process.argv.includes('--session')) {
     const s = await audioHwSession();
     console.log(`the audio hardware in play (E143): ${s.checks - s.bad.length}/${s.checks}`);
+    s.bad.forEach((x) => console.log('  ', x));
+    n += s.bad.length;
+  }
+  for (const [name, fn, what] of [['--presets', presetSession, 'the SCA\'s presets in the image'], ['--two', twoSoundSession, 'two sounds at once (E143)']]) {
+    if (!process.argv.includes(name)) continue;
+    const s = await fn();
+    console.log(`${what}: ${s.checks - s.bad.length}/${s.checks}`);
     s.bad.forEach((x) => console.log('  ', x));
     n += s.bad.length;
   }

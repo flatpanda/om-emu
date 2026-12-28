@@ -111,9 +111,9 @@ async function child() {
     // an OSD plane over the marks: OSD3's opaque pixel stays its own, its transparent ones show the mark
     const sel = kind === 2 ? 0x374 : 0x1B8, bank = kind === 2 ? 0x1A00 : 0xA00, u = fresh({ ...RUN, HILIGHT1: 0x110 }, A_ON, { 0x030: 0x21, 0x04C: OSD, 0x064: 1, 0x0E0: 0x28 << 16 | 16, 0x0E4: 0x0E000E, 0x0E8: 8, 0x178: 0, 0x2E8: 0x100, [sel]: 0x10 });
     const px = new Uint8Array(64 * 8); px[15] = 1; u.m.dbgWrite(OSD, px);
-    [0x00808010, 0x1F112233].forEach((w, k) => { const at = (bank - STORE_BASE) / 4 + k; (u.v.ch[0].store ??= new Uint32Array(0x1000))[at] = w; u.v.dbg[u.v.palFlags(0) + at] = 1; });
+    [0x00808010, 0x1F1122FF].forEach((w, k) => { const at = (bank - STORE_BASE) / 4 + k; (u.v.ch[0].store ??= new Uint32Array(0x1000))[at] = w; u.v.dbg[u.v.palFlags(0) + at] = 1; });
     const c = u.compose(), at = Y0 * 720 + X0;
-    ok(c.status === 0 && !c.errs.length && c.words[at + 15] === 0x112233 && c.words[at + 720 + 15] === RUN.HILIGHT3 && c.words[at] === RUN.HILIGHT4, `under an OSD plane: ${c.status} ${JSON.stringify(c.errs)} ${[15, 735, 0].map((k) => h(c.words[at + k]))}`);
+    ok(c.status === 0 && !c.errs.length && c.words[at + 15] === 0x1122FF && c.words[at + 720 + 15] === RUN.HILIGHT3 && c.words[at] === RUN.HILIGHT4, `under an OSD plane: ${c.status} ${JSON.stringify(c.errs)} ${[15, 735, 0].map((k) => h(c.words[at + k]))}`);
   }
   const blink = fresh(kind === 2 ? { ...RUN, BC3: 3 } : RUN, A_ON), mixed = fresh(kind === 2 ? { ...RUN, HILIGHT1: 0x120, BC3: 3 } : { ...RUN, HILIGHT1: 0x120 }, A_ON), wrong = [];
   for (let k = 0; k < 12; k++) {
@@ -231,6 +231,7 @@ export async function hilight2Session(device = 'tft') {
 if (process.argv[2] === '--child') {
   try { console.log(JSON.stringify(await child())); } catch (e) { console.log(e.stack); process.exit(1); }
 } else if (import.meta.url === `file://${process.argv[1]}`) {
+  (await import('./testrun.mjs')).partNamed(process.argv.slice(2), ['--units', '--session', '--evf']);
   process.env.OM_EMU_MODEL ??= 'E144';                                   // before src/ is imported, which fixes the model
   const only = process.argv.slice(2), runs = [['--units', 'the kind-2 and kind-3 highlight unit', hilight2Units], ['--session', 'the highlight warning in play', () => hilight2Session('tft')],
     ['--evf', 'the highlight warning on the EVF', () => hilight2Session('evf')]];

@@ -4,6 +4,7 @@
 //     sleepWake   the sleep timer runs out: the application turns its screens off and asks for the standby; the camera
 //                 sleeps in lab time, a key wakes it to the shooting screen, and MENU then opens the menu
 //     sleepCable  the USB cable (--usb storage) wakes it too, and the card is lent to the computer
+//     sleepLook   LV wakes it and does no more; the eye at the finder wakes it and the viewfinder comes on
 //     sleepLimit  no input until the standby's time limit: the application powers the camera off, down to the supply cut;
 //                 the session is off and a restart starts the camera again
 // and without it, the default:
@@ -75,6 +76,23 @@ async function sleepCable() {
     ok(r.usb?.lent, `sleepCable: the card is lent to the computer: ${JSON.stringify(r.usb)}`);
   }, 'on', 'storage');
 }
+// the LV button and the eye sensor: the first wakes alone, the second also counts
+async function sleepLook() {
+  await session('sleepLook', false, async ({ rs, step, due, app }) => {
+    const device = () => rs.player.session.device, slept = [];
+    for (const [t, want] of [['lv', 'tft'], ['switch:eye=1', 'evf']]) {
+      due();
+      step('wait:1000');
+      ok(app().sleeper.asleep && device() === 'tft', `sleepLook: asleep before ${t} on the ${device()}`);
+      step(t);
+      slept.push(app().sleeper.sleeps.at(-1));
+      ok(!app().sleeper.asleep && slept.at(-1)?.answer === 0 && slept.at(-1).why === (t === 'lv' ? 'lv' : 'eye') && device() === want, `sleepLook: ${t}: ${JSON.stringify(app().sleeper.sleeps)}, the ${device()} (want the ${want})`);
+      const r = step('wait:1000');
+      ok(r.gui === SHOOTING, `sleepLook: the shooting screen after ${t}: ${r.gui}`);
+    }
+    ok(MENU.test(step('menu').gui), 'sleepLook: MENU opens the menu after them');
+  }, 'on');
+}
 async function sleepLimit() {
   await session('sleepLimit', true, async ({ step, due, lab, app, say }) => {
     due();
@@ -103,7 +121,7 @@ async function awake() {
 }
 
 try {
-  await sleepWake(); await sleepCable(); await sleepLimit(); await awake(); await leverOff(true); await leverOff(false);
+  await sleepWake(); await sleepCable(); await sleepLook(); await sleepLimit(); await awake(); await leverOff(true); await leverOff(false);
 } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 console.log(`${process.env.OM_EMU_MODEL} power-off to the supply cut and sleep: ${checks - bad.length}/${checks}`);
 bad.forEach((x) => console.log('  ', x));

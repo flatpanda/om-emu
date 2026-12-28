@@ -20,9 +20,9 @@
 //                     application's own switch from the prompt lands on the shooting screen within its step too, 198
 //                     dispatched in it
 //                     The lab's switch gives the event through the setter here (H-EYESTATE: the mutant no-eyedriver on
-//                     E143 and E146). With the sensor's driver (H-EYEPIN) the event comes before the switch asks the
-//                     application anything, the event task takes it at its wait and not from the ring, and the prompt
-//                     ends at once, the ring's size zeroed too (X)
+//                     all three). With the sensor's driver (H-EYEPIN, E147 S-EYEPROX) the event comes before the switch
+//                     asks the application anything, the event task takes it at its wait and not from the ring, and the
+//                     prompt ends at once, the ring's size zeroed too (X)
 //   node emu/test/test_promptend.mjs              (OM_EMU_MODEL=E146 or E147 for those bodies)
 import fs from 'node:fs';
 import path from 'node:path';
@@ -117,9 +117,10 @@ export async function promptendSession() {
       `${MODEL} control, the ring's size zeroed: the switch builds the prompt again, which gives way to panel 10 after the next event, 176 (in the step or at idle): ${r.e ?? JSON.stringify({ prompt_ended: sw?.prompt_ended, panels: r.panels, step: r.step.panel, events_before_10: r.before10, after: r.after })}`);
     ok(![...r.step.seen, ...r.after.seen].includes(EV_EYESENSOR_STATUS), `${MODEL} control: no EV_EYESENSOR_STATUS: ${JSON.stringify([r.step.seen, r.after.seen])}`);
   }
-  // the eye sensor's driver of its own (H-EYEPIN, docs/hle-gaps/4.7.md 4.7.70): it publishes the event while the switch
-  // has asked nothing of the application yet, so the event task takes it at its wait (0x503ea303), past the ring
-  if (E143 || MODEL === 'E146') {
+  // the eye sensor's driver of its own (H-EYEPIN, S-EYEPROX; docs/hle-gaps/4.7.md 4.7.70, 4.7.72): it publishes the
+  // event while the switch has asked nothing of the application yet, so the event task takes it at its wait
+  // (0x503ea303), past the ring
+  {
     const r = run(true, '1', null), sw = r.rec?.switch;
     ok(r.e === null && sw && r.step.seen.includes(EV_EYESENSOR_STATUS) && r.panels[0] === 10 && !r.panels.includes(324) && r.step.panel === 10,
       `${MODEL}, the sensor's driver, the ring's size zeroed: the event ends the prompt before the switch builds the screen again: ${r.e ?? JSON.stringify({ panels: r.panels, seen: r.step.seen, panel: r.step.panel })}`);

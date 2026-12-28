@@ -9,14 +9,17 @@
 //                  the fit. The status lists H-RECSOUND and A-SCA-1, whose copies carried every byte after the silent
 //                  start; the card is at rest. Then a second picture and a memo of it stopped by MENU, and two more
 //                  with MODE_MIC_LEVEL at -10 and +10: the recorded sine follows the sound IC's input gains, -30 and
-//                  +7.5 dB from the level 0's (A-SOUNDIN-2, src/lab/codecgain.mjs micGain). On E143 also
+//                  +7.5 dB from the level 0's (A-SOUNDIN-2, src/lab/codecgain.mjs micGain); then three with a plug in
+//                  the microphone jack at its own level -1, 0 and +10 (A-SOUNDIN-1; docs/hle-gaps/4.5.md 4.5.10). On
+//                  E143 also
 //                  with MODE_AUDIO_QUALITY at 1 (96 kHz 24-bit)
 //   Controls (E143): S-MODACK answering the request, as before, ends at Start in H-YIELDREST's error; a session
 //                  without the audio hardware is refused at Start by name
 //   soundPlaySession  (firmware; the same three bodies; docs/hle-gaps/4.5.md 4.5.8) the memo played back: the picture
 //                  shown again plays its .WAV by itself, PLAY_SOUND taking one request of kind 1. The whole file's
 //                  samples leave the audio port unchanged and the sink has them with the sound IC's gains (the
-//                  registers' sum in dB, src/lab/codecgain.mjs): on the speaker, and with a headphone at
+//                  registers' sum in dB, src/lab/codecgain.mjs): on the speaker, with the equaliser's gain at the
+//                  tone by its words (src/lab/codecfx.mjs; E147's changes nothing), and with a headphone at
 //                  MODE_HEADPHONE_LEVEL 2 and 8, 13.5 dB apart; with the chip's mute set by the test the port plays
 //                  on and the sink is silent. The flag's pattern gives progress (8) every
 //                  500 ms, then the end (1), the player is closed with command 73 and the port is idle. MENU while it
@@ -24,7 +27,8 @@
 //                  steadily to silence; each ends by pattern 1 and closes the player. S-WM8946's log at the TX starts:
 //                  the speaker's and the headphone's volume registers, setting MODE_HEADPHONE_LEVEL in 0x0a, and the
 //                  mute off only while the sound plays. On E143 also at 96 kHz 24-bit
-//   Control (E143): TX enable read back as written (the port before A-AUDIO-3): no pattern 1, PLAY_SOUND never done
+//                  Once more with --speaker-drc on (4.5.10): the memo as the sound IC's DRC levels it
+//   Controls (E143): --speaker-drc on without the audio hardware is refused; TX enable read back as written (the port before A-AUDIO-3): no pattern 1, PLAY_SOUND never done
 //   node emu/test/test_soundmemo.mjs [memo | play]     (both by default; OM_EMU_MODEL=E146 or E147 for the others)
 import { fileURLToPath } from 'node:url';
 import { MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
@@ -43,7 +47,7 @@ const MIC_0 = MODEL === 'E147' ? -0.75 : 0;
 const TIME_QUERY = 0x39000903;              // the movie time query's warning, logged with a card at any time (4.1.4)
 
 // a RIFF WAVE file's chunks: {format, channels, rate, align, bits, data}; throws where they do not fit the file
-function readWav(b) {
+export function readWav(b) {
   const v = new DataView(b.buffer, b.byteOffset, b.length), id = (p) => String.fromCharCode(...b.subarray(p, p + 4)), out = {};
   if (id(0) !== 'RIFF' || id(8) !== 'WAVE' || v.getUint32(4, true) !== b.length - 8) throw new Error(`not a RIFF WAVE file of its size: ${id(0)} ${v.getUint32(4, true)} ${id(8)} in ${b.length} bytes`);
   for (let p = 12; p < b.length;) {
@@ -56,13 +60,13 @@ function readWav(b) {
   return out;
 }
 // channel c's samples as integers
-function samples(w, c) {
+export function samples(w, c) {
   const n = w.bits / 8, out = new Float64Array(Math.floor(w.data.length / w.align));
   for (let i = 0; i < out.length; i++) { let x = 0; for (let k = 0; k < n; k++) x |= w.data[i * w.align + c * n + k] << (8 * k); out[i] = x << (32 - w.bits) >> (32 - w.bits); }
   return out;
 }
 // the sine of `hz` fitted to x from sample `from` over whole periods: its peak, and a sample's largest distance from it
-function sineFit(x, from, rate, hz) {
+export function sineFit(x, from, rate, hz) {
   const w = 2 * Math.PI * hz / rate, n = Math.floor((x.length - from) * hz / rate) * rate / hz;
   let s = 0, c = 0, off = 0;
   for (let i = 0; i < n; i++) { s += x[from + i] * Math.sin(w * i); c += x[from + i] * Math.cos(w * i); }
@@ -70,6 +74,11 @@ function sineFit(x, from, rate, hz) {
   for (let i = from; i < x.length; i++) off = Math.max(off, Math.abs(x[i] - s * Math.sin(w * (i - from)) - c * Math.cos(w * (i - from))));
   return { peak: Math.hypot(s, c), off };
 }
+
+// the level on the pin of the jack's stage (D, 0x50aaf8d3..0x50aaf8e7): 0x02000012, the body expander's 18, on a board
+// below 6, as the lab's E143 and E146 are; on E147 always 0x01000032, a GIO output the lab has no device for, so there
+// the level the driver's last call of the pin function 0x50a62de8 gave it
+const JACK_GIO = MODEL === 'E147' ? { set: 0x50A62DE8, pin: 0x01000032 } : null;
 
 export async function soundMemoSession() {
   const { settingNames } = await import('../host/setnames.mjs');
@@ -145,6 +154,29 @@ export async function soundMemoSession() {
         ok(levels.every((l) => l.heard?.every((h) => Math.abs(h - LEVEL - MIC_0 - l.db) < 0.1)) && levels[0].R0 < levels[1].R0, `${tag}: with MODE_MIC_LEVEL at -10 and +10 the memo has the sine at ${LEVEL + MIC_0 - 30} and ${LEVEL + MIC_0 + 7.5} dB: ${JSON.stringify(levels)}`);
         const inUse = pl.stand_ins_in_use();
         ok(inUse.includes('A-SOUNDIN-2') && !inUse.includes('A-SOUNDIN-1'), `${tag}: A-SOUNDIN-2 is listed, A-SOUNDIN-1 is not: ${inUse.filter((u) => /SOUNDIN/.test(u))}`);
+        // a plug in the microphone jack, its own level (A-SOUNDIN-1; 4.5.10): -1 and 0 are 3 dB apart though the PGA
+        // has 12 dB more at -1, where the driver's pin is high. The pin's level by the driver's byte is the one on the
+        // pin: the body expander's 18 (E143, E146) or GIO 50 (E147). After a recording the microphones' power R25 is
+        // 0xc0
+        const line = settingNames(MODEL).id('MODE_MIC_LEVEL_LINE_IN'), at = [], hw = s.audio_hw;
+        let given = null;
+        if (JACK_GIO) s.lab.observe(JACK_GIO.set, (l, r) => { if (r.d0 >>> 0 === JACK_GIO.pin) given = r.d1 & 0xff; }, 'obs-soundmemo-jackpin');
+        const jackPin = () => (JACK_GIO ? given : s.ioexp_task.chip.port_data(2) >> 2 & 1);
+        send({ type: 'switch', id: 'fw_1712', value: 0 });
+        for (const [v, db] of [[255, -3], [0, 0], [10, 7.5]]) {
+          const had = new Set(files().keys());
+          send({ type: 'token', token: `SET:${line}=${v}` });
+          press('play'); shoot(); start(); wait(500);
+          const pin = [hw.jack_pin(), jackPin()], pins = hw.codec.chip.regs.get(37) & 15, r0 = hw.codec.chip.regs.get(0) & 63;
+          press('menu'); wait(1500);
+          const name = [...files().keys()].find((n) => n.endsWith('.WAV') && !had.has(n)), w4 = name && readWav(files().get(name));
+          at.push({ v, db, name, pin, pins, r0, r25: hw.codec.chip.regs.get(25), heard: w4 ? [0, 1].map((c) => 20 * Math.log10(sineFit(samples(w4, c), Math.round(QUIET_S * rate), rate, TONE).peak / 2 ** (bits - 1))) : null });
+        }
+        send({ type: 'switch', id: 'fw_1712', value: 1 });
+        ok(at.every((l) => l.pins === 2 && l.heard?.every((h) => Math.abs(h - LEVEL - l.db) < 0.1)), `${tag}: from the jack with its level at -1, 0 and +10 the memo has the sine at ${LEVEL} dB less 3, 0 and +7.5: ${JSON.stringify(at)}`);
+        ok(at.map((l) => l.pin.join()).join(' ') === '1,1 0,0 0,0' && at[0].r0 - at[1].r0 === 16, `${tag}: the driver's byte of the jack's stage is what is on its pin, high at -1 alone, where the PGA has 16 codes more: ${JSON.stringify(at.map((l) => [l.pin, l.r0]))}`);
+        ok(at.every((l) => l.r25 === 0xc0), `${tag}: the recording's end leaves the microphones' power at 0xc0: ${at.map((l) => l.r25.toString(16))}`);
+        ok(pl.stand_ins_in_use().includes('A-SOUNDIN-1'), `${tag}: A-SOUNDIN-1 is listed`);
       }
     } catch (e) { checks++; bad.push(`${MODEL}, ${tag}: ${e.message.slice(0, 600)}`); }
     x?.pl.close_session();
@@ -162,6 +194,21 @@ export async function soundMemoSession() {
   return { bad, checks };
 }
 
+// the equaliser's gain in dB at a frequency by its 21 words from R335 on: the response of src/lab/codecfx.mjs's forms
+// as a product of complex numbers, no filter run
+function eqResponse([on, g1, g2, ...w], hz, rate) {
+  if (!(on & 1)) return 0;
+  const th = 2 * Math.PI * hz / rate, z = (n) => [Math.cos(n * th), -Math.sin(n * th)], s = (v) => v << 16 >> 16;
+  const codes = [g1 >>> 11, g1 >>> 6, g1 >>> 1, g2 >>> 11, g2 >>> 6].map((c) => (c & 31) - 12);
+  return codes.reduce((sum, db, k) => {
+    const peak = k % 4 !== 0, [a, b, ...more] = w.splice(0, peak ? 4 : 3), [c, pg] = peak ? more : [b, ...more], n = (10 ** (db / 20) - 1) * s(c) / 1024 * pg / 32768;
+    const last = z(peak ? 2 : 1), sign = k === 0 ? 1 : -1, num = [1 + sign * last[0], sign * last[1]];
+    const den = [1 - s(a) / 4096 * z(1)[0] - (peak ? s(b) / 4096 * z(2)[0] : 0), -s(a) / 4096 * z(1)[1] - (peak ? s(b) / 4096 * z(2)[1] : 0)], d = den[0] ** 2 + den[1] ** 2;
+    const re = 1 + n * (num[0] * den[0] + num[1] * den[1]) / d, im = n * (num[1] * den[0] - num[0] * den[1]) / d;
+    return sum + 20 * Math.log10(Math.hypot(re, im));
+  }, 0);
+}
+
 export async function soundPlaySession() {
   const { settingNames } = await import('../host/setnames.mjs');
   const { loadImage, loadBlock, loadNand, createHash, scpuEnv } = await import('../checks/lib/env.mjs');
@@ -176,9 +223,9 @@ export async function soundPlaySession() {
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, ...scpuEnv(), wallClock: () => performance.now() / 1000 };
   const [START, PATTERN, STOP70, CLOSE73, STOP, FADE] = PLAY_SOUND_AT[MODEL];
   // a session with a picture and its memo of about `ms`, the still view shown, then PLAY: the memo plays
-  const open = (ms, hires) => {
+  const open = (ms, hires, more = {}) => {
     const sink = [];                       // the native sound's events, behind the sound IC's gains
-    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true },
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true, ...more },
       { ...env, onAudio: (e) => sink.push(...e.filter((x) => x.source === 'native')) });
     pl.open_session();
     const s = pl.session, lab = s.lab, sim = lab.sim, port = s.audio_hw.port;
@@ -198,6 +245,9 @@ export async function soundPlaySession() {
     watch(PATTERN, (l, r) => log.push(['flag', sim.u32((r.sp >>> 0) + 24) & 15]), 'pattern');
     watch(STOP70, () => log.push(['stop', sim.u32(FADE)]), 'stop');
     watch(CLOSE73, () => log.push(['close', port.status().running]), 'close');
+    // R335 on at the last start of the port: the equaliser's words
+    const chip = s.audio_hw.codec.chip, tap = port.startTap, eq = [];
+    port.startTap = (t) => { eq.splice(0, eq.length, ...Array.from({ length: 21 }, (_, i) => chip.regs.get(335 + i))); tap(t); };
     // the slots played since the last call, as one array of 16-bit samples (the upper 16 bits of 24)
     const played = [], take = port.take.bind(port);
     port.take = () => { const b = take(); played.push(...b); return b; };
@@ -212,7 +262,7 @@ export async function soundPlaySession() {
       const x = sink.splice(0).flatMap((e) => [...e.samples].filter((_, i) => i % 2 === 0)), end = x.findLastIndex((v) => v !== 0) + 1, n = wav.rate / 10;
       return { all: x.length, db: end < n ? null : 20 * Math.log10(sineFit(x.slice(end - n, end), 0, wav.rate, TONE).peak / 32768) };
     };
-    return { pl, s, lab, port, send, wait, press, wav, heard, out, idle: () => !port.status().running && port.playing === null, seen: () => { const l = log; log = []; return l; } };
+    return { pl, s, lab, port, send, wait, press, wav, eq, heard, out, idle: () => !port.status().running && port.playing === null, seen: () => { const l = log; log = []; return l; } };
   };
   const flags = (l) => l.filter(([k]) => k === 'flag').map(([, f]) => f);
   const want16 = (w) => { const n = w.bits / 8, out = new Int16Array(w.data.length / n); for (let i = 0; i < out.length; i++) out[i] = w.data[i * n + n - 2] | w.data[i * n + n - 1] << 8; return out; };
@@ -234,9 +284,11 @@ export async function soundPlaySession() {
       ok(l.at(-1)?.join() === 'close,false' && idle(), `${tag}: the player is closed after the end, the port idle: ${JSON.stringify(x.port.status())}`);
       ok(holds(got, want) >= 0, `${tag}: the file's ${want.length} samples leave the port unchanged, in ${got.length}`);
       const quiet = s.audio_hw.codec.chip.starts.at(-1), gain = digitalDb(quiet.volume['0x0a']) + outputPgaDb(quiet.volume['0x28']);
-      ok(sink.db !== null && Math.abs(sink.db - LEVEL - MIC_0 - gain) < 0.1, `${tag}: on the speaker the sink has the memo with the registers' ${gain} dB: ${JSON.stringify(sink)}`);
+      const eq = eqResponse(x.eq, TONE, wav.rate);
+      ok(sink.db !== null && Math.abs(sink.db - LEVEL - MIC_0 - gain - eq) < 0.1, `${tag}: on the speaker the sink has the memo with the registers' ${gain} dB and the equaliser's ${eq}: ${JSON.stringify(sink)}`);
+      ok((x.eq[0] & 1) === 1 && (MODEL === 'E147' ? eq === 0 : eq < -1), `${tag}: the driver has the equaliser on for the speaker, E147's with every gain 0: ${eq} dB at ${TONE} Hz, R335 ${x.eq[0]}`);
       ok(quiet?.mute === true && ['0x0a', '0x28'].every((r) => quiet.volume[r] > 0) && quiet.volume['0x47'] === 0, `${tag}: the sound IC's registers at the start, on the speaker, the mute still on: ${JSON.stringify(quiet)}`);
-      ok(x.pl.stand_ins_in_use().includes('A-AUDIO-3'), `${tag}: A-AUDIO-3 is listed`);
+      ok(x.pl.stand_ins_in_use().includes('A-AUDIO-3') && !x.pl.stand_ins_in_use().includes('A-WM8946-4'), `${tag}: A-AUDIO-3 is listed, and without --speaker-drc on A-WM8946-4 is not`);
       if (!hires) {
         // shown again and MENU while it plays: the application's own stop, without a fade
         press('play'); press('play'); wait(300); seen();
@@ -251,7 +303,7 @@ export async function soundPlaySession() {
           x.send({ type: 'token', token: `SET:${level}=${v}` });
           press('menu'); press('s1'); wait(600); x.out(); heard(); press('play'); wait(600);
           const o = x.out();
-          at.push(s.audio_hw.codec.chip.starts.at(-1));
+          at.push({ ...s.audio_hw.codec.chip.starts.at(-1), eq: x.eq[0] & 1 });
           loud.push({ v, ...o, port: heard().some((p) => p !== 0), ...s.audio_hw.status().output });
           if (v === 8) { s.audio_hw.codec.chip.transfer(Uint8Array.of(0, MUTE_REG, 0, 0x18), 0); wait(50); x.out(); heard(); wait(200); loud.push({ ...x.out(), port: heard().some((p) => p !== 0), ...s.audio_hw.status().output }); }
           press('menu'); wait(300);
@@ -260,7 +312,7 @@ export async function soundPlaySession() {
         // at the sink: the memo's own level with the registers' gain, 13.5 dB apart, and nothing at 0
         ok(loud.slice(0, 2).every((e) => e.path === 'headphone' && !e.mono && Math.abs(e.db - LEVEL - MIC_0 - e.left) < 0.1) && Math.abs(loud[1].db - loud[0].db - 13.5) < 0.1, `${tag}: at the sink the levels 2 and 8 are 13.5 dB apart: ${JSON.stringify(loud)}`);
         ok(loud[2].db === null && loud[2].all > 0 && loud[2].port && loud[2].muted, `${tag}: muted, the port plays and the sink is silent: ${JSON.stringify(loud[2])}`);
-        ok(at.every((e) => e.volume['0x28'] === 0 && e.volume['0x47'] > 0) && at[0].volume['0x0a'] < at[1].volume['0x0a'], `${tag}: with a headphone, the level at 2 and 8: ${JSON.stringify(at)}`);
+        ok(at.every((e) => e.eq === 0 && e.volume['0x28'] === 0 && e.volume['0x47'] > 0) && at[0].volume['0x0a'] < at[1].volume['0x0a'], `${tag}: with a headphone, the level at 2 and 8: ${JSON.stringify(at)}`);
         // the stop with the application's 1000 ms (0x50c0cfb9)
         press('menu'); press('s1'); wait(600); seen(); press('play'); wait(200); heard();
         const t0 = x.port.stats.slots;
@@ -290,7 +342,26 @@ export async function soundPlaySession() {
       ok(l[0]?.[0] === 'start' && !flags(l).some((v) => v & 1) && !l.some(([k]) => k === 'close') && x.idle(), `control, TX enable read back as written: the sound plays and PLAY_SOUND never ends: ${JSON.stringify(l)}`);
     } catch (e) { checks++; bad.push(`${MODEL}, control: ${e.message.slice(0, 600)}`); }
     x?.pl.close_session();
+    let why = null;
+    try { x = open(500, false, { speaker_drc: 'on', audio: 'off' }); } catch (e) { why = e.message; }
+    ok(/--speaker-drc on: this session has no audio hardware/.test(why ?? ''), `--speaker-drc on without the audio hardware is refused: ${why}`);
   }
+  // the sound IC's DRC on the speaker (--speaker-drc on; A-WM8946-4, 4.5.10) with the driver's words, the knee read
+  // from the registers: below it the slope is 1, so the memo leaves as much louder as the knee's output is above its
+  // input (E143, E146: the equaliser has taken 3 dB); above it 0, so it leaves at the knee's output (E147)
+  let y = null;
+  try {
+    y = open(1500, false, { speaker_drc: 'on' });
+    const { s, press, wait, wav, pl } = y, regs = s.audio_hw.codec.chip.regs;
+    y.out(); let r = null;
+    const tap = y.port.startTap;
+    y.port.startTap = (t) => { r = [276, 277, 278, 279, 280].map((n) => regs.get(n)); tap(t); };
+    press('play'); wait(1000);
+    const o = y.out(), v = s.audio_hw.codec.chip.starts.at(-1).volume, pga = outputPgaDb(v['0x28']), level = LEVEL + digitalDb(v['0x0a']) + eqResponse(y.eq, TONE, wav.rate), knee = [-0.75 * (r[3] >>> 5 & 63), -0.75 * (r[3] & 31)], want = level > knee[0] ? knee[1] : level + knee[1] - knee[0];
+    ok((r[0] & 0xff) === 3 && (r[2] & 63) === 40 && Math.abs(o.db - want - pga) < 0.1, `--speaker-drc on: the memo, ${level.toFixed(2)} dB in front of the DRC, its knee at ${knee}, leaves it at ${want.toFixed(2)} dB, the PGA's ${pga} behind it: ${JSON.stringify(o)}, R276 on ${r}`);
+    ok(pl.stand_ins_in_use().includes('A-WM8946-4'), '--speaker-drc on: A-WM8946-4 is listed');
+  } catch (e) { checks++; bad.push(`${MODEL}, --speaker-drc on: ${e.message.slice(0, 600)}`); }
+  y?.pl.close_session();
   return { bad, checks };
 }
 

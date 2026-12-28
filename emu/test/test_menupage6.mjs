@@ -7,11 +7,11 @@
 //                     refs/menuref.mjs's image elements of that cell (image data, x, y, LUT bytes, in order) for the
 //                     sub-CPU counter the handler 0x511bf7a2 runs at (read at its entry), and the Firmware Version row's
 //                     text ("1.9", the release of the .BIN's block head, S-FWVERSION; "0.0", the version object's
-//                     template, without the .BIN) == the reference's; once with the firmware's own
-//                     counter (1970: the dashes) and once after CLOCK:1791369000 (S-SCPU-CLOCK: '26.10.07 and the time).
+//                     template, without the block's kept tail and the .BIN) == the reference's; once with the firmware's
+//                     own counter (1970: the dashes) and once after CLOCK:1791369000 (S-SCPU-CLOCK: '26.10.07 and the time).
 //                     The controls: the reference with the date format store(20) = 1, with the counter one day on (or,
 //                     for the dashes, at EPOCH) does not match the drawn bitmaps, and with another version word (0, or
-//                     0x1900 without the .BIN) it predicts a text page 6 does not draw.
+//                     0x1900 where it is 0) it predicts a text page 6 does not draw.
 // Run alone: node emu/test/test_menupage6.mjs [--units] (exit 1 on a failed check).
 import { createHash } from 'node:crypto';
 import { wsprintf, scpu_date } from '../refs/menuref.mjs';
@@ -49,14 +49,16 @@ export async function menuPage6Session() {
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   const { MODEL, MODEL_INFO, A } = await import('../src/fw/model.mjs');
-  if (MODEL !== 'E143') return { checks, bad };
+  if (MODEL !== 'E143') { ok(false, `this session is E143's, not ${MODEL}'s`); return { checks, bad }; }
   const { openSession } = await import('../host/session.mjs');
-  const { loadImage, loadBlock } = await import('../checks/lib/env.mjs');
+  const { loadImage, loadBlock, loadRomTail } = await import('../checks/lib/env.mjs');
   const MM = await import('../src/lab/menu.mjs');
   const M = await import('../src/lab/menudata.mjs'), R = await import('../src/lab/resources.mjs');
   const MR = await import('../refs/menuref.mjs'), S = await import('../refs/settings.mjs');
   const { container } = await import('./test_fwversion.mjs');
-  const word = container(MODEL_INFO)?.version ?? MR.FW_VERSION_WORD, text = MR.wsprintf('%X.%X', word >> 12, word >> 8 & 15);
+  // the version of the tail the session gets, and the .BIN's own where it is on disk
+  const tail = loadRomTail(), bin = container(MODEL_INFO), word = tail ? tail[16] | tail[17] << 8 : MR.FW_VERSION_WORD, text = MR.wsprintf('%X.%X', word >> 12, word >> 8 & 15);
+  ok(!bin || bin.version === word, `the version word 0x${word.toString(16)} of the main block's tail, the .BIN's 0x${bin?.version.toString(16)}`);
   const settings = new S.Settings(loadImage(), { sha256: (b) => createHash('sha256').update(b).digest('hex') });
   const store = (over = new Map()) => ({ get: (sid) => (over.has(sid) ? over.get(sid) : settings.default(sid)[0]) });
   const ref = new MR.Reference({ lang: 'en', layout: 1, image: loadImage(), block: loadBlock(), M, R });

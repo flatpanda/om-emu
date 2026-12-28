@@ -1,9 +1,12 @@
 // Firmware-free unit tests for Player phase transitions during --replay (including across a power cycle,
 // ending powered off, and failing with a LabError), the lab time a control input (power, restart, camapp) is logged and
-// replayed at, the lever of a session the USB cable keeps on, and Play.init's startupReady wait predicate.
+// replayed at, the lever of a session the USB cable keeps on, the inputs held behind a failing one, a lab error between
+// two of a replay's inputs, the firmware's own power-off outside an input, and Play.init's startupReady wait predicate.
 //   node emu/test/test_replay_phase.mjs
 import { Player } from '../src/lab/player.mjs';
-import { startupReady } from '../checks/lib/playhttp.mjs';
+import { EventEmitter } from 'node:events';
+import { FirmwareError } from '../src/lab/errors.mjs';
+import { startupReady, Play } from '../checks/lib/playhttp.mjs';
 import { powerPress, leverOff } from '../web/ui.mjs';
 
 function makeSession() {
@@ -48,11 +51,13 @@ class FakePlayer extends Player {
   open_session() {
     this.set_phase('starting');
     this.opens += 1;
+    (this.starts ??= []).push(this.off_positions);
     this.off_positions = null;
     this.log_ns = this.frame_from = 0;
     this.lever_off_kept = false;
     this.idle_slices = [];
     this.session = makeSession();
+    this.env.fake?.(this.session, this.opens);
     (this.sessions ??= []).push(this.session);
     this.down.clear();
     this.touch_last = null;
@@ -61,7 +66,7 @@ class FakePlayer extends Player {
   }
 }
 
-function runReplayCase(inputs) {
+function runReplayCase(inputs, { fake = null, queue = [] } = {}) {
   const published = [];
   const a = {
     idle: 'off',
@@ -77,9 +82,11 @@ function runReplayCase(inputs) {
   const env = {
     wallClock: () => 0,
     readReplay: () => JSON.stringify({ inputs }),
+    fake,
     onStatus: (doc) => published.push({ phase: doc.phase, replaying: doc.replaying, error: doc.error }),
   };
   const pl = new FakePlayer(a, env);
+  for (const x of queue) pl.submit(x);
   pl.enqueue({ type: 'control', op: 'quit', seq: 0, t_wall: 0 });
   pl.run();
   return { pl, published };
@@ -214,7 +221,101 @@ export function replayPhaseTests() {
     ok(powerPress({ phase: 'error' }) === 1 && powerPress({ phase: 'running' }) === 0, 'after an error the press starts a session');
   }
 
-  // 7. Direct unit checks on playhttp.mjs startupReady predicate:
+  // 7. An input fails with others queued behind it: those are answered with its error, the controls among them run
+  const bare = { idle: 'off', out: '/tmp', tab: '0,0,0', replay: null };
+  const failing = (s, n) => { if (n === 1) s.key = () => { throw new FirmwareError('the key fails'); }; };
+  const threw = (fn) => { try { fn(); return null; } catch (e) { return e.message; } };
+  {
+    const pl = new FakePlayer(bare, { wallClock: () => 0, fake: failing });
+    const seqs = ['ok', 'menu'].map((id) => pl.submit({ type: 'key', id, action: 'down' }));
+    pl.enqueue({ type: 'control', op: 'quit', seq: 0, t_wall: 0 });
+    const e = threw(() => pl.run());
+    ok(e === null && pl.stop === true && pl.phase === 'error', `a quit behind a failing key ends the loop: ${e} ${pl.stop} ${pl.phase}`);
+    ok(seqs.every((n) => /the key fails/.test(pl.pop_result(n)?.error ?? '')), 'the failing key and the one behind it are answered with the error');
+  }
+  {
+    let t = 0;
+    const pl = new FakePlayer(bare, { wallClock: () => (t += 0.001), fake: failing }), page = (cseq, x) => pl.submit({ ...x, client: 'page', cseq });
+    pl.open_session();
+    page(1, { type: 'key', id: 'ok', action: 'down' });
+    page(2, { type: 'key', id: 'menu', action: 'down' });
+    const n = page(3, { type: 'control', op: 'restart' });
+    while (pl.q.qsize() || pl.held.length) pl.tick();
+    ok(pl.opens === 2 && pl.phase === 'running' && pl.pop_result(n)?.error === null, `a restart behind a failing key starts the camera again: ${pl.opens} ${pl.phase}`);
+    ok(pl.dropped.get('page input missing') === undefined, 'the restart does not wait for the page\'s input answered before it');
+  }
+
+  // 8. A lab error in the wait between two of a replay's inputs: the phase error, as one in an input, and a restart
+  //    then starts a session; any other error (a bug) leaves run()
+  {
+    const log = [{ lab_ns: 500e6, input: { type: 'key', id: 'ok', action: 'down' } }];
+    const waitThrows = (E) => (s, n) => { if (n === 1) s.replay_wait = () => { throw new E('the wait fails'); }; };
+    let r = null;
+    const e = threw(() => { r = runReplayCase(log, { fake: waitThrows(FirmwareError), queue: [{ type: 'control', op: 'restart' }] }); });
+    const settled = r?.published.find((x) => startupReady(x));
+    ok(e === null && settled?.phase === 'error' && /the wait fails/.test(settled.error?.message) && r.pl.opens === 2 && r.pl.error === null, `a lab error in a replay's wait: ${e} ${JSON.stringify(settled)}, ${r?.pl.opens} sessions`);
+    ok(threw(() => runReplayCase(log, { fake: waitThrows(TypeError) })) === 'the wait fails', 'the control: a bug in it leaves run()');
+  }
+
+  // 9. The firmware powers the camera off outside an input (E144, E148): at the supply cut, whose lab error is no failure,
+  //    or at the standby's time limit. The phase is off, the log says when, the next power-on starts from the controls'
+  //    positions, and the replay does the same
+  const CUT = 70e6, DIAL = { mode_dial: 3 };
+  const cutAt = (short) => (s, n) => {                // short: a wait to the cut's own lab time ends before it
+    if (n !== 1) return;
+    let own = false;
+    const to = (t, at) => { if (!at) { s.lab.t = t; return; } s.lab.t = CUT; own = true; throw new FirmwareError('the firmware powered the camera off'); };
+    s.idle_slice = (t) => to(t, t >= CUT);
+    s.replay_wait = (t) => to(t, short ? t > CUT : t >= CUT);
+    s.own_power_off = () => own;
+    s.positions = () => DIAL;
+  };
+  const limitAt = (s, n) => {
+    if (n !== 1) return;
+    let over = false;
+    s.idle_slice = s.replay_wait = (t) => { s.lab.t = t; over ||= t >= CUT; };
+    s.sleep_over = () => over;
+    s.power_down = () => { s.lab.t += 5e9; return null; };
+    s.positions = () => DIAL;
+  };
+  for (const [what, fake, at] of [['the supply cut', cutAt(false), CUT], ['the supply cut, the replay\'s wait short of it', cutAt(true), CUT], ['the standby\'s limit', limitAt, 100e6]]) {
+    let t = 0;
+    const pl = new FakePlayer({ ...bare, idle: 'wall' }, { wallClock: () => t, fake });
+    pl.open_session();
+    for (let i = 0; i < 4 && pl.session; i++) { t += 0.05; pl.tick(); }
+    const e = pl.log.at(-1), off = JSON.parse(JSON.stringify(pl.log));
+    ok(pl.phase === 'off' && pl.error === null && e?.input.what === 'supply cut' && e.lab_ns === at, `${what}: the phase ${pl.phase}, the log's last entry ${JSON.stringify(e)}`);
+    pl.submit({ type: 'control', op: 'power', value: 1 });
+    pl.tick();
+    ok(pl.phase === 'running' && pl.starts[1] === DIAL, `${what}: the power-on starts from the controls' positions: ${JSON.stringify(pl.starts)}`);
+    const again = runReplayCase(pl.log, { fake }), still = runReplayCase(off, { fake });
+    ok(again.pl.phase === 'running' && again.pl.starts[1] === DIAL && JSON.stringify(again.pl.log.map((x) => x.input.what ?? x.input.op)) === '["supply cut","power"]', `${what}: the replay powers off there and on again: ${again.pl.phase} ${JSON.stringify(again.pl.starts)}`);
+    ok(still.pl.phase === 'off' && still.pl.log.at(-1).lab_ns === at, `${what}: a log saved while off replays to off: ${still.pl.phase}`);
+    const on = runReplayCase(off);
+    ok(on.pl.phase === 'error' && /it is on here/.test(on.pl.error?.message), `${what}, the control: a camera that stays on there: ${on.pl.phase} ${on.pl.error?.message}`);
+  }
+
+  // 10. The same in the lab time an input takes before it runs (the GUI's gate, the gap between two touches) or after it
+  //     (a pending gesture): the camera is off, not failed, and the input is answered
+  for (const [what, inp, set] of [
+    ['the GUI\'s gate', { type: 'key', id: 'ok', action: 'down' }, (s) => { s.gate_open = () => false; }],
+    ['the touch gap', { type: 'touch', action: 'down', x: 1, y: 1 }, (s, pl) => { pl.touch_last = { action: 'up', lab_ns: 0, end_ns: CUT, t_wall: 0, client: null }; }],
+    ['a pending gesture', { type: 'key', id: 'ok', action: 'down' }, (s) => { s.pending_touch = () => true; s.touch_gui_step = () => s.idle_slice(CUT); }]]) {
+    const run = (own) => {
+      const pl = new FakePlayer(bare, { wallClock: () => 0, fake: cutAt(false) });
+      pl.open_session();
+      set(pl.session, pl);
+      if (!own) pl.session.own_power_off = () => false;
+      const n = pl.submit(inp);
+      pl.tick();
+      return { pl, error: pl.pop_result(n)?.error };
+    };
+    const { pl, error } = run(true), c = run(false);
+    ok(pl.phase === 'off' && pl.error === null && pl.off_positions === DIAL && /powered the camera off/.test(error ?? '') && pl.log.at(-1)?.input.what === 'supply cut', `${what}: ${pl.phase} ${error} ${JSON.stringify(pl.log.at(-1))}`);
+    ok(c.pl.phase === 'error' && c.pl.off_positions === null, `${what}, the control: another lab error there fails: ${c.pl.phase}`);
+  }
+
+  // 11. Direct unit checks on playhttp.mjs startupReady predicate:
   {
     ok(!startupReady({ phase: 'starting' }), 'startupReady rejects starting');
     ok(!startupReady({ phase: 'replaying' }), 'startupReady rejects replaying');
@@ -225,6 +326,18 @@ export function replayPhaseTests() {
     ok(startupReady({ phase: 'off' }), 'startupReady accepts settled off');
     ok(startupReady({ phase: 'error' }), 'startupReady accepts settled error');
     ok(startupReady({ phase: 'stopped' }), 'startupReady accepts stopped');
+  }
+
+  // 8. playhttp.mjs awaitUrl: a player that ends before its URL is answered when its output ends, not by the timeout
+  {
+    const streams = [0, 1].map(() => Object.assign(new EventEmitter(), { setEncoding() {} })), pl = new Play('ended');
+    pl.attach(streams);
+    pl.awaitUrl(0.2);
+    streams[0].emit('data', 'play: refused');
+    streams[0].emit('end');
+    ok(pl.waiters.length === 1, 'awaitUrl still waits while one of the two outputs is open');
+    streams[1].emit('end');
+    ok(pl.waiters.length === 0 && pl.lines.join() === 'play: refused', `awaitUrl answers when both outputs have ended (${pl.waiters.length} waiting)`);
   }
 
   return { checks, bad };

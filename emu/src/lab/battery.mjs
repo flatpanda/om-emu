@@ -40,16 +40,21 @@ export class Battery {
     this.at = null;                  // null: the clock of a pack that drains has not started
     this.checks = false;             // H-PWRCHECK installed
   }
-  // the percent now; supplied: the USB supply feeds the camera since the last call
+  // the percent now; supplied: the USB supply feeds the camera since the last call (the sub-CPU's model asks for the
+  // percent right before its supply starts or stops, scpudev.mjs settle)
   now(ns, supplied = false) {
     if (this.percent === null) return null;
     if (this.rate && this.at !== null) {
-      if (!supplied) this.level = Math.max(0, this.level - this.rate * (ns - this.at) / MINUTE_NS);
+      this.level = this.level_at(ns, supplied);
       this.at = ns;
       this.percent = Math.ceil(this.level);
     }
     return this.percent;
   }
+  level_at(ns, supplied) { return supplied || !this.rate || this.at === null ? this.level : Math.max(0, this.level - this.rate * (ns - this.at) / MINUTE_NS); }
+  // the same without a trace, for a page that asks (player.mjs ports): the camera's own next question finds what it
+  // would have found
+  peek(ns, supplied = false) { return this.percent === null ? null : Math.ceil(this.level_at(ns, supplied)); }
   set(percent, ns) { this.percent = this.level = percent; if (this.at !== null) this.at = ns; }
 }
 

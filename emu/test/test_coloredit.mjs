@@ -92,7 +92,7 @@ export async function colourEditSession() {
       ok(colour.length === e.runs && colour.every((r) => r.src === colour[0].src) && JSON.stringify(last?.tint) === JSON.stringify(e.tint) && (e.tint !== null ? last.matrix === null : last?.matrix?.[0] === 173 && preview[0].matrix === null),
         `${tag}: ${colour.length} colour runs (${e.runs} expected), the last one's pair ${JSON.stringify(last?.tint)}, matrix ${JSON.stringify(last?.matrix)}`);
       ok(runs.some((r) => r.encode && !r.measure && r.width === W && r.height === H && r.src === last?.dst), `${tag}: the save encodes the colour run's picture (${pipe.encodes - encodes} encode runs)`);
-      if (MODEL === 'E143') ok(inOrder(['s133', 's136', 'a142']), `${tag}: requests [${sent.join(' ')}] (start s133, canColor s136, save a142)`);
+      if (MODEL === 'E143') ok(inOrder(['s133', 's136', 's263', 'a142']), `${tag}: requests [${sent.join(' ')}] (start s133, canColor s136, preview s263, save a142)`);
       ok(name() === SINGLE && added.length === 1 && after.size === before.size + 1 && [...before].every(([f, b]) => after.get(f)?.sha === b.sha), `${tag}: ${name()}, new on the card: ${added.join(' ') || 'nothing'}; the others with their bytes`);
       if (added.length === 1) {
         const pic = decodeJpeg(after.get(added[0]).data), [y, ...c] = pic.components;

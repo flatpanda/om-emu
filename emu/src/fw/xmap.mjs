@@ -5,10 +5,12 @@
 //
 // Instructions are compared normalized: the opcode bytes, registers and 8-bit fields are kept, 16- and 32-bit
 // immediates and displacements are masked, since they are what a rebuild moves. A window of K normalized instructions
-// that occurs exactly once in each build is an anchor; from an anchor both builds are walked forward instruction by
-// instruction while they stay equal (across function ends too, since the linker keeps the order), and every walked
-// pair is a code pair. The masked operands of an equal pair give more: a call's or jump's two targets are a code pair
-// that seeds a new walk, and two 32-bit immediates are a data vote (a global, a table, a string, a function pointer).
+// that occurs exactly once in b is an anchor; from an anchor both builds are walked forward instruction by instruction
+// while they stay equal (across function ends too, since the linker keeps the order), and every walked pair is a code
+// pair. The masked operands of an equal pair give more: a call's or jump's two targets are a code pair that seeds a new
+// walk, and two 32-bit immediates are a data vote (a global, a table, a string, a function pointer).
+// Whether a has the window more than once is not asked, here or in the loose anchors and the gap fill: look-alikes of a
+// can share one place of b (port.json collisions), and at most one of them is right unless the rebuild merged them.
 import { insnLength } from '../core/cpu.mjs';
 
 // the disassembly notation of either build: block offset + CODE_BASE (src/fw/model.mjs)

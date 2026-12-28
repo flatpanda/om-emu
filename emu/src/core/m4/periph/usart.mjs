@@ -74,13 +74,13 @@ export class Usart extends Regs {
   wr(off, v, mask) {
     switch (off) {
       case CR1: {
-        this.cr1 = merge(this.cr1, v, mask, this.lp ? 0x10003fff : 0x1fffffff);
+        this.cr1 = merge(this.cr1, v, mask, this.lp ? 0x13ff7fff : 0x1fffffff);     // an LPUART has no OVER8, RTOIE, EOBIE
         if (this.cr1 & ((1 << 26) | (1 << 27) | (1 << 14))) throw new Unmodelled(`${this.name} receiver timeout, end of block or character match (CR1 0x${this.cr1.toString(16)})`);
         if (!(this.cr1 & UESM)) this.isr &= ~WUF;
         this.enables();
         return;
       }
-      case CR2: this.cr2 = merge(this.cr2, v, mask); if (this.cr2 & ((1 << 11) | (1 << 14) | (1 << 20))) throw new Unmodelled(`${this.name} synchronous, LIN or auto baud rate (CR2 0x${this.cr2.toString(16)})`); return;
+      case CR2: this.cr2 = merge(this.cr2, v, mask); if (this.cr2 & ((1 << 11) | (1 << 14) | (1 << 20) | (1 << 23))) throw new Unmodelled(`${this.name} synchronous, LIN, auto baud rate or receiver timeout (CR2 0x${this.cr2.toString(16)})`); return;
       case CR3:
         this.cr3 = merge(this.cr3, v, mask);
         if (this.cr3 & ((1 << 1) | (1 << 3) | (1 << 5) | (1 << 8) | (1 << 9) | (1 << 14))) throw new Unmodelled(`${this.name} IrDA, half duplex, smartcard, flow control or driver enable (CR3 0x${this.cr3.toString(16)})`);

@@ -7,15 +7,18 @@
 // Each rule on every body whose main block is unpacked, and the committed table (src/fw/ports.mjs), against the places
 // read without the rules: a byte scan of the expanded images for E143's instructions (X), those of the bodies named
 // above in the disassembly (D). The controls change E143's image in memory. Then bin/xto.mjs, which answers the table's
-// place where the map has another (it reads the map from emu/out/port, which bin/port.mjs writes).
+// place where the map has another (it reads the map from emu/out/port, which bin/port.mjs writes), and says where the
+// port found no place (xtoUnits, on a made-up map).
 //   node emu/test/test_ruleplaces.mjs
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { kernelMutex, fontAttrs, apiMethods, settingSet, uiInject } from '../src/fw/facts.mjs';
 import { expandImage } from '../src/fw/expand.mjs';
 import { MODELS, romPath } from '../src/fw/models.mjs';
-import { PORTS } from '../src/fw/ports.mjs';
+import { KEPT, PORTS, SAME } from '../src/fw/ports.mjs';
+import { notRun } from './testrun.mjs';
 
 const REPO = path.resolve(new URL('../../', import.meta.url).pathname);
 const hx = (v) => (typeof v === 'number' ? `0x${v.toString(16)}` : String(v));
@@ -108,7 +111,33 @@ export function rulePlaceTests() {
     const [set, flg] = r.stdout.split('\n');
     ok(/^0x503c49b4 E144 502aee19 \(src\/fw\/ports\.mjs; the map: 502aedfe/.test(set) && flg === '0x500169d6 E144 5001648e', `xto.mjs E144: ${r.stdout}${r.stderr}`);
   } else not_run.push(['bin/xto.mjs against the table', 'no emu/out/port/E144/rev.bin (node emu/bin/port.mjs E144)']);
+  xtoUnits(ok);
   return { checks, bad, not_run };
+}
+// bin/xto.mjs on E144 in a copy with a made-up map, which pairs E143's 0x50000100 with 0x50000300, 0x50000200 with
+// 0x50000380 and nothing else
+function xtoUnits(ok) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'om-emu-xto-')), T = PORTS.E144, hex = (v) => (v >>> 0).toString(16);
+  try {
+    for (const x of ['bin/xto.mjs', 'src/fw']) fs.cpSync(path.join(REPO, 'emu', x), path.join(root, 'emu', x), { recursive: true });
+    fs.mkdirSync(path.join(root, 'emu/out/port/E144'), { recursive: true });
+    const rev = new Int32Array(0x400).fill(-1);
+    rev[0x300] = 0x100; rev[0x380] = 0x200;
+    fs.writeFileSync(path.join(root, 'emu/out/port/E144/rev.bin'), rev);
+    const kept = KEPT.E144[0], same = 0x5000F000, a = MODELS.E143.image_base, b = MODELS.E144.image_base, NONE = "no place in E144's build (src/fw/ports.mjs";
+    for (const [what, v, want] of [
+      ['a run-time address the table has', 0x60E48E60, `E144 ${hex(T[0x60E48E60])} (src/fw/ports.mjs; the map: unpaired)`],
+      ['one the table has in disassembly notation', 0x503C49B4 - 0x50000000 + a, `E144 ${hex(T[0x503C49B4] - 0x50000000 + b)} (src/fw/ports.mjs; the map: unpaired)`],
+      ['one the port found no place for', 0x5000010B, `${NONE}; the map: 5000030b, paired at -0xb)`],
+      ["one kept at E143's", kept, `${NONE}, which keeps E143's address; the map: unpaired)`],
+      ["one the port left at E143's value", same, `E144 ${hex(same)} (src/fw/ports.mjs; the map: unpaired)`],
+      ['control: one the lab does not name', 0x50000101, 'E144 50000301 (paired at -0x1)'],
+    ]) {
+      const r = spawnSync(process.execPath, [path.join(root, 'emu/bin/xto.mjs'), 'E144', hx(v)], { encoding: 'utf8' });
+      ok(r.stdout === `${hx(v)} ${want}\n`, `xto.mjs E144, ${what}: ${r.stdout}${r.stderr.slice(-300)}, want ${want}`);
+    }
+    ok(T[0x5000010B] === null && T[kept] === undefined && SAME.E144.includes(same) && !KEPT.E144.includes(same) && T[0x50000101] === undefined, 'the made-up map: the addresses are not what they stand for');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 }
 // the controls, on E143's image: changed(rows, f) is f of a copy with the bytes of rows ([address, byte]) changed, or
 // its refusal; copy(from, n, to) the rows that copy n bytes
@@ -137,6 +166,6 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const r = rulePlaceTests();
   console.log(`rule places: ${r.checks - r.bad.length}/${r.checks}`);
   r.bad.forEach((x) => console.log('  ', x));
-  r.not_run.forEach(([x, why]) => console.log('   NOT RUN', x, why));
+  r.not_run.forEach(([x, why]) => notRun(x, why));
   process.exit(r.bad.length ? 1 : 0);
 }

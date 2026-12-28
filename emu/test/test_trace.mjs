@@ -10,7 +10,7 @@
 //                 usage errors for the new tokens
 //   traceSession  (the process's model, through bin/session.mjs end to end) E143: a flow untraced and traced (a pc of the
 //                 settings getter, the S-HEAP malloc hook's pc, a write range on a task stack): every step's lab time
-//                 and frame equal (control: the same comparison tells a flow 100 ms shorter apart), the hits bounded per
+//                 and frame equal (control: the lab times tell a flow 100 ms shorter apart), the hits bounded per
 //                 record with the rest counted, the hook's arrivals as kind 'hook', the totals in the summary; a
 //                 breakpoint stop with reads there, break:off and resume; a stopping write watchpoint whose stop is the
 //                 logging trace's first hit (pc, address, value, lab time); a break at a hooked pc stopping there
@@ -56,6 +56,9 @@ const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 // the steps of a run as [token, lab_ns, frame], arming steps left out: the flow both runs share
 const shape = (r) => r.steps.filter((x) => !/^(trace|break):/.test(x.token)).map((x) => [x.token, x.lab_ns, x.frame]);
 const same = (a, b) => JSON.stringify(shape(a)) === JSON.stringify(shape(b));
+// the lab times alone, for a control whose flow has another token (the frames are the pictures' digests: a wait 100 ms
+// shorter on a still screen has the same ones)
+const times = (r) => JSON.stringify(shape(r).map((x) => x[1]));
 
 // ---- firmware-free ---------------------------------------------------------------------------------------------
 export async function traceUnits() {
@@ -187,7 +190,7 @@ async function e143({ ok }, { T, step }) {
   ok(base.rc === 0 && tr.rc === 0 && tr.sum?.ok === true, `E143 the two runs: rc ${base.rc} ${tr.rc} ${tr.err.slice(-300)}`);
   ok(same(base, tr) && shape(base).length === FLOW.length + 1 && new Set(shape(base).map((x) => x[2])).size > 2, `E143 traced and untraced equal step for step:\n${JSON.stringify(shape(base))}\n${JSON.stringify(shape(tr))}`);
   const short = cli(['--model', 'E143', 'wait:1400', ...FLOW.slice(1)]);
-  ok(short.rc === 0 && !same(base, short), 'E143 control: the comparison tells a flow 100 ms shorter apart');
+  ok(short.rc === 0 && shape(short).length === shape(base).length && times(base) !== times(short), `E143 control: the lab times tell a flow 100 ms shorter apart:\n${JSON.stringify(shape(short))}`);
   const arm = step(tr, `trace:${GET},${MALLOC}`), w = step(tr, 'wait:1500');
   ok(JSON.stringify(arm.armed?.trace?.pcs) === `["${GET}","${MALLOC}"]` && JSON.stringify(arm.hooked) === `[{"pc":"${MALLOC}","hook":"S-HEAP malloc","pass":false}]`, `E143 the arming record: ${JSON.stringify(arm)}`);
   const total = Object.values(w.hit_counts ?? {}).reduce((a, b) => a + b, 0);

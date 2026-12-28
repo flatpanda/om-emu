@@ -61,6 +61,7 @@ function build(writes) {
   const stock = new Uint8Array(0x1000).fill(0xff);
   stock.fill(0xcb, 0x100, 0x180);                       // section 2's stock code
   stock.fill(0xcb, 0x000, 0x020);                       // section 1's
+  stock.fill(0xcb, 0x500, 0x520);                       // section 6's
   stock.set([0xdd, ...rel32(0x130, 0x010), 0x00, 0x00], 0x130);     // a stock call in section 2 to section 1
   const img = stock.slice();
   for (const [o, b] of writes) img.set(b, o);
@@ -111,8 +112,11 @@ export function secreadyUnits() {
   ok(same.unread.length === 1 && show(same.unread[0]) === show(same9.ungated[0]) &&
     secReadyLine(secReadyReport(same, null)) === `sec-ready: no ungated branch of patched code into a later section (0 crossing(s), all gated); 1 ungated branch(es) into a section whose order is not read (no start task waits for it): ${h8(BASE + 0x1c0)} call -> ${h8(BASE + 0x420)} (section 2 -> 5)`,
   `E143's tiers: the call into section 5 listed as not read: ${secReadyLine(secReadyReport(same, null))}`);
-  const read5 = run([HOOK, [0x1c0, [...read(STAGE), ...callTo(0x1c6, 0x420)]]]), late5 = run([[0x500, [0x02]], [0x501, callTo(0x501, 0x420)]]);
-  ok(read5.unread.length === 0 && late5.unread.length === 0 && !('unread' in secReadyReport(plain, null).static), `control: behind a stage word read and from section 6 it is not: ${show(read5)} ${show(late5)}`);
+  const read5 = run([HOOK, [0x1c0, [...read(STAGE), ...callTo(0x1c6, 0x420)]]]), late5 = run([[0x500, callTo(0x500, 0x420)]]);
+  ok(read5.unread.length === 0 && late5.hooks === 1 && late5.unread.length === 0 && !('unread' in secReadyReport(plain, null).static), `control: behind a stage word read and from section 6 it is not: ${show(read5)} ${show(late5)}`);
+  // (a section-2 hook's own cave in section 6, then its call back into 5: the branch's section counts too)
+  const back5 = run([[0x110, [0xdc, ...rel32(0x110, 0x540)]], [0x540, callTo(0x540, 0x420)]]);
+  ok(back5.hooks === 1 && back5.ungated.length === 1 && back5.ungated[0].to === 6 && back5.unread.length === 0, `control: nor from a cave in section 6 that a section-2 hook reaches: ${show(back5)}`);
   const lone = run([[0x1c0, callTo(0x1c0, 0x620)]]);
   ok(lone.hooks === 0 && lone.crossings === 0, `a cave no hook reaches is not followed: ${show(lone)}`);
   // a stock call's displacement rewritten alone (to section 8), and mov imm32,a0; calls (a0) (to section 9)

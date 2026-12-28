@@ -134,13 +134,15 @@ export async function sessTokenSession() {
     ok(fs.statSync(path.join(tmp, 'h.png')).size > 10000, `the picture holds more than a blank frame: ${fs.statSync(path.join(tmp, 'h.png')).size} bytes`);
     // the looks (the refused steps, shot:hdmi:, the ports inputs above) leave the run as it is: the flow alone, with none
     const plain = async (tokens) => {
-      const s = await openSession({ hdmi: 'on', out: path.join(tmp, 'plain'), say: () => {} }), rows = tokens.map((x) => s.step(x)).map((r) => [r.token, r.lab_ns, r.frame]);
+      const s = await openSession({ hdmi: 'on', lvFrames: 'off', out: path.join(tmp, 'plain'), say: () => {} }), rows = tokens.map((x) => s.step(x)).map((r) => [r.token, r.lab_ns, r.frame]);
       s.close();
       return J(rows);
     };
     const looked = J(recs.filter((r, k) => k >= 2 && !r.token.startsWith('shot:hdmi:')).map((r) => [r.token, r.lab_ns, r.frame])), without = flow.filter((x) => !x.startsWith('shot:hdmi:'));
     const p = await plain(without);
     ok(p === looked, `the flow without shot:hdmi: gives the same lab times and frames: ${p}\n      ${looked}`);
+    const lvOf = (f) => JSON.parse(fs.readFileSync(path.join(tmp, f), 'utf8')).args.lv_frames;
+    ok(lvOf('session-1.json') === 'auto' && lvOf('plain/session-1.json') === 'off', `each log names its --lv-frames, off too: ${lvOf('session-1.json')}, ${lvOf('plain/session-1.json')}`);
     const longer = await plain(['wait:1550', ...without.slice(1, 4)]);
     ok(J(JSON.parse(longer).map((r) => r[1])) !== J(JSON.parse(p).slice(0, 4).map((r) => r[1])), `control: 50 ms longer is told apart: ${longer}`);
     // --replay of the log
@@ -148,7 +150,7 @@ export async function sessTokenSession() {
     const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
     const { loadImage, loadBlock, loadNand } = await import('../bin/run.mjs');
     const replay = (doc) => {
-      const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', hdmi: 'on', out: '<out>', no_wait_on_error: true, replay: 'log.json' },
+      const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', hdmi: 'on', out: '<out>', no_wait_on_error: true, lv_frames: 'auto', replay: 'log.json' },
         { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, readReplay: () => J(doc) });
       pl.submit({ type: 'control', op: 'quit' });
       pl.run();
@@ -157,7 +159,7 @@ export async function sessTokenSession() {
     const doc = JSON.parse(fs.readFileSync(path.join(tmp, 'session-1.json'), 'utf8')), last = recs.at(-1).frame;
     const r1 = replay(doc), r2 = replay({ ...doc, inputs: doc.inputs.filter((e) => e.input.type !== 'touch') });
     ok(r1.error === null && r1.frame === last, `--replay of the log ends on the session's last frame ${last}: ${J(r1)}`);
-    ok(r2.frame !== last, `control: the log without its touches does not: ${J(r2)}`);
+    ok(r2.error === null && r2.frame !== null && r2.frame !== last, `control: the log without its touches does not: ${J(r2)}`);
   } catch (e) { ok(false, `${MODEL}: ${e.stack?.slice(0, 900) ?? e}`); } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
   return t;
 }

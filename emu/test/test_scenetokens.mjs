@@ -9,7 +9,7 @@
 //                    reason on a built-in lens, on the 12-40, which has no motor, and without a lens, and taken on the
 //                    12-50; its stop (0) is taken everywhere; the scene starts again after a restart
 //   node emu/test/test_scenetokens.mjs
-import { spawn } from 'node:child_process';
+import { spawnPool } from './testrun.mjs';
 
 const SELF = new URL(import.meta.url).pathname, J = JSON.stringify;
 const OWN_KEYS = /zoom_drive: a built-in lens zooms by the camera's own keys, zoom_up and afon$/, FREE = /a number from 7 to 400$/, MOUNTED = /a number from 1 to 2000$/;
@@ -22,12 +22,10 @@ const CASES = [
   ['E143', 'olympus-12-50-3.5-6.3', [[['scene:focal_mm=500'], null], [['scene:zoom_drive=1'], null], [['scene:zoom_drive=1', 'restart', 'scene:zoom_drive=-1,focal_mm=20'], null], [['scene:zoom_drive=2'], /zoom_drive 2: 1 \(tele\)/]]],
 ];
 
-const child = (model, lens, lists) => new Promise((done) => {
-  const c = spawn(process.execPath, [SELF, '--lists', J(lists)], { env: { ...process.env, OM_EMU_MODEL: model, OM_EMU_LENS_MODEL: lens } });
-  let out = '', err = '';
-  c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { err += d; });
-  c.on('close', (code) => { try { done(JSON.parse(out)); } catch { done(lists.map(() => `the process ended with ${code}: ${(out + err).slice(-400)}`)); } });
-});
+const child = async (model, lens, lists) => {
+  const r = await spawnPool(process.execPath, [SELF, '--lists', J(lists)], { env: { ...process.env, OM_EMU_MODEL: model, OM_EMU_LENS_MODEL: lens } });
+  try { return JSON.parse(r.stdout); } catch { return lists.map(() => `the process ended with ${r.status}: ${(r.stdout + r.stderr).slice(-400)}`); }
+};
 
 export async function sceneTokenUnits() {
   const bad = [];

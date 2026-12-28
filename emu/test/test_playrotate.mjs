@@ -73,6 +73,12 @@ export async function rotateSession() {
     ok(name() === SINGLE, `${MODEL}: PLAY ${name()}`);
     shows(0, pic, 'the level picture');
     ok(!pipe.turned_runs && !pl.stand_ins_in_use().includes('A-IMGPIPE-16'), `${MODEL}: no turned run so far (${pipe.turned_runs})`);
+    // the turned picture's view is a decode and a copy by the memory program without the map, no full-size decode
+    press('left');
+    const viewed = pl.stand_ins_in_use();
+    ok(pipe.turned_runs > 0 && pipe.copy_runs > 0 && pipe.full_runs === 0 && viewed.includes('A-IMGPIPE-6') && !viewed.includes('A-IMGPIPE-5'), `${MODEL}: LEFT, the picture taken at roll 52: ${pipe.copy_runs} copies, ${pipe.full_runs} full-size decodes, listed ${viewed.filter((x) => /^A-IMGPIPE-[56]$/.test(x))}`);
+    press('right');
+    shows(0, pic, 'RIGHT, the level picture again');
     const rotate = () => keys('ok', 'up', 'up', 'up', 'ok');
     rotate();
     ok(name() === WIZARD, `${MODEL}: OK, UP three times, OK: ${name()} (Rotate)`);

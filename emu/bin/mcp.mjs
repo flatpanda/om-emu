@@ -5,13 +5,12 @@
 //   node emu/bin/mcp.mjs        (OM_EMU_MODEL: om_start's default model, else E143)
 // The camera runs in a worker (host/mcpworker.mjs) on host/session.mjs openSession(), so a token here is one of
 // bin/session.mjs. A tool that fails answers with isError and its reason, never with a JSON-RPC error.
-import fs from 'node:fs';
 import readline from 'node:readline';
-import { pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { newFlags, postInput } from '../host/portqueue.mjs';
 import { MODELS } from '../src/fw/models.mjs';
 import { lensKeyOf, lensLines } from '../src/lab/lenses.mjs';
+import { mainUrl } from '../host/ismain.mjs';
 
 const VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];      // the protocol versions this server's subset is the same in
 const WORKER_URL = new URL('../host/mcpworker.mjs', import.meta.url);
@@ -24,7 +23,7 @@ const tool = (name, description, properties = {}, required = []) => ({ name, des
 // (host/mcpworker.mjs). An option of bin/session.mjs has its argument here or its reason in SESSION_ONLY below
 // (test/test_mcp.mjs startGate)
 export const TOOLS = [
-  tool('om_start', 'Boot a camera and keep it running for the next calls. A camera already running is closed first.', {
+  tool('om_start', 'Boot a camera and keep it running for the next calls. A camera already running is closed first; closed in the answer says what went wrong with it, such as a card file that could not be written.', {
     model: str('The body\'s code, such as E143 (OM-1) or E118 (E-M5 Mark II). Default: OM_EMU_MODEL, else E143.'),
     patch: list('Patch overlay files to boot with. Not with main.'),
     main: str('A modified main block, or a .BIN with one, to boot instead of the stock one. Not with patch.'),
@@ -39,8 +38,9 @@ export const TOOLS = [
     battery: str('The body\'s battery: a percent 0 to 100, or "60:5", 60 percent and 5 less each minute of lab time. The camera then checks it by itself: it shows the sign, warns and switches itself off when it is empty (E143, E146, E147). The token battery:N sets it later. Default: a full battery, checked at the start only.'),
     device: str('The display in use at the start.', { enum: ['tft', 'evf'] }),
     rotate: str('Whether the camera follows its orientation (the token tilt:). auto: where the body can.', { enum: ['auto', 'off', 'on'] }),
-    sleep: str('"on" lets the camera switch itself off after its sleep time without a key (E143, E146, E147), or sleep until an input (E144, E148). Default: off, it stays awake.', { enum: ['off', 'on'] }),
+    sleep: str('"on" lets the camera sleep after its sleep time without a key, until a key (E143, E146, E147) or any input (E144, E148) wakes it. Default: off, it stays awake.', { enum: ['off', 'on'] }),
     loader: str('"native": the camera\'s second processor loads the boot\'s code sections from the flash itself, as on the camera (E143, E146, E147); the start takes longer. Default: stand-in, the lab puts them in place.', { enum: ['stand-in', 'native'] }),
+    jpeg: str('"full": a picture\'s file has all its detail at the size and quality the camera is set to, for judging focus or noise in it; a shot then takes some seconds longer. Default: blocks, a file of 1600 x 1200 in coarse blocks.', { enum: ['blocks', 'full'] }),
     on_reset: str('What happens when the firmware restarts the camera itself: "fail" (the default) fails the step, "restart" starts the camera again within it.', { enum: ['fail', 'restart'] }),
     held: list('Keys held down at power-on, by their ids, such as ["menu"].'),
     creative_dial: int('The creative dial\'s position at the start.'),
@@ -51,16 +51,17 @@ export const TOOLS = [
     cpu_faults: str('What a CPU strictness fault does: lenient (the default) goes on and counts it, strict stops, report also adds the firmware\'s own report.', { enum: ['strict', 'lenient', 'report'] }),
     nand: str('"bin" reads the whole NAND from the model\'s .BIN, for a resource the unpacked extract leaves out.', { enum: ['extract', 'bin'] }),
     mask_report: bool('Add to each step the longest stretches the firmware ran with interrupts masked.'),
+    image_requests: bool('Add to each step the requests of the firmware\'s image library: kind, stage, first source. Refused on E118, E120 and E122, whose library has another form.'),
     settle_ms: int('Lab time after each press, dial or switch, in ms. Default 600.'),
     wait_ms: int('Lab time to run after the boot, in ms. Default 1500.'),
     out: str('A directory for the session logs; relative FILE paths in tokens are under it.'),
-    screenshot: bool('Also return the display as a picture.'),
+    screenshot: bool('Also return the display as a picture; screenshot_error in the answer: why there is none.'),
   }),
   tool('om_step', 'Run session tokens in order on the running camera, stopping at the first that fails; the next call goes on from there. '
     + 'Tokens: KEY (press), KEY:down, KEY:up, hold:KEY:MS, main_dial:+1, sub_dial:-2, switch:ID=V, wait:MS, power:off, restart, setting:NAME, read:ADDR:LEN, '
     + 'expect:gui~TEXT, card-ls, card-photo:FILE (a JPEG of yours put on the running camera\'s card, for playback) and the others of bin/session.mjs. om_keys lists the KEY, dial and switch ids.', {
     tokens: list('The tokens, such as ["info", "main_dial:+1", "wait:500"].'),
-    screenshot: bool('Also return the display as a picture after the last token.'),
+    screenshot: bool('Also return the display as a picture after the last token; screenshot_error in the answer: why there is none.'),
   }, ['tokens']),
   tool('om_screenshot', 'The camera\'s display as a PNG picture, or the HDMI output\'s, or a picture file on the card.', {
     output: str('Which picture: the camera\'s display (the default) or the HDMI output, once hdmi:plug has run in a camera started with hdmi "on".', { enum: ['display', 'hdmi'] }),
@@ -100,6 +101,8 @@ export const SESSION_ONLY = {
   '--play-native': 'as --a15',
   '--wifi': 'as --a15',
   '--lv-frames': 'as --a15',
+  '--af': 'as --a15',
+  '--speaker-drc': 'changes the sound alone, which no tool gives',
   '--irq': 'one choice only',
   '--time': 'the lab\'s clock, which only a comparison of the lab with itself changes',
   '--insn-ns': 'as --time',
@@ -162,6 +165,9 @@ async function stop() {
   try { return await c.call('stop'); } finally { camera = null; await c.end(); }
 }
 
+// what a camera's end (stop()) has to say when nobody asked for it: a failed step or save, a card kept elsewhere; or null
+const notKept = (r) => (r.ok === false || r.card_notes ? { ok: r.ok, errors: r.errors, card: r.card, nvram: r.nvram, ...(r.card_notes ? { card_notes: r.card_notes } : {}) } : null);
+
 async function run(name, args) {
   if (name === 'om_stop') return stop();
   if (name === 'om_start') {
@@ -170,9 +176,14 @@ async function run(name, args) {
     if (args.lens !== undefined) {               // before the running camera is closed
       try { lensKeyOf(args.lens); } catch (e) { throw new Error(`om_start: lens ${e.message.replace(' (--lens list shows them)', '')}. The lenses:\n${lensLines().join('\n')}`); }
     }
-    await stop();
-    camera = await spawn(model);
-    try { return await camera.call('start', args); } catch (e) { await camera?.end(); camera = null; throw e; }
+    const closed = notKept(await stop());
+    try {
+      camera = await spawn(model);
+      return { ...await camera.call('start', args), ...(closed ? { closed } : {}) };
+    } catch (e) {
+      const also = [closed, notKept(await stop().catch(() => ({})))].filter(Boolean);      // (nothing, when the worker is gone)
+      throw also.length ? new Error(`${e.message}\nclosed: ${JSON.stringify(also)}`) : e;
+    }
   }
   if (!camera) {
     if (name === 'om_status') return { running: false };
@@ -180,9 +191,12 @@ async function run(name, args) {
   }
   return camera.call(name.slice('om_'.length), args);
 }
+const EMPTY_OUT = ['om_start', 'om_screenshot'];
 // a tool's answer as MCP content: the JSON as text, a picture as an image after it
-async function call({ name, arguments: args = {} }) {
+async function call({ name, arguments: given = {} }) {
   const t = TOOLS.find((x) => x.name === name);
+  // an empty text is an argument not given, for the tools whose texts are all optional
+  const args = EMPTY_OUT.includes(name) && given !== null && typeof given === 'object' && !Array.isArray(given) ? Object.fromEntries(Object.entries(given).filter(([, v]) => v !== '')) : given;
   try {
     const why = argError(t.inputSchema, args);
     if (why) throw new Error(`${name}: ${why}`);
@@ -212,13 +226,14 @@ function handle(line) {
   } else send({ id, error: { code: -32601, message: `no method ${method}` } });
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {      // not when a test imports TOOLS
+if (import.meta.url === mainUrl()) {      // not when a test imports TOOLS
   let leaving = false;
   const leave = () => {
     if (leaving) return;
     leaving = true;
     setTimeout(() => process.exit(1), EXIT_MS).unref();
-    tools.then(stop).catch(() => {}).then(() => process.exit(0));
+    tools.then(stop).then((r) => { const lost = notKept(r); if (lost) process.stderr.write(`mcp.mjs: closed: ${JSON.stringify(lost)}\n`); }, (e) => { process.stderr.write(`mcp.mjs: ${e.message}\n`); })
+      .then(() => process.exit(0));
   };
   // a client that is gone: an answer to it fails (EPIPE), which must not end the process before the camera is closed
   process.stdout.on('error', leave);

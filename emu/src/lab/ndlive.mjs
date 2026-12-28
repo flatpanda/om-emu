@@ -21,8 +21,9 @@ function functionsOf(image) {
 
 // The number of frames the firmware asks the live view to be composed of now: 0 with Live ND or its LV Simulation
 // off, where EXP does not ask for it (LIVE answers 1, the live view's own exposure) or on a body whose code has not
-// the forms. Live ND's property is 0 in the modes that have none (X: P, A, B and movie), whatever the setting is. No
-// lab time passes
+// the forms (E134's, E139's, E144's and E148's firmware asks too, in a form the rule does not read: their live view
+// stays one frame, 4.2.20). Live ND's property is 0 in the modes that have none (X: P, A, B and movie), whatever the
+// setting is. No lab time passes
 export function askedFrames(lab) {
   const f = functionsOf(lab.image);
   if (f === null) return 0;

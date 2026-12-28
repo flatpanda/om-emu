@@ -31,19 +31,21 @@
 //       again as before
 // --mutants runs L2..L4 under the stand-in's mutants (acc-still: no sample is delivered; tilt-ignored: the tilt is not
 // applied), with --only R1,R2 those groups under no-rotinit (PER_ROTATE's range with PER_ROTATE not started), and
-// passes when each is caught.
+// passes when each is caught: by a problem in a session that started (a group without a mutant named by --only, a
+// missing or wrong firmware file and a JS error are failures of the run, not detections).
 //   node emu/checks/check_level.mjs [--only L1,L2,...] [--mutants]
-import { pathToFileURL } from 'node:url';
-import { labEnv, loadBlock, loadNand, loadRomTail, runMain } from './lib/env.mjs';
+import { labEnv, loadImage, loadBlock, loadNand, loadRomTail, runMain } from './lib/env.mjs';
 import { parseArgs } from './lib/args.mjs';
 import { eq } from './lib/eq.mjs';
 import { Player } from '../src/lab/player.mjs';
 import { PLAYER_PARSER } from '../scenarios/session_replay.mjs';
 import { MODEL, A } from '../src/fw/model.mjs';
+import { LabError } from '../src/lab/errors.mjs';
 import { STATE_SHOOTING } from '../src/lab/play.mjs';
 import { words_to_rgb } from '../src/lab/display.mjs';
 import { bodyReading, sensorOf, accOf } from '../src/lab/acc.mjs';
 import { show } from '../src/util/show.mjs';
+import { mainUrl } from '../host/ismain.mjs';
 
 const ACC = accOf();   // this body's accelerometer
 // the readers the check calls natively (D): the raw and the corrected cache's accessors ({x, y, z} to a0, the counter
@@ -77,10 +79,12 @@ class Group {
   true(label, ok, detail = '') { this.cases += 1; if (!eq(!!ok, true, 2)) this.problems.push(`${label}${detail ? ': ' + detail : ''}`); }
 }
 const env = () => labEnv({ resBlock: loadBlock(), nand: loadNand(), romTail: loadRomTail(), wallClock: () => performance.now() / 1000 });
+let started = false;       // the group's last session reached the shooting screen (runGroup, withPlayer)
 function withPlayer(mutant, fn, extra = {}) {
+  started = false;
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, ...(mutant ? { x_mutant: mutant } : {}), ...extra }, env());
   pl.open_session();
-  try { ready(pl.session); return fn(pl, pl.session, pl.session.lab); } finally { pl.close_session(); }
+  try { ready(pl.session); started = true; return fn(pl, pl.session, pl.session.lab); } finally { pl.close_session(); }
 }
 // L4's lab time runs in waits of RUN_SLICE_MS, as the idle player and a scripted session run a wait (src/lab/player.mjs
 // SLICE_NS, host/session.mjs WAIT_SLICE_MS): the stand-ins' replies are delivered at the end of each step (src/lab/
@@ -272,7 +276,9 @@ const GROUPS = { L1: l1, L2: l2, L3: l3, L4: l4, R1: r1, R2: r2 };
 const DEFAULT = ['L1', 'L2', 'L3', 'L4'];                 // R1 and R2 (--rotate on) by --only
 const MUTANTS = [['acc-still', ['L2', 'L4']], ['tilt-ignored', ['L3', 'L4']], ['no-rotinit', ['R1', 'R2']]];
 function runGroup(name, mutant = null) {
+  started = false;
   try { return GROUPS[name](mutant); } catch (e) {
+    if (!(e instanceof LabError)) throw e;
     const g = new Group(name);
     g.problems.push(`stopped: ${String(e.message).slice(0, 400)}`);
     return g;
@@ -287,10 +293,13 @@ function main(argv) {
   const unknown = names.filter((n) => !Object.hasOwn(GROUPS, n));
   // the default groups only, as before R1 and R2 (the header lists those)
   if (unknown.length) a.error(`--only: unknown group(s) ${unknown.join(', ')} (${DEFAULT.join(', ')})`);
+  const none = a.mutants && a.only ? names.filter((n) => !MUTANTS.some(([, groups]) => groups.includes(n))) : [];
+  if (none.length) a.error(`--mutants: no mutant for group(s) ${none.join(', ')}`);
+  loadImage(); loadBlock(); loadNand(); loadRomTail();      // a firmware file missing or wrong ends the run here
   if (a.mutants) {
     const missed = [];
-    for (const [m, groups] of MUTANTS) for (const name of groups.filter((n) => (a.only ? names : DEFAULT).includes(n))) {
-      const g = runGroup(name, m), caught = g.problems.length > 0;
+    for (const [m, groups] of MUTANTS) for (const name of groups.filter((n) => names.includes(n))) {
+      const g = runGroup(name, m), caught = started && g.problems.length > 0;
       console.log(`[${caught ? 'ok' : 'FAIL'}] mutant ${m} -> ${name}: ${g.problems.length} problem(s)${g.problems.length ? ': ' + g.problems[0].slice(0, 120) : ''}`);
       if (!caught) missed.push(`${m}/${name}`);
     }
@@ -307,4 +316,4 @@ function main(argv) {
   console.log(`${!bad ? 'all groups passed' : 'FAILED'} (${bad} problem(s), ${secs()} s)`);
   return bad ? 1 : 0;
 }
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) runMain('check_level.mjs', main);
+if (import.meta.url === mainUrl()) runMain('check_level.mjs', main);

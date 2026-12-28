@@ -16,7 +16,7 @@ import {
   ICON_RETURN_E143, ICON_TABLE_E143, INIT_TASK_E143, IPI_DESC_E143, IPI_POST_E143, IPI_REGS_E143, KCB0_E143,
   K_CFLUSH_E143, K_CRT_134D_E143, K_CRT_CALL_E143, LENS_APERTURE_E143, LENS_COMMAND_QUEUE_E143, LENS_DRIVER_E143,
   LENS_FOCAL_NOW_E143, LENS_RECORD_E143, LENS_STATE_E143, LEVEL_FUNC_E143, LEVEL_POST_RETURN_E143,
-  MEDIA_STATUS_E143, MODULE9_OUTLINE_E143, MODULE9_PAIR_E143, MOUNT_STATE_E143, MUTEX_E143, NAND_WRITE_E143,
+  MEDIA_STATUS_E143, MENU_TABLES_E143, MODULE9_OUTLINE_E143, MODULE9_PAIR_E143, MODULE_EVENT_POST_E143, MOUNT_STATE_E143, MUTEX_E143, NAND_WRITE_E143,
   OLYEVWT_E143, OLYQERD_E143, OLYQEWR_E143, OLYTAST_E143, OLYTAWU_E143, PALETTE_RESEND_E143, PC_PD_NAME,
   PLAY_ISSUE_E143, PROP_DEVICE_SITES_E143, REACTIVE_VT_E143, REGISTRY_INIT_E143, RESEND_RETURN_E143,
   SETTING_GET_E143, SETTING_SET_E143, SET_CONNECT_E143, SHOOTING_E143, SHOTS_QUERY_E143, STATE_LOG_E143,
@@ -25,7 +25,7 @@ import {
   UI_INJECT_E143, UI_IN_E143, UI_IN_FLAG_E143, UI_IN_POST_E143, UI_IN_SINK_E143, WUP_TSK_E143, dramSize,
 } from './facts-const.mjs';
 import {
-  accelerometerPin, aeLoop, aeMeter, aeMeterOld, aeResult, animationEnd, appSaves, builtinFocal, cardDetect, compassPin,
+  accelerometerPin, aeLoop, aeMeter, aeMeterOld, aeResult, aeSmooth, animationEnd, appSaves, builtinFocal, cardDetect, compassPin,
   dbSave,
   dialSelect, dialStore, encoderInit, exifShot, faceColourSet, iicWaits, lensAperture, lensDriver, lensFocus,
   lensLock, lensMount,
@@ -37,19 +37,21 @@ import {
   LANG_LOADER, MODULE_STATE_GET, OUTLINE_SECOND, PAIR_SECOND, aeInit, aeRows, apiTargets, brokerInit,
   componentWrappers, connectStateAt, crtClockRead, enlargeStatus, evfCode, frameModeSet, framePeriod, framePlane,
   funcDirect, funcMovie, guiCanvas, guiTouch, hwTimer, indexRecord, langSetting, lvBank, mdetFacts, mmBank0,
-  mmDramSize, moduleReaders, movieSecond, movieSecondFile, movieSecondRate, movieSecondTimecode, pixelMapping,
-  playDecode, playDht, playTasks, propDevice, reactive,
+  editPool, imgRows, mmDramSize, moduleReaders, movieSecond, movieSecondFile, movieSecondRate, movieSecondTimecode, pixelMapping,
+  playDecode, playDht, playSpans, playTasks, propDevice, reactive,
   shootHistogram, soundLevel, stillConverter, stillFields, switchReaders, throughApi, touchShoot, twoReads,
   usbPowerOff, viewBank, zoomSteps,
 } from './facts-play.mjs';
 import {
-  afResult, dualSlot, halfAf, movieFile, movieFrames, movieLeft, movieTimecode, movieZoom, objectAfWait, recFile,
+  afResult, dualSlot, halfAf, movieFile, movieFrames, movieLeft, movieTimecode, movieZoom, recFile,
   recFileFrame, recFileInline, recFileQueue, recImage, recImageQueue, recRequest, servMain, takeComplete, takeExposure,
   takeFills, takeFree, takeProtocol, takeRequests, takeShot, wifiManager,
 } from './facts-rec.mjs';
+import { takeProtocolOld } from './facts-takeask.mjs';
 import {
   accelerometer, aePlan, fileSystem, objectNameId, recorder, resetHead, sectionLoader,
 } from './facts-scan.mjs';
+import { lensPort } from './facts-lens.mjs';
 import {
   adDriver, bootState, cardProtect, cardSlots, dcfCounts, deferredCalls, mediaHls, mediaStatus, mmInit, mountState,
   movieRate, pictureEdit, pictureErase, sectionOrder, sioDriver,
@@ -58,7 +60,7 @@ import {
   apiMethods, apiObject, cbsIds, coreByte, ctorTables, displayChangeEntry, displayChangeTask, displayInit2nd,
   displayLoop, displayQueue, displayReceive, displayReplies, displaySends, displayStart, displaySync,
   displayTaskInit, errlogEntry, fontAttrs, frameWait, guiCaller, guiDevices, guiTake, guiTask, handlerTables,
-  hdmiCalib, iconStores, initTask, ipiTables, kernelCpus, kernelMutex, levelFunc, listMenu, menuMemory, menuState,
+  hdmiCalib, iconStores, initTask, ipiTables, kernelCpus, kernelMutex, levelFunc, listMenu, menuMemory, menuState, menuTables,
   modeDial, picSizes, portExpander, powerCut, powerLater, powerOff, powerTask, propStore, recViewStandby, resLoader,
   resendReturn, scpuBackup, scpuWatchdog, settingSet, sleepFill, stateLog, stateTableBound, strobeCharge,
   timerReloadLessOne, timerSleep, uiInForward, uiInTask, uiInject, vectorPage, vscLevels,
@@ -69,11 +71,14 @@ export * from './facts-ui.mjs';
 export * from './facts-controls.mjs';
 export * from './facts-system.mjs';
 export * from './facts-rec.mjs';
+export * from './facts-takeask.mjs';
 export * from './facts-play.mjs';
 export * from './facts-sensor.mjs';
 export * from './facts-focus.mjs';
+export * from './facts-lens.mjs';
 export * from './facts-cores.mjs';
 export * from './facts-c3d.mjs';
+export * from './facts-imglib.mjs';
 
 // What the rules that read code relative to an E143 function read from one body (src/fw/ports.mjs FACTS[code], with
 // readFacts'; bin/port.mjs): img its run-time image, at(address) the build's address of an E143 one (the port's
@@ -216,11 +221,11 @@ export function readPlacedFacts({ img, at }) {
   const focalNow = at(LENS_FOCAL_NOW_E143), zoomTable = focalNow !== null ? lensZoomTable(img, focalNow) : undefined;
   const lensRecord = at(LENS_RECORD_E143);
   if (zoomTable !== undefined && lensRecord !== null) facts.lens_record = { zoom_table: zoomTable, static: lensStatic(img, lensRecord) };
-  const lensQueue = at(LENS_COMMAND_QUEUE_E143);
-  const lens = kcb !== null && taSt !== null && qerd !== null && lensQueue !== null ? lensDriver(img, { kcb, taSt, qerd, commandQueue: lensQueue }) : undefined;
+  const lensQueue = at(LENS_COMMAND_QUEUE_E143), lensState = at(LENS_STATE_E143);
+  const lock = lensState !== null ? lensLock(img, lensState) : null;
+  const lens = kcb !== null && taSt !== null && qerd !== null && lensQueue !== null ? lensDriver(img, { kcb, taSt, qerd, commandQueue: lensQueue, lock }) : undefined;
   if (lens !== undefined) facts.lens_driver = lens;
-  const lensState = at(LENS_STATE_E143);
-  facts.lens_lock = lensState !== null ? lensLock(img, lensState) : null;
+  facts.lens_lock = lock;
   const reactiveVts = Object.entries(REACTIVE_VT_E143).map(([k, v]) => [k, at(v)]);
   if (reactiveVts.every(([, v]) => v !== null)) facts.reactives = Object.fromEntries(reactiveVts.map(([k, v]) => [k, reactive(img, v, k)]));
   const rails = lens !== undefined ? railControl(img, kcb) : undefined;
@@ -266,13 +271,24 @@ export function readPlacedFacts({ img, at }) {
   if (recF !== undefined) facts.take_exposure = takeExposure(img, at);
   // TAKE's shot for a still as H-SHOTALLOC allocates it, on the same bodies
   if (recF !== undefined) facts.take_shot = takeShot(img);
+  // the play module's tasks, and whether PLAY_DECODE is one of them
+  const playStarts = playTasks(img), decodes = playStarts?.some(([, name]) => name === 'PLAY_DECODE') ?? false;
   // the five parts of TAKE's protocol on the bodies before the OM-1, where all of them read (the older REC versions)
   if (recF === undefined && facts.rec_file !== undefined) {
-    const { skip, ...parts } = takeProtocol(img, at, qewr);
+    let { skip, ...parts } = takeProtocol(img, at, qewr);
+    if (skip !== undefined) ({ skip, ...parts } = takeProtocolOld(img, at, qewr, at(MODULE_EVENT_POST_E143)));   // (E118, E120, E122)
     if (skip === undefined) {
       Object.assign(facts, parts);
       const view = viewBank(img);                                                  // (the rec view its shot then has)
       if (view !== undefined) facts.view_bank = view;
+      if (decodes) {                                                               // (not on the E118 family: finding 213)
+        const spans = playSpans(img);                                              // (the banks playback decodes into)
+        if (spans !== undefined) facts.play_spans = spans;
+        const edits = editPool(img);                                               // (and its work buffers, off the DRAM)
+        if (edits !== undefined) facts.edit_pool = edits;
+        const rows = imgRows(img);                                                 // (and the through image's scaler, off)
+        if (rows !== undefined) facts.play_rows = rows;
+      }
       const serv = servMain(img);                                                  // (the service its events then need)
       if (serv !== undefined) facts.serv_main = serv;
     }
@@ -282,7 +298,7 @@ export function readPlacedFacts({ img, at }) {
   // the play module's start on every body, its view decode at the image library where PLAY_DECODE asks for it (finding
   // 193: not on the E118 family, where the port has E143's issue at the library's synchronous resize, of 19 callers), and
   // the header maker's Huffman tables
-  const playStarts = playTasks(img), playIssue = playStarts?.some(([, name]) => name === 'PLAY_DECODE') ? at(PLAY_ISSUE_E143) : null;
+  const playIssue = decodes ? at(PLAY_ISSUE_E143) : null;
   facts.play.dht = playDht(img);
   if (playStarts !== undefined) facts.play.tasks = playStarts;
   if (playIssue !== null) facts.play.decode = playDecode(img, playIssue);
@@ -300,7 +316,7 @@ export function readPlacedFacts({ img, at }) {
 // routine (only vector_page and dram_size for reset_head null, the E143 family's; and vsc: {levels} on a kind-3 VSC's), {res: {font_limit, string_limit}},
 // {menu: {list_menu, tab_memory, page_memory, take, caller, task}}, {kernel: {cpus, handlers}}, {errlog: {entry}}, {scpu: {backup, watchdog}}, {display:
 // {change_task, change_entry, queue_word, queue_id, task_init, frame_wait, timer_sleep, sync, face_colour}}, {timer:
-// {reload_less_one}}, {dial: {select, select_end, table_ptr, table0}}, {touch_panel: {driver}}, {lens: {mount, focal, flags, aperture, focus}}, {ae_plan: {bv, tv, sv, av}}, {ae_result: {writer, spot, esp, ..}}, {ae_meter: {job, state, record, ..}} (E143, E146 and E147 alone), {ae_meter_old: {loop, job, kind, record, ..}} (the other 16), {ae_loop: {state, lock}} (eight bodies), {gui_events: {animation_end}}, {iic:
+// {reload_less_one}}, {dial: {select, select_end, table_ptr, table0}}, {touch_panel: {driver}}, {lens: {mount, focal, flags, aperture, focus}}, {ae_plan: {bv, tv, sv, av}}, {ae_result: {writer, spot, esp, ..}}, {ae_meter: {job, state, record, ..}} (E143, E146 and E147 alone), {ae_meter_old: {loop, job, kind, record, ..}} (the other 16), {ae_loop: {state, lock}} (eight bodies), {ae_smooth: {filter, state, ctx, ..}} (E143, E146 and E147), {gui_events: {animation_end}}, {iic:
 // {waits}}, {touch: {i2c_write, i2c_read}}, {touch_api: {open}}, {touch_int: {wait, poll, word}},
 // {board: {tp_int}, touch_pin: {callback, gio_slots}}, {board: {compass_int}, compass: {init, callback, gio_slots,
 // id_word, ready, matrix, turn, acc_init}}, {board: {acc_int}} (with acc_init), {shooting: {start, end, auto_through}}, {release: {cancel_recview, self_timer}}, {func_direct:
@@ -311,9 +327,9 @@ export function readPlacedFacts({ img, at }) {
 // objects}}, {mm_init} and {ctors: [[table, count]]} (no memories, take, GUI task, handlers, task init, timer sleep, face colour, timer,
 // dial, touch, touch_api, shooting, func_direct, boot, dpc, sio, power_off, cbs or prop_store part where its rule reads
 // none; sync and recview null where their rules read none (none of the 18); touch_int null where its rule reads
-// none, every body but E120 and E122; board.tp_int and touch_pin where touchIntPin reads them (the E144 and E118
-// families' bodies with a touch panel), none elsewhere; the frame wait null where its rule reads none, E120's, which
-// S-FRAMEWAIT then
+// none, E145, E146 and E147 (E143 too, which has no entry in FACTS); board.tp_int and touch_pin where touchIntPin reads
+// them (the E144 and E118 families' bodies with a touch panel), none elsewhere; the frame wait null where its rule
+// reads none, E120's, which S-FRAMEWAIT then
 // leaves out,
 // src/lab/menu.mjs; mm_init null where its rule reads none, every body but the E118 family's). Throws for a reset_head with no rule here, and where a rule throws.
 export function readFacts({ img, family, resLoad }) {
@@ -328,7 +344,8 @@ export function readFacts({ img, family, resLoad }) {
   facts.res = { font_limit: font.limit, string_limit: string.limit };
   const take = guiTake(img);
   const caller = guiCaller(img, take), task = guiTask(img);
-  facts.menu = { list_menu: listMenu(img), ...menuMemory(img), ...(take !== undefined && { take, caller }), ...(task !== undefined && { task }) };
+  const lists = listMenu(img);
+  facts.menu = { list_menu: lists, ...menuMemory(img), ...(lists && menuTables(img)), ...(take !== undefined && { take, caller }), ...(task !== undefined && { task }) };
   const cpus = kernelCpus(img), handlers = handlerTables(img, cpus), ipi = ipiTables(img, cpus);
   facts.kernel = { cpus, ...(handlers !== undefined && { handlers }), ...(ipi !== undefined && { ipi }) };
   facts.mutex = kernelMutex(img);
@@ -363,6 +380,8 @@ export function readFacts({ img, family, resLoad }) {
   if (old !== undefined) facts.ae_meter_old = old;
   const loop = aeLoop(img);
   if (loop !== undefined) facts.ae_loop = loop;
+  const smooth = aeSmooth(img, loop);
+  if (smooth !== undefined) facts.ae_smooth = smooth;
   facts.gui_events = { animation_end: animationEnd(img) };
   facts.iic = { waits: iicWaits(img) };
   const touch = touchI2c(img);
@@ -433,6 +452,8 @@ export function readFacts({ img, family, resLoad }) {
   facts.touch_int = touchIntWait(img) ?? null;
   const tpPin = touchIntPin(img, facts.board?.preload ?? []);
   if (tpPin !== undefined) { facts.board.tp_int = tpPin.board; facts.touch_pin = { callback: tpPin.callback, gio_slots: tpPin.gio_slots }; }
+  const lensBoard = lensPort(img, facts.board?.preload ?? []);          // the lens mount's controller and detect pin
+  if (lensBoard !== undefined) facts.board.lens = lensBoard;
   const compass = compassPin(img, facts.board?.preload ?? []);
   if (compass !== undefined) { const { board, acc_board, ...rest } = compass; facts.board.compass_int = board; if (acc_board) facts.board.acc_int = acc_board; facts.compass = rest; }
   const cbs = cbsIds(img);
@@ -452,7 +473,8 @@ export function readFacts({ img, family, resLoad }) {
 // how}. rulePlaces(facts), from readFacts' result: E143's touch-panel I2C functions at the traced ones (touchI2c, how
 // 'touch-trace'); the shooting service's start and end at their traces' loads (shootingService, 'service-trace'); the
 // GUI task's take after its receive loop (guiTake, 'take-loop') and its caller word after it (guiCaller,
-// 'take-caller'); the GUI task's entry at its start trace's load (guiTask, 'task-trace'); the function direct start after its checks (funcDirect, 'direct-checks'); the event broker init by its opening and slot loop (brokerInit, 'broker-slots'); the
+// 'take-caller'); the GUI task's entry at its start trace's load (guiTask, 'task-trace'); the
+// ListMenu pages' custom-value and mode alias tables at their look-up loops' (menuTables, 'table-loop'); the function direct start after its checks (funcDirect, 'direct-checks'); the event broker init by its opening and slot loop (brokerInit, 'broker-slots'); the
 // error log by its test of the id's module (errlogEntry, 'module-test'); the interrupt handler tables at the attach's
 // stores (handlerTables, 'attach-stores'); the inter-CPU post's descriptors and doorbell registers where the post
 // indexes them (ipiTables, 'post-index'); the kernel's mutex lock and unlock by their openings (kernelMutex,
@@ -475,6 +497,7 @@ export function rulePlaces(facts) {
     ...(facts.menu.take !== undefined ? [[GUI_TAKE_E143, { to: facts.menu.take, how: 'take-loop' }]] : []),
     ...(facts.menu.caller !== undefined ? [[GUICALLER_E143, { to: facts.menu.caller, how: 'take-caller' }]] : []),
     ...(facts.menu.task !== undefined ? [[GUI_TASK_E143, { to: facts.menu.task, how: 'task-trace' }]] : []),
+    ...['custom_values', 'mode_alias'].filter((k) => facts.menu[k]).map((k) => [MENU_TABLES_E143[k], { to: facts.menu[k].table, how: 'table-loop' }]),
     ...(facts.func_direct ? [[FUNC_DIRECT_E143, { to: facts.func_direct.run, how: 'direct-checks' }]] : []),
     [BROKER_E143, { to: facts.broker.init, how: 'broker-slots' }],
     [ERRLOG_E143, { to: facts.errlog.entry, how: 'module-test' }],

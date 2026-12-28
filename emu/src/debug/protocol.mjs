@@ -287,8 +287,9 @@ const runLimits = (q) => ({ budget: optCount(q.budget, 'budget', Infinity, 1), m
 export function watchList(v) {
   return list(v, 'list').map((w, i) => {
     dict(w, `list[${i}]`);
-    const lo = addr(w.lo ?? w.addr, 'lo');
-    return { id: w.id ?? i, lo, hi: w.hi !== undefined ? end(w.hi, 'hi') : lo + count(w.len ?? 1, 'len', 1), kind: w.kind ?? 'w', action: w.action ?? 'stop' };
+    const lo = addr(w.lo ?? w.addr, 'lo'), hi = w.hi !== undefined ? end(w.hi, 'hi') : lo + count(w.len ?? 1, 'len', 1);
+    if (hi <= lo || hi > 2 ** 32) throw new BadRequest(`list[${i}]: ${hex8(lo)}..: the range is empty or runs past 32 bits`);
+    return { id: w.id ?? i, lo, hi, kind: w.kind ?? 'w', action: w.action ?? 'stop' };
   });
 }
 // trace's options per kind: {exec: {mode, from, to, pcs}, mmio: {from, to, dir}, irq: {kind, irqs}, vsc: {changed,

@@ -55,7 +55,9 @@ export async function usbSession() {
   // refused where the application calls it
   const p3 = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true }, { ...env, usb_idle: 'in' });
   p3.open_session();
-  if (p3.session.camapp?.native_tra && p3.session.power_runs()) {
+  const runs = !!p3.session.camapp?.native_tra && p3.session.power_runs();
+  if (MODEL === 'E143') ok(runs, 'E143: the default is control camapp 3 with a power-off of its own');
+  if (runs) {
     let err = null;
     try { p3.session.usb_input('unplug'); } catch (e) { err = e; }
     ok(/H-POWER: at the USB unplug with the power lever on the application calls shutDown\(1, 1\) from .*0x5107f160.*declines with the power switch's code 12/.test(err?.message ?? ''),
@@ -90,6 +92,7 @@ export async function usbIdleSessions() {
   const { ValueError } = await import('../src/lab/errors.mjs');
   const { POWER_OFF } = await import('../src/lab/power.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  if (MODEL === 'E143') ok(!!MODEL_INFO.power_native, 'E143: models.mjs gives power_native');
   if (!MODEL_INFO.power_native) return { checks, bad, skipped: [`${MODEL}: no native power-off`] };
   // a Player whose sessions start at the USB level given (OM_USB_IDLE, read at each session's start)
   const open = (idle, camapp = undefined) => {
@@ -125,6 +128,7 @@ export async function usbIdleSessions() {
   for (const camapp of ['1', undefined]) {
     const pl = open('out', camapp), s = pl.session, lab = s.lab, state0 = lab.state(), c3 = !!s.camapp?.native_tra, tag = `${MODEL} out${c3 ? ' camapp 3' : ''}`;
     const shut = [];
+    if (MODEL === 'E143') ok(c3 === (camapp === undefined), `E143 out: control camapp 3 by default, not with --camapp 1: ${c3} (${camapp ?? 'default'})`);
     if (c3) lab.observe(POWER_OFF.shutdown.entry, () => shut.push(lab.lab_time()), 'test: shutDown');
     for (const [action, level] of [['plug', 0], ['unplug', 1]]) {
       const r = pl.run_input({ type: 'usb', action });
@@ -180,7 +184,9 @@ export async function unplugOffSessions() {
   const { MODEL, MODEL_INFO } = await import('../src/fw/model.mjs');
   const { POWER_OFF } = await import('../src/lab/power.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
-  if (!MODEL_INFO.power_native || MODEL !== 'E143') return { checks, bad, skipped: [`${MODEL}: the unplug's power-off is read on E143's default`] };
+  if (MODEL !== 'E143') return { checks, bad, skipped: [`${MODEL}: the unplug's power-off is read on E143's default`] };
+  ok(!!MODEL_INFO.power_native, 'E143: models.mjs gives power_native');
+  if (!MODEL_INFO.power_native) return { checks, bad };
   const open = (idle, take = null) => {
     const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, ...(take ? { take } : {}) }, { ...env, usb_idle: idle });
     pl.open_session();

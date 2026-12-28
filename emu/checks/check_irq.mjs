@@ -5,9 +5,9 @@
 // draws from refs/mt19937.mjs. --mutants runs the harness mutant (gate mode 1 at the idle point on the I4 menu
 // session, whose gate-mode-2 assertion it targets) and each
 // machine mutant 20..31 (the machine option mutant, passed to every lab of the group); --only runs the
-// named groups. A Group's eq compares with deepEqual and prints both values with show().
+// named groups, with --mutants their mutants (a group without one is refused). A Group's eq compares with
+// deepEqual and prints both values with show().
 //   node emu/checks/check_irq.mjs [--mutants] [--only I1,I2,...]
-import { pathToFileURL } from 'node:url';
 import { labEnv, loadImage, loadBlock, runMain } from './lib/env.mjs';
 import { parseArgs } from './lib/args.mjs';
 import { newRandom } from './lib/rngtape.mjs';
@@ -23,6 +23,7 @@ import { deepEqual } from '../src/util/equal.mjs';
 import { show } from '../src/util/show.mjs';
 import { pack, unpack } from '../src/util/bytes.mjs';
 import * as REF from '../refs/irq.mjs';
+import { mainUrl } from '../host/ismain.mjs';
 
 const CODE = 0x1000, SP0 = 0x20100;
 const BREAK = [0xff];
@@ -858,26 +859,29 @@ function main(argv) {
   const a = parseArgs('check_irq.mjs', argv, [{ opt: '--mutants', type: 'flag' }, { opt: '--only', type: 'str' }]);
   const t0 = performance.now();
   const secs = () => Math.round((performance.now() - t0) / 1000);
+  const names = a.only ? a.only.split(',') : Object.keys(GROUPS);
+  const unknown = names.filter((n) => !Object.hasOwn(GROUPS, n));
+  if (unknown.length) a.error(`--only: unknown group(s) ${unknown.join(', ')} (${Object.keys(GROUPS).join(', ')})`);
   if (a.mutants) {
+    const none = a.only ? names.filter((n) => n !== 'I4' && ![...MUTANTS.values()].some(([, group]) => group === n)) : [];
+    if (none.length) a.error(`--mutants: no mutant for group(s) ${none.join(', ')}`);
     const missed = [];
     // the gate-mode-2 assertion's control. (Dropping H-IRQSTUB's stub ranges is no control here: the menu session
     // takes no interrupt inside them without the ranges either, X 2026-12-14; test_irqany.mjs's nc-stub session is.)
-    let g = i4({}, true, IRQ.GATE_PC);
-    let caught = g.problems.some((p) => p.includes('gate mode 2'));
-    console.log(`[${caught ? 'ok' : 'FAIL'}] harness mutant gate mode 1 (the idle point alone) on the I4 menu session: ${g.problems.length} problem(s)${g.problems.length ? ': ' + g.problems[0].slice(0, 160) : ''}`);
-    if (!caught) missed.push('gate-pc');
+    if (names.includes('I4')) {
+      const g = i4({}, true, IRQ.GATE_PC), caught = g.problems.some((p) => p.includes('gate mode 2'));
+      console.log(`[${caught ? 'ok' : 'FAIL'}] harness mutant gate mode 1 (the idle point alone) on the I4 menu session: ${g.problems.length} problem(s)${g.problems.length ? ': ' + g.problems[0].slice(0, 160) : ''}`);
+      if (!caught) missed.push('gate-pc');
+    }
     for (const [value, [what, group]] of MUTANTS) {
-      g = runGroup(group, { mutant: value }, group === 'I4' ? { menu: false } : {});
-      caught = g.problems.length > 0;
+      if (!names.includes(group)) continue;
+      const g = runGroup(group, { mutant: value }, group === 'I4' ? { menu: false } : {}), caught = g.problems.length > 0;
       console.log(`[${caught ? 'ok' : 'FAIL'}] mutant ${value} (${what}) -> ${group}: ${g.problems.length} problem(s)${g.problems.length ? ': ' + g.problems[0].slice(0, 120) : ''}`);
       if (!caught) missed.push(value);
     }
     console.log(`${!missed.length ? 'all mutants detected' : `MISSED ${show(missed)}`} (${secs()} s)`);
     return missed.length ? 1 : 0;
   }
-  const names = a.only ? a.only.split(',') : Object.keys(GROUPS);
-  const unknown = names.filter((n) => !Object.hasOwn(GROUPS, n));
-  if (unknown.length) a.error(`--only: unknown group(s) ${unknown.join(', ')} (${Object.keys(GROUPS).join(', ')})`);
   let bad = 0;
   for (const name of names) {
     const g = runGroup(name);
@@ -889,4 +893,4 @@ function main(argv) {
   console.log(`${!bad ? 'all groups passed' : 'FAILED'} (${bad} problem(s), ${secs()} s)`);
   return bad ? 1 : 0;
 }
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) runMain('check_irq.mjs', main);
+if (import.meta.url === mainUrl()) runMain('check_irq.mjs', main);

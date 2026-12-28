@@ -14,6 +14,7 @@
 //                    rows post nothing and the screen stays
 //   node emu/test/test_joystick.mjs [units|session]          (OM_EMU_MODEL=E134 or E139)
 import { SCPU_IMAGES, ScpuDev, ScpuError, ScpuMemory } from '../src/lab/scpudev.mjs';
+import { partNamed } from './testrun.mjs';
 
 export const JS_BODIES = ['E134', 'E139'];
 const JS = {
@@ -22,7 +23,7 @@ const JS = {
 };
 // the SCPU block's file offset and its first-level command table (index command >> 4, then command & 15)
 const SCPU = { E134: { off: 0x07400000, table: 0x8031bec }, E139: { off: 0x06880000, table: 0x8018184 } };
-const LOCK_LEVER = 15266;
+const LOCK_LEVER = 15266, LOCK_POS1 = 0x123d;
 const tester = () => {
   const bad = [];
   let checks = 0;
@@ -85,7 +86,7 @@ async function session(mutant) {
   const run = (inp) => {
     const seq = pl.submit(inp); pl.tick();
     const r = pl.pop_result(seq);
-    if (r?.error) throw new Error(`${JSON.stringify(inp)}: ${r.error}`);
+    if (!r || r.error) throw new Error(`${JSON.stringify(inp)}: ${r?.error ?? 'no result after its tick'}`);
   };
   const box = () => {
     const [w, h, words] = pl.session.frame('boundary', false);
@@ -110,8 +111,7 @@ export async function joystickSession() {
   const t = tester(), { ok } = t, js = (x) => JSON.stringify(x);
   const { MODEL } = await import('../src/fw/model.mjs');
   if (!JS_BODIES.includes(MODEL)) return t;
-  const { BY_ID } = await import('../src/lab/play.mjs');
-  const { PROP_SET } = await import('../src/lab/menu.mjs');
+  const { BY_ID, uiin_layout } = await import('../src/lab/play.mjs');
   const J = JS[MODEL], dirs = [0x02021234, 0x02021234];
   const a = await session();
   try {
@@ -133,9 +133,15 @@ export async function joystickSession() {
   } else {
     const v = await session();
     try {
-      const [l] = v.press('vjs_left');
-      ok(v.lab.get(LOCK_LEVER) === 1 && js(l.codes) === js([0x02021236, 0x02021236]) && l.box === null, `E134: vjs_left locked (15266 = ${v.lab.get(LOCK_LEVER)}): ${js(l)}`);
-      v.lab.call(PROP_SET, { d0: LOCK_LEVER, d1: 0 }, null, null, 200000);
+      // the lock lever: neutral at the start; at its first position (0x123d at state 0) the vertical lock, back at neutral none
+      const s = v.pl.session, at = uiin_layout(v.lab.image).groups.flatMap(({ entries }, g) => entries.filter((e) => e[2] === LOCK_POS1).map((e) => [g, ...e]))[0];
+      const lock = (state) => { const [g, b, bit, , , pol] = at, m = 1 << bit; s.images[g][b] = (s.images[g][b] & ~m) | (state === 0 ? pol : 1 - pol) * m; s.push_group(g); s.idle_slice(v.lab.lab_time() + 200e6); };
+      const start = v.lab.get(LOCK_LEVER);
+      lock(0);
+      const locked = v.lab.get(LOCK_LEVER), [l] = v.press('vjs_left');
+      ok(start === 0 && locked === 1 && js(l.codes) === js([0x02021236, 0x02021236]) && l.box === null, `E134: the lock lever's setting at the start ${start}, at the first position ${locked}, vjs_left there: ${js(l)}`);
+      lock(1);
+      ok(v.lab.get(LOCK_LEVER) === 0, `E134: the lock lever back at neutral: ${v.lab.get(LOCK_LEVER)}`);
       const u = v.press('vjs_left', 'vjs_left', 'vjs_up', 'vjs_ok');
       ok(js(u[3].codes) === js([0x02001237, 0x02011237]) && u.every((x) => x.box) && u[1].box[1] < u[0].box[1] && u[1].box[0] === u[0].box[0]
         && u[2].box[0] > u[1].box[0] && u[2].box[1] === u[1].box[1] && u[3].box[1] > u[2].box[1], `E134: unlocked, vjs_left x2, vjs_up, vjs_ok: ${js(u)}`);
@@ -151,6 +157,7 @@ export async function joystickSession() {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const which = process.argv[2] ?? 'all';
+  partNamed(which, ['all', 'units', 'session']);
   let failed = 0;
   for (const [name, fn] of [['units', joystickUnits], ['session', joystickSession]]) {
     if (which !== 'all' && which !== name) continue;

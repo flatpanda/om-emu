@@ -16,6 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { MODELS } from '../src/fw/models.mjs';
 import { TEXT_KINDS, textLines, textSections, textRefusal, textCameras, otherCamera } from '../src/fw/settext.mjs';
+import { partNamed } from './testrun.mjs';
 
 const hx = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0'), J = JSON.stringify;
 const tester = () => { const bad = []; let checks = 0; return { bad, ok: (c, what) => { checks++; if (!c) bad.push(what); }, get checks() { return checks; } }; };
@@ -182,6 +183,7 @@ export async function settextSession() {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const which = process.argv[2] ?? 'all', model = process.env.OM_EMU_MODEL || 'E143';
+  partNamed(which, ['all', 'units', 'rule', 'session']);
   let failed = 0;
   for (const [name, fn] of [['units', settextUnits], ['rule', settextRule], ['session', settextSession]]) {
     if (which !== 'all' && which !== name) continue;

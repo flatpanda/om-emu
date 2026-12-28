@@ -16,6 +16,8 @@
 //                     UI_IN's old state stays. E147: a key of its A/D ladder (DOWN) down and up and the creative dial
 //                     through their polls, two ladder keys at once refused
 //   node emu/test/test_uiinstart.mjs [units|session]
+import { partNamed } from './testrun.mjs';
+
 const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 
 // Per body (D): the start stage, its calls in order and its A/D call; the module init's caller (E143 0x5014b729:
@@ -132,7 +134,7 @@ export async function uiinStartSession() {
     `${MODEL}: the mode dial's turn to ${to} through its poll: codes ${n.turn.codes.map(h8)}, pushes from ${n.turn.pushes.map(h8)} (the polls ${B.polls.map(h8).join('..')}), [group, ns] to UI_IN's old state ${JSON.stringify(n.poll)}`);
   ok(o.turn.codes.includes(MODE_CHANGE) && o.turn.pushes.length === 1 && !o.turn.pushes.some(inPoll) && o.poll.length === 0,
     `${MODEL}: control (no-uiinstart): codes ${o.turn.codes.map(h8)}, pushes from ${o.turn.pushes.map(h8)} (the lab's), polls ${JSON.stringify(o.poll)}`);
-  if (MODE_DIAL.group === 2) ok(n.turn.index === to && o.turn.index === to, `${MODEL}: the mode dial's index ${n.turn.index} / ${o.turn.index} (want ${to})`);
+  ok(n.turn.index === to && o.turn.index === to, `${MODEL}: the mode dial's index ${n.turn.index} / ${o.turn.index} (want ${to})`);
   const dg = groups.indexOf(MODE_DIAL.group);
   ok(n.old_after[dg] === n.dial_image && n.old_after[dg] !== n.images[dg], `${MODEL}: the mode dial's old state after the turn ${n.old_after[dg]} (image ${n.dial_image}, at the start ${n.images[dg]})`);
   ok(/did not post/.test(n.frozen) && n.old_frozen[dg] === n.old_after[dg], `${MODEL}: control: the converter frozen: ${n.frozen}; old state ${n.old_frozen[dg]}`);
@@ -141,19 +143,24 @@ export async function uiinStartSession() {
       const r = { down: input(s, lab, () => s.key('down', 'down'), UI_IN_PUSH, disasm), up: input(s, lab, () => s.key('down', 'up'), UI_IN_PUSH, disasm),
         polls: s.ad_polls.slice(), cdial: input(s, lab, () => s.switch_input('creative_dial', 3), UI_IN_PUSH, disasm) };
       s.key('down', 'down');
-      try { s.key('up', 'down'); r.two = 'accepted'; } catch (x) { r.two = x.message.slice(0, 200); }
+      // through the Player's loop: a refusal, after which the session goes on
+      const give = (id, action) => { const q = pl.submit({ type: 'key', id, action }); pl.tick(); return pl.pop_result(q); }, image = [...s.images[2]].join();
+      r.two = give('up', 'down').error; r.after = [pl.phase, [...s.images[2]].join() === image, [...s.pressed].join(), pl.down.has('up')];
+      r.let = [give('up', 'up').error, give('down', 'up').error, give('up', 'down').error, give('up', 'up').error, pl.phase, s.pressed.size];
       return r;
     });
     ok(e.down.codes.includes(DOWN[0]) && e.up.codes.includes(DOWN[1]) && [...e.down.pushes, ...e.up.pushes].every(inPoll) && e.down.pushes.length && e.up.pushes.length && e.polls.length === 2 && e.polls.every(([g, ns]) => g === 2 && ns >= 2 * POLL_NS),
       `E147: DOWN through the ladder's poll: ${e.down.codes.map(h8)} / ${e.up.codes.map(h8)}, pushes ${[...e.down.pushes, ...e.up.pushes].map(h8)}, polls ${JSON.stringify(e.polls)}`);
     ok(e.cdial.codes.includes(CDIAL_CHANGE) && e.cdial.pushes.length && e.cdial.pushes.every(inPoll), `E147: the creative dial through its poll: ${e.cdial.codes.map(h8)}, pushes ${e.cdial.pushes.map(h8)}`);
-    ok(/no position of its A\/D channel/.test(e.two), `E147: two ladder keys at once refused: ${e.two}`);
+    ok(/ValueError: key up: down is held, and both are on one A\/D channel/.test(e.two) && JSON.stringify(e.after) === '["running",true,"down",false]' && JSON.stringify(e.let) === '[null,null,null,null,"running",0]',
+      `E147: two ladder keys at once: the second refused and nothing changed: ${e.two} ${JSON.stringify(e.after)}, the session goes on: ${JSON.stringify(e.let)}`);
   }
   return t;
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const which = process.argv[2] ?? 'all';
+  partNamed(which, ['all', 'units', 'session']);
   let failed = 0;
   for (const [name, fn] of [['units', uiinStartUnits], ['session', uiinStartSession]]) {
     if (which !== 'all' && which !== name) continue;

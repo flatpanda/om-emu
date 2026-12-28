@@ -50,7 +50,7 @@ export const REGION_NAMES = [
   R(0x99300000, 0x99301000, 'INTC bank CPU 1', 'om1-cores-spec 2'),
   R(0x99b00000, 0x99b01000, 'INTC bank CPU 2', 'om1-cores-spec 2'),
   R(0x99b80000, 0x99b81000, 'INTC bank CPU 3', 'om1-cores-spec 2'),
-  R(0x99990000, 0x999a0000, 'lens OIS / IS info (I)', 'om1-shutter-spec 2.5'),
+  R(0x99990000, 0x999a0000, 'no MMIO: the double constant 0x9999999a (D)', 'hle-gaps/9 item 1'),
   R(0x9b000000, 0x9b010000, 'camera sequencer / SLVS (cam_seq_movie.c, I)', 'om1-shutter-spec 2.5'),
   R(0x9b080000, 0x9b090000, 'camera driver block (I)', 'om1-shutter-spec 2.5'),
   R(0x9b300000, 0x9b305000, 'ISP PRO1/PRO2 (cam_prepro.c, I)', 'om1-shutter-spec 2.4/2.5'),

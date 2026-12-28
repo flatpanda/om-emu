@@ -50,6 +50,7 @@ export async function sourcesUnits() {
   // a RAW picture in the session: the .ORF's image data is S-RAWFRAME's, its preview the lab's JPEG
   const RAW = ['H-EXIFINIT', 'S-RAWFRAME', 'S-RECREQ', 'S-JPEGENC', 'H-CICINIT', 'S-CIC', 'A-CIC-1', 'A-CIC-2'];
   const raw = (exif) => `An .ORF taken in this session is the firmware's own file header (${exif}) followed by S-RAWFRAME's pattern, not a sensor image, compressed by the lab's coder (S-CIC); the lab's JPEG (S-JPEGENC) is only its preview and thumbnail. A .JPG taken in this session is the firmware's own file header (its Exif filled the same way) followed by the lab's JPEG: ${tail}`;
+  const rawScene = (exif) => raw(exif).replace('S-RAWFRAME\'s pattern, not', 'the lab\'s drawn scene as a Bayer frame (S-ORFSCENE; where the live view was off S-RAWFRAME\'s pattern, or black for a picture made of frames of the lab\'s, as a multiple exposure is), not');
   for (const [what, list, want] of [
     ['on the native route', NATIVE, header('its Exif from the shot\'s record as the firmware\'s own TAKE_MAIN filled it')],
     ['on the stand-in route with TAKE\'s fills', FILLS, header('its Exif from the shot\'s record, filled by TAKE\'s own code run by the lab: H-TAKEFILLS')],
@@ -57,17 +58,28 @@ export async function sourcesUnits() {
     ['where the recorder does not run', ['S-RECFILE'], `A picture taken in this session is S-RECFILE's file, a JPEG the lab encodes, with no EXIF: ${tail}`],
     ['with a RAW picture', RAW, raw('its Exif from the shot\'s record as the firmware\'s own TAKE_MAIN filled it')],
     ['with a RAW picture on the stand-in route', ['H-TAKEFILLS', 'S-EXIFPRM', ...RAW], raw('its Exif from the shot\'s record, filled by TAKE\'s own code run by the lab: H-TAKEFILLS')],
+    ['with a RAW picture of the scene', [...RAW, 'S-ORFSCENE'], rawScene('its Exif from the shot\'s record as the firmware\'s own TAKE_MAIN filled it')],
     ['before a picture', ['H-EXIFINIT'], '']]) {
     ok(pictureSource(['S-CARD', ...list]) === want, `a picture ${what}: ${pictureSource(['S-CARD', ...list])}`);
   }
   ok(pictureSource(undefined) === '', 'no sentence without a list');
+  // --jpeg: with full the picture is drawn at its own size, and no sentence speaks of 8 x 8 blocks; S-RECFILE's file has them
+  const full = 'S-SCENE\'s frame at the capture, drawn at the picture\'s own size (black without the live view), not the camera\'s development.';
+  for (const list of [NATIVE, FILLS, INPUTS, RAW, [...NATIVE, 'S-SATMAP']]) {
+    const f = pictureSource(list, 'full'), b = pictureSource(list, 'blocks');
+    ok(f.includes(full) && !/8 x 8/.test(f) && b === pictureSource(list) && /each 8 x 8 block its mean/.test(b), `the picture with --jpeg full and blocks: ${f.slice(-260)}`);
+  }
+  ok(pictureSource(['S-RECFILE'], 'full') === pictureSource(['S-RECFILE']), 'S-RECFILE\'s file is the same with --jpeg full');
   // a RAW + JPEG picture where the body makes no .ORF: said after the JPEG's sentence, and only there
   const noOrf = pictureSource([...INPUTS, 'S-NOORF']);
   ok(noOrf === `${pictureSource(INPUTS)} ${SOURCES.no_orf}` && /makes no \.ORF on this body/.test(noOrf) && !/\.ORF/.test(pictureSource(INPUTS)) && pictureSource(['S-NOORF']) === '', `a RAW + JPEG picture without its .ORF: ${noOrf.slice(-90)}`);
   // a High Res Shot in a session with a RAW picture: what its .ORF and .ORI hold, said after the .ORF's sentence and not for
-  // a JPEG alone
-  const high = pictureSource([...RAW, 'S-HIRESCOMP']);
-  ok(high === `${pictureSource(RAW)} ${SOURCES.highres}` && /the \.ORF the lab's composition of them \(S-HIRESCOMP\), not the camera's\.$/.test(high) && pictureSource([...NATIVE, 'S-HIRESCOMP']) === pictureSource(NATIVE), `a High Res Shot's RAW files: ${high.slice(-260)}`);
+  // a JPEG alone; by what a tripod's shot lists, a handheld one's, and a tripod's at RAW alone (test_hiresraw.mjs)
+  ok(/hold the lab's scene \(black without the live view\): the \.ORI the first of the shot's frames .*S-HIRESCOMP\).*S-HANDCOMP\), not the camera's\.$/.test(SOURCES.highres), `a High Res Shot's sentence: ${SOURCES.highres}`);
+  for (const list of [['S-HIRESCOMP', 'A-HIRESCOMP-3'], ['S-HANDCOMP'], ['A-HIRESCOMP-3']]) {
+    const high = pictureSource([...RAW, ...list]);
+    ok(high === `${pictureSource(RAW)} ${SOURCES.highres}` && pictureSource([...NATIVE, ...list]) === pictureSource(NATIVE), `a High Res Shot's RAW files with ${list}: ${high.slice(-260)}`);
+  }
   // Shadow Adj ran (S-SATMAP): both sentences say that its tone correction is not applied, after what they say without it
   // and alone where no picture was taken; without it neither does
   ok(/THE LAB DOES NOT APPLY ITS TONE CORRECTION \(S-SATMAP\)/.test(SOURCES.shadow) && /preview and the file it saves have their source's tones unchanged, not the camera's$/.test(SOURCES.shadow), `Shadow Adj's sentence: ${SOURCES.shadow}`);
@@ -75,9 +87,9 @@ export async function sourcesUnits() {
   ok(pictureSource(['S-CARD', 'S-SATMAP']) === `${SOURCES.shadow}.`, 'Shadow Adj on a picture from elsewhere: its sentence alone');
   for (const dev of ['tft', 'evf', 'hdmi']) for (const scene of [false, true]) ok(frameSource(dev, scene, true) === `${frameSource(dev, scene)}. ${SOURCES.shadow}` && !frameSource(dev, scene).includes('S-SATMAP'), `${dev} with Shadow Adj run: ${frameSource(dev, scene, true)}`);
   // every stand-in a sentence names has a row
-  const texts = [SOURCES.shadow, ...Object.values(SOURCES.frame).flatMap((x) => Object.values(x)), ...Object.values(SOURCES.picture), ...Object.values(SOURCES.raw), SOURCES.no_orf];
+  const strings = (v) => (typeof v === 'string' ? [v] : Object.values(v).flatMap(strings)), texts = strings(SOURCES);
   const named = new Set(texts.flatMap((x) => x.match(/\b[SH]-[A-Z0-9]+\b/g) ?? [])), rows = standInRows();
-  ok(named.size >= 4 && [...named].every((l) => typeof rows[l] === 'string'), `the stand-ins the sentences name have rows: ${[...named].filter((l) => !(l in rows)).join(' ') || [...named].join(' ')}`);
+  ok(named.size >= 4 && named.has('S-HIRESCOMP') && [...named].every((l) => typeof rows[l] === 'string'), `the stand-ins the sentences name have rows: ${[...named].filter((l) => !(l in rows)).join(' ') || [...named].join(' ')}`);
   // the pages: no sentence of their own, showSources from ui.mjs, which picks what the module's functions pick; the
   // play server serves the module at the path ui.mjs's import resolves to
   for (const page of ['play.html', 'index.html']) {
@@ -87,13 +99,14 @@ export async function sourcesUnits() {
       `${page}: the line under the status bar, the Card panel's note, the call from showStatus`);
   }
   let same = true, n = 0;
-  for (const device of ['tft', 'evf', undefined]) for (const scene of [false, true]) for (const list of [NATIVE, FILLS, INPUTS, RAW, ['S-RECFILE'], [], [...NATIVE, 'S-SATMAP'], ['S-SATMAP']]) {
+  for (const device of ['tft', 'evf', undefined]) for (const scene of [false, true]) for (const list of [NATIVE, FILLS, INPUTS, RAW, ['S-RECFILE'], [], [...NATIVE, 'S-SATMAP'], ['S-SATMAP'], [...RAW, 'S-HIRESCOMP'], [...INPUTS, 'S-NOORF']]) {
     const els = { 's-source': { textContent: null }, 'card-source': { textContent: null } }, stand_ins = [...list, ...(scene ? ['S-SCENE', 'H-REQ'] : [])];
-    showSources({ device, stand_ins }, (id) => els[id]);
-    same &&= els['s-source'].textContent === (device ? 'What this picture is: ' + frameSource(device, scene, list.includes('S-SATMAP')) : '') && els['card-source'].textContent === pictureSource(stand_ins);
+    const jpeg = n % 2 ? 'full' : undefined;                // (the status's: absent with blocks)
+    showSources({ device, stand_ins, jpeg }, (id) => els[id]);
+    same &&= els['s-source'].textContent === (device ? 'What this picture is: ' + frameSource(device, scene, list.includes('S-SATMAP')) : '') && els['card-source'].textContent === pictureSource(stand_ins, jpeg);
     n += 1;
   }
-  ok(same && n === 48, `showSources picks what frameSource and pictureSource pick (${n} cases)`);
+  ok(same && n === 60, `showSources picks what frameSource and pictureSource pick (${n} cases)`);
   // whoever shows a frame of an output tells Shadow Adj's sentence too (frameSource's third argument)
   for (const f of ['web/ui.mjs', 'host/session.mjs']) {
     const calls = fs.readFileSync(path.join(EMU, f), 'utf8').split('\n').filter((l) => l.includes('frameSource('));
@@ -174,8 +187,10 @@ export async function sourcesRoutes() {
       ok(rec.pictures === 1 && ALWAYS.every((n) => used.includes(n)), `${tag}: one picture (${rec.pictures}), the recorder's stand-ins that ran listed: ${used.join(' ')}`);
       ok(FILLS.every((n) => used.includes(n) === !native) && rec.take_fill_runs === (native ? 0 : 1) && rec.exif_params === (native ? 0 : 1),
         `${tag}: H-TAKEFILLS and S-EXIFPRM ${native ? 'not ' : ''}listed, their runs ${rec.take_fill_runs} and ${rec.exif_params}`);
-      ok(used.includes('H-SHOTALLOC') === allocs > 0 && used.includes('H-RECPRECON') === rec.precon_init && used.includes('H-RECIMGPRO') === rec.imgpro_init,
-        `${tag}: H-SHOTALLOC, H-RECPRECON and H-RECIMGPRO listed where they ran (the lab's calls of the allocation ${allocs}, ${rec.precon_init}, ${rec.imgpro_init}): ${used.join(' ')}`);
+      ok(rec.precon_init === !native && used.includes('H-RECPRECON') === !native, `${tag}: H-RECPRECON ${native ? 'neither runs nor is' : 'runs and is'} listed (${rec.precon_init}): ${used.join(' ')}`);
+      // (camapp 3 runs neither on either route; both run and are listed under camapp 1: test_shotalloc.mjs)
+      ok(allocs === 0 && !used.includes('H-SHOTALLOC') && !rec.imgpro_init && !used.includes('H-RECIMGPRO'),
+        `${tag}: H-SHOTALLOC and H-RECIMGPRO neither run under camapp 3 nor are listed (the lab's calls of the allocation ${allocs}, ${rec.imgpro_init}): ${used.join(' ')}`);
       ok(native ? /TAKE_MAIN filled it/.test(text) && !/EXIFPRM|TAKEFILLS/.test(text) : /H-TAKEFILLS/.test(text) && !/TAKE_MAIN/.test(text), `${tag}: the picture's sentence: ${text}`);
       if (native) {
         pl.close_session(); pl.open_session();

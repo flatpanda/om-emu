@@ -366,6 +366,12 @@ export function step(refetch = false) {
           pswFlags(nz(lo), Z | N, V | C); break;
         }
         case 6: {
+          const n = R[D0 + dst], m = R[D0 + src];
+          // MDR the dividend's sign extension (`ext Dn; div`, the compiler's pair): a 32-bit division
+          if (m !== 0 && R[MDR] === n >> 31 && !(m === -1 && n === -0x80000000)) {
+            R[D0 + dst] = (n / m) | 0; R[MDR] = (n % m) | 0;
+            pswFlags(nz(R[D0 + dst]), Z | N | V, C); break;
+          }
           const dividend = (BigInt(R[MDR]) << 32n) | BigInt(R[D0 + dst] >>> 0);
           const divisor = BigInt(R[D0 + src]);
           const q = divisor === 0n ? 0n : dividend / divisor;
@@ -378,6 +384,13 @@ export function step(refetch = false) {
           pswFlags(nz(R[D0 + dst]), Z | N | V, C); break;
         }
         case 7: {
+          const n = R[D0 + dst] >>> 0, m = R[D0 + src] >>> 0;
+          if (m !== 0 && R[MDR] === 0) {                                       // MDR 0 (`clr; mov dX,mdr; divu`): the same
+            const q = Math.floor(n / m);
+            R[D0 + dst] = q | 0; R[MDR] = (n % m) | 0;
+            if (q <= 0x7fffffff) pswFlags(nz(R[D0 + dst]), Z | N | V, C); else pswFlags(nz(R[D0 + dst]), Z | N, C | V);
+            break;
+          }
           const dividend = (BigInt(R[MDR] >>> 0) << 32n) | BigInt(R[D0 + dst] >>> 0);
           const divisor = BigInt(R[D0 + src] >>> 0);
           const q = divisor === 0n ? 0n : dividend / divisor;

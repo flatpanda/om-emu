@@ -2,7 +2,7 @@
 // docs/hle-gaps/4.6.md 4.6.1): the machine's second core
 // (src/core/cores.mjs) run from CPU 2's entry through its kernel to its idle loop, then beside CPU 0 for the session.
 //   H-CPU2RELEASE  the two words CPU 2 waits for before its kernel and its init task's starts, which CPU 0 writes in
-//                  code the lab does not run: the release flag (0xa3258360) = 1 (CPU 0's reset head, 0x50000282..329)
+//                  code the lab does not run: the release flag (0xa3258360) = 1 (CPU 0's reset head, 0x50000282..325)
 //                  and the tick magic (0x97f00088) = 0x77777777 (CPU 0's init task right after its tick init,
 //                  0x5002ccdc, whose tick init H-BOOTTIME runs); then core 2 out of reset at its entry 0x50008f01 (the
 //                  run-time address CPU 0's reset head writes to 0x98d00144), PSW 0, every register 0 (A-CPU2RESET)
@@ -47,7 +47,7 @@ import { A } from '../fw/model.mjs';
 import { runtime, disasm } from './hle.mjs';
 import { FirmwareError } from './errors.mjs';
 import { NativeKernel } from './kernel.mjs';
-import { MvRec } from './mvrec.mjs';
+import { MVR_EXEC, MvRec } from './mvrec.mjs';
 import { coreResetWatch } from './verdicts.mjs';
 import { strictCacheFlush } from '../core/mem.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
@@ -65,6 +65,8 @@ export const RELEASE = A(0xA3258360);
 const RETURN2 = A(0xA2100600);
 // core 2's call-then-return trampoline (finish_after), beside it
 const AFTER2 = A(0xA2100640);
+// and its series of calls (finish_series), 13 bytes each, behind the other cores' trampolines (cpu1.mjs RETURN1)
+const SERIES2 = AFTER2 + 0x1C0;
 export const KCB2 = A(0x60043B34);
 // the ISC lock byte the kernel's locks take (group 0; docs/om1-kernel-spec.md: ids with bit 15)
 const ISC_LOCK = A(0x97000000);
@@ -92,8 +94,11 @@ const BOOT_TURNS = 200, IDLE_TURNS = 500, DEVICE_LOG = 64, TASK_DEVICES = 8;
 // 4.6.md 4.6.19). So a step whose last SERVE_TURNS turns all ended with a TCB in CPU 0's list ends there, if an
 // interrupt is presented to CPU 0: the idle loop takes it and the core goes on beside CPU 0 (lab.cpu0_serves counts).
 // A step also ends when a device's interrupt waits for CPU 0 and its data is lost soon (lab.cpu0_due, which audiohw.mjs
-// sets for the audio port's RX): a long job on core 3 kept CPU 0 from that interrupt for a whole 4 ms slot, and the port
-// stopped with an overrun (X: E146, the second stop of a movie recorded at P; test_take_native.mjs recp)
+// sets for the audio port's RX and TX): a long job on core 3 kept CPU 0 from that interrupt for a whole 4 ms slot, and
+// the port stopped with an overrun (X: E146, the second stop of a movie recorded at P; test_take_native.mjs recp), and
+// one on core 1 at the start of a movie's sound with an underrun (X: a movie of B pictures; test_mvravm.mjs). So did
+// one on core 1 or 2 in Movie Edit's trim view of a movie at 50 a second, and the firmware's AUD_WATCH_DOG, which looks
+// for TX's periods, reset the camera (X, E143, 0x50ab210e, 0x50ab2228; docs/hle-gaps/4.8.md 4.8.59)
 const PENDING_WAKES = 332, NO_WAKE = 0xFFFFFFFF, SERVE_TURNS = 32;
 export function cpu0_serve(lab) {
   const nk = lab.nk;
@@ -191,6 +196,21 @@ export class Cpu2 {
     api.write(AFTER2, new Uint8Array([0xFC, 0xFF, rel & 0xFF, (rel >>> 8) & 0xFF, (rel >>> 16) & 0xFF, rel >>> 24, 0x00, 0xDF, mask, size]));
     for (const [k, v] of Object.entries(regs)) R[k] = v | 0;
     R[9] = AFTER2 | 0;
+    return 'go';
+  }
+  // finish it as if it called each fn in turn, [run-time address, its CALL's frame [register mask, size], a0], and then
+  // returned 0: for the end of one stage's work, which must run on core 2 (each core's malloc and free have their own
+  // blocks, by the core's number at 0x8050: 0x500031aa, 0x50003473). One task's only: a second series begun while the
+  // first one waits would overwrite its code
+  finish_series(api, rows) {
+    const R = api.R, [mask, size] = this.call_frame(api), code = [];
+    const le = (v) => [v & 0xFF, (v >>> 8) & 0xFF, (v >>> 16) & 0xFF, v >>> 24];
+    for (const [fn, frame, a0] of rows) {
+      code.push(0xFC, 0xDC, ...le(a0));                               // mov imm32,a0
+      code.push(0xDD, ...le((fn - (SERIES2 + code.length)) | 0), ...frame);
+    }
+    api.write(SERIES2, new Uint8Array([...code, 0x00, 0xDF, mask, size]));
+    R[9] = SERIES2 | 0;
     return 'go';
   }
   // more stops for core 2 after its boot (another module's seam): [run-time pc, name, handler(api)]
@@ -292,7 +312,9 @@ export class Cpu2 {
     this.late_routes();
   }
   late_routes() {
-    if (this.s.opts.mvr === 'native') this.mvrec = new MvRec(this);
+    const { mvr } = this.s.opts;
+    if (mvr === 'avm') { this.on_demand.set(MVR_EXEC[2], MVR_EXEC[3]); this.start_task(MVR_EXEC); }
+    if (mvr === 'native' || mvr === 'avm') this.mvrec = new MvRec(this);
     this.osd_route();
   }
   boot_core() {
@@ -338,9 +360,9 @@ export class Cpu2 {
     // run_trace: the hook, which core 3's (cpu3.mjs) calls before its own
     m.setMmioTrace(this.run_trace = (dir, a, v, w, name, cpu, err) => {
       if (cores.cur !== 2 || cpu !== 0) return;
-      const sim = lab.sim, nest = sim.read(sim.u32(KCB2 + 28), 1)[0];
+      const sim = lab.sim, nest = sim.u8(sim.u32(KCB2 + 28));
       const tcb = nest ? 0 : sim.u32(sim.u32(KCB2 + 96));
-      const key = nest ? 'interrupt' : tcb ? '0x' + (sim.read(tcb + 16, 2).reduce((x, y, k) => x | y << 8 * k, 0)).toString(16) : '0x0';
+      const key = nest ? 'interrupt' : tcb ? '0x' + (sim.u8(tcb + 16) | sim.u8(tcb + 17) << 8).toString(16) : '0x0';
       if (a >>> 0 === ISC_LOCK && lockPcs.includes(cores.regs()[9] >>> 0)) { this.run_locks.set(key, (this.run_locks.get(key) ?? 0) + 1); return; }
       let e = this.run_devices.get(key);
       if (!e) this.run_devices.set(key, e = { n: 0, first: [] });

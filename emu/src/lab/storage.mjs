@@ -550,8 +550,9 @@ export class Storage {
     if (err === f.unformatted) {
       // a locked card is not formatted: sdmem's writes end with 0x1410 (D), so the insertion's format would fail
       if (this.card.locked) throw new StorageError(`${who}: the card is locked and has no file system ${MODEL}'s firmware takes (mount 0x${err.toString(16)}): the firmware cannot format it, and the lab's first slot runs no unformatted card (S-CARD)`);
-      // a kept card with anything on it is the user's: never formatted without the user (src/lab/cardkeep.mjs)
-      if (this.host?.kept && this.card.data.size) throw new StorageError(`${who}: ${MODEL}'s firmware does not take the file system on the kept card ${this.host.file} (mount 0x${err.toString(16)}), and the insertion would format it: the card is left as it is (start with another card, or a blank one)`);
+      // a card kept in a file (src/lab/cardkeep.mjs, or a scripted session's --card FILE, host/card.mjs fileCard) with
+      // anything on it is the user's: never formatted without the user, as the session's end would write it back
+      if (this.host?.file && this.card.data.size) throw new StorageError(`${who}: ${MODEL}'s firmware does not take the file system on the kept card ${this.host.file} (mount 0x${err.toString(16)}), and the insertion would format it: the card is left as it is (start with another card, or a blank one)`);
       err = this._fat(c.format, 'format', who);
       if (err !== 0) throw new StorageError(`${who}: the format returned 0x${err.toString(16)}`);
       this.formatted = true;
@@ -876,8 +877,8 @@ export class Storage {
     if (x.status === 0) {
       sim.write(c + L.resp, pack('<IIII', ...x.resp));
       // (the host's DMA takes a bus address: a pool of MM's below the DRAM's views, where a High Res Shot's file is made,
-      // docs/hle-gaps/4.3.md 4.3.97, is there for it and not for the CPU)
-      const bus = buf < CPU_VIEWS ? sim.m?.devices.bus : null, pool = (n) => !!bus?.span(buf, n);
+      // docs/hle-gaps/4.3.md 4.3.97, is there for it and not for the CPU; before the OM-1 that pool lies past the DRAM)
+      const dma = sim.m?.devices.bus, bus = buf < CPU_VIEWS || dma?.backs(buf) ? dma : null, pool = (n) => !!bus?.span(buf, n);
       if (x.data) { const b = x.data.subarray(0, Math.min(x.data.length, count * bsize || x.data.length)); if (pool(b.length)) bus.write(buf, b); else sim.write(buf, b); }
       if (x.write) {
         const n = count * SECTOR, b = pool(n) ? new Uint8Array(n) : sim.read(buf, n);

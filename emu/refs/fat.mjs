@@ -25,6 +25,7 @@ const fold = (s) => {
 // sector with its own BPB at 0)
 export function mbrPartition(sector0) {
   if (sector0[510] !== 0x55 || sector0[511] !== 0xaa) return null;
+  if (u16(sector0, 11) === 512 && (sector0[0] === 0xeb || sector0[0] === 0xe9)) return null;   // a BPB, after a boot sector's jump
   const e = 446;
   const type = sector0[e + 4], start = u32(sector0, e + 8), sectors = u32(sector0, e + 12);
   return type === 0 ? null : { type, start, sectors, active: sector0[e] === 0x80 };
@@ -49,16 +50,22 @@ export class FatVolume {
     this.type = this.clusters < 4085 ? 'FAT12' : this.clusters < 65525 ? 'FAT16' : 'FAT32';
     if (this.type === 'FAT32') {
       this.rootCluster = u32(b, 44); this.fsinfo = u16(b, 48); this.backup = u16(b, 50);
+      // BPB_ExtFlags: bit 7 set, one FAT is active (bits 0..3) and the others are not kept
+      const flags = u16(b, 40);
+      this.mirrored = !(flags & 0x80); this.activeFat = this.mirrored ? 0 : flags & 0xf;
+      if (this.activeFat >= this.nfats) throw new ValueError(`FatVolume: the BPB's active FAT ${this.activeFat} (mirroring off) of ${this.nfats} FATs`);
       this.label = ascii(b, 71, 11); this.fsType = ascii(b, 82, 8); this.serial = u32(b, 67);
     } else {
-      this.rootCluster = 0; this.label = ascii(b, 43, 11); this.fsType = ascii(b, 54, 8); this.serial = u32(b, 39);
+      this.rootCluster = 0; this.mirrored = true; this.activeFat = 0; this.label = ascii(b, 43, 11); this.fsType = ascii(b, 54, 8); this.serial = u32(b, 39);
     }
     this.boot = b;
   }
   sectorOf(cluster) { return this.start + this.firstData + (cluster - 2) * this.spc; }
-  // the FAT entry of a cluster (the first FAT)
+  // the first sector of the FAT that is read (the active one; the first where all are kept)
+  get fatStart() { return this.start + this.reserved + this.activeFat * this.fatSize; }
+  // the FAT entry of a cluster
   next(cluster) {
-    const fatStart = this.start + this.reserved;
+    const fatStart = this.fatStart;
     if (this.type === 'FAT32') {
       const off = cluster * 4, s = this.read(fatStart + Math.floor(off / 512), 1);
       return u32(s, off % 512) & 0x0fffffff;
@@ -72,10 +79,14 @@ export class FatVolume {
     return cluster & 1 ? v >> 4 : v & 0xfff;
   }
   eoc(v) { return this.type === 'FAT32' ? v >= 0x0ffffff8 : this.type === 'FAT16' ? v >= 0xfff8 : v >= 0xff8; }
+  // the clusters of a chain from cluster (0: none, an empty file); one that leaves the volume before its end-of-chain
+  // mark (a free entry, the bad-cluster mark, a number past the last cluster) or loops is refused
   chain(cluster) {
-    const out = [];
-    while (cluster >= 2 && !this.eoc(cluster)) {
-      if (out.length > this.clusters) throw new ValueError(`FatVolume: the chain from cluster ${out[0]} loops`);
+    const out = [], first = cluster;
+    if (cluster === 0) return out;
+    while (!this.eoc(cluster)) {
+      if (cluster < 2 || cluster > this.clusters + 1) throw new ValueError(`FatVolume: the chain from cluster ${first} reaches ${cluster}, outside 2..${this.clusters + 1}`);
+      if (out.length >= this.clusters) throw new ValueError(`FatVolume: the chain from cluster ${first} loops`);
       out.push(cluster);
       cluster = this.next(cluster);
     }
@@ -83,7 +94,7 @@ export class FatVolume {
   }
   // walk every cluster's FAT entry sequentially (one sector read per FAT sector on FAT16/FAT32, one read on FAT12)
   _scanFat(fn) {
-    const fatStart = this.start + this.reserved, end = this.clusters + 2;
+    const fatStart = this.fatStart, end = this.clusters + 2;
     if (this.type === 'FAT32') {
       for (let s = 0, c = 0; c < end; s++, c += 128) {
         const b = this.read(fatStart + s, 1), lim = Math.min(128, end - c);
@@ -175,10 +186,11 @@ export class FatVolume {
     return out;
   }
   // the entry at a path ('DCIM/100OMSYS/P1010001.JPG', '/' or '\' between the names, which holds neither; names compared
-  // without case), or null
+  // without case), or null. '.' and '..' are refused: a '..' that names the root holds cluster 0, not the root's
   find(path) {
     let cluster = this.rootCluster, entry = null;
     const parts = path.split(/[/\\]/).filter(Boolean);
+    if (parts.some((p) => p === '.' || p === '..')) throw new ValueError(`'${path}': '.' and '..' are not taken in a path here`);
     for (let i = 0; i < parts.length; i++) {
       const want = fold(parts[i]);
       entry = this.list(cluster).find((e) => fold(e.name) === want || fold(e.short) === want) ?? null;
@@ -192,7 +204,8 @@ export class FatVolume {
   // breaks one is reported, not excused): every directory's and file's chain stays in the volume and ends in an
   // end-of-chain mark, a file's is as long as its size needs and a directory's at least one cluster, no cluster is
   // taken twice, the FAT marks no cluster in use that nothing takes (a lost cluster; bad ones 0x0ffffff7 aside), the
-  // FAT's copies are the same and, on FAT32, FSInfo's free count (unless 0xffffffff, unknown) is the FAT's
+  // FAT's copies are the same (where the BPB has them all kept) and, on FAT32, FSInfo's free count (unless 0xffffffff,
+  // unknown) is the FAT's
   check() {
     const problems = [], owner = new Map(), per = this.spc * 512, bad = this.type === 'FAT32' ? 0x0ffffff7 : this.type === 'FAT16' ? 0xfff7 : 0xff7;
     const walkChain = (what, c) => {
@@ -225,13 +238,14 @@ export class FatVolume {
       }
     };
     if (this.type === 'FAT32') walkChain('the root directory', this.rootCluster);
-    walk(this.rootCluster, '');
+    const rooted = !problems.length;         // (without the root's entries every cluster in use would read as lost)
+    if (rooted) walk(this.rootCluster, '');
     const lost = [];
     let free = 0;
     this._scanFat((c, v) => { if (v === 0) free += 1; else if (v !== bad && !owner.has(c)) lost.push(c); });
-    if (lost.length) problems.push(`${lost.length} cluster(s) in use in the FAT and taken by nothing (the first ${lost.slice(0, 8).join(', ')})`);
+    if (rooted && lost.length) problems.push(`${lost.length} cluster(s) in use in the FAT and taken by nothing (the first ${lost.slice(0, 8).join(', ')})`);
     const fatStart = this.start + this.reserved;
-    for (let k = 1; k < this.nfats; k++) {
+    for (let k = 1; this.mirrored && k < this.nfats; k++) {
       for (let s = 0; s < this.fatSize; s++) {
         const a = this.read(fatStart + s, 1), b = this.read(fatStart + k * this.fatSize + s, 1);
         if (a.some((v, i) => v !== b[i])) { problems.push(`FAT copy ${k + 1} differs from the first at its sector ${s}`); break; }
@@ -243,6 +257,7 @@ export class FatVolume {
   }
   // a file's bytes, by its entry
   data(entry) {
+    if (entry.size === 0) return new Uint8Array(0);
     const out = new Uint8Array(entry.size), per = this.spc * 512;
     let o = 0;
     for (const c of this.chain(entry.cluster)) {

@@ -37,7 +37,7 @@ export const FAMILIES = {
     isc: { base: 0x97000000, stride: 0x40, groups: 8 },
     intc: {
       banks: [0x99200000, 0x99300000, 0x99B00000, 0x99B80000], irqs: 356,
-      presented: 0x700, ipi_set: 0x808, ipi_clear: 0x80c, kick: 0x810, ctl: 0x884,
+      presented: 0x700, ipi_set: 0x808, ipi_clear: 0x80c, kick: 0x810, ctl: 0x884, sleep_mask: 0x900,
       // bell: a bank's doorbell word, a request bit each, and its acknowledge, whose CPU takes them by IRQ 323 (four
       // handlers 0x50039c4d..0x50039dec, attached at 0x50039e4b; D): 0x4000 a message on the ISC, bank 0's 0x2000 and
       // 0x8000 the A53's start and stop, 0x1000 and 1 its crash and the forced restart, 0x20 (0x50023549) and 0x100 the
@@ -230,6 +230,9 @@ export const FAMILIES = {
     // init 0x5042615c attaches at level 4 on CPUs 0..3 and each start routes to the requesting core. E143's (D);
     // passive until a request
     dspeng: { base: 0x9D000000, irq: 307 },
+    // the phase AF's correlator at 0x9bf00000 (src/dev/pfc.mjs, S-PFC; docs/hle-gaps/4.4.md 4.4.25): the driver
+    // 0x50957651..0x509579ec and IRQ 281, which it attaches at level 3. E143's (D); passive until a request
+    pfc: { base: 0x9BF00000, irq: 281 },
     // the debug UART (src/dev/uart.mjs; docs/hle-gaps/4.6.md 4.6.33): the free count and the transmit register the
     // character write 0x500003e4 uses; the extent is the firmware's own register list (0x500faa34..0x500faa78: +0x00 to
     // +0x50). E146's and E147's character writes are the same bytes with the same two words (0x500003e4, 0x500003d3, D)
@@ -247,13 +250,19 @@ export const FAMILIES = {
     // attaches alike with the handler 0x5048bd68 (0x5048c411..0x5048c47b; docs/hle-gaps/4.3.md 4.3.24). E143's (D); E146
     // and E147 sit on the same board, their drivers not read; passive until a start. IRQ 302, the codec's own end in its
     // encode, attached alike at level 4 with the handler 0x5048c1f5 (0x5048c95d..0x5048c9c7; docs/hle-gaps/4.3.md
-    // 4.3.62; E146's and E147's handler, 0x5047e4d4 and 0x5048cdca, is E143's instruction for instruction, D)
-    imgpipe: { base: 0x9C200000, codec: 0x99900000, irq: 288, irq2: 289, irq_codec: 302 },
+    // 4.3.62; E146's and E147's handler, 0x5047e4d4 and 0x5048cdca, is E143's instruction for instruction, D).
+    // IRQ 290, a stream past its limit (+0x12c bit 5 by +0x1a4), at level 4 with 0x5048be7b (0x5048c488..0x5048c4f2; E146
+    // 0x5047e052, E147 0x5048c948 begin the same, D; docs/hle-gaps/4.3.md 4.3.122)
+    imgpipe: { base: 0x9C200000, codec: 0x99900000, irq: 288, irq2: 289, irq_codec: 302, irq_limit: 290 },
     // the older bodies' layout of it, and their switch of domains (FAMILIES.E144)
     imgpipeold: UNKNOWN, pwrdom: UNKNOWN,
     // the A53's power domain and reset words (src/dev/ca53.mjs, A-CA53PWR; D on E143, E146 and E147: 0x50064057,
     // 0x50065b07 and 0x50060c80, the same registers)
     ca53: { domains: 0x98808000, clocks: 0x98800000, serial: 0x9A500000 },
+    // what the low-power function reads and writes while it suspends the camera (src/dev/suspend.mjs; the addresses' sites
+    // there; D on E143, E146 and E147, the same words): the cores' halt word, the DRAM controller, its four channels'
+    // blocks and the pin word of the wake test (on E147 a key's pin, gio_keys)
+    suspend: { status: 0x98000018, dram: 0x98B00000, channels: 0x99100000, stride: 0x8000, pin: 0x9B8808C0 },
     // the play module's image banks on om1.bus (src/dev/bus.mjs; docs/hle-gaps/4.3.md 4.3.38): MM's bank 0x5a (one
     // element of 0x99c6000 bytes, 10368 x 7776, at 0xc620f400: the pool construction 0x50534630..0x50534645, D) and
     // bank 0x22 right after it (four elements of 0x99c6000, 5184 x 3888, at 0xcfbd5400: 0x50533f80..0x50533f95, D),
@@ -403,11 +412,11 @@ export const FAMILIES = {
     // vertical total in SYNC2 0x22c (TFT/HDMI) or SYNC8 0x380 (EVF: the device setup's timing writer 0x500231e5
     // stores SYNC8 for the EVF's device bit and SYNC2 otherwise, 0x500232ed / 0x500232fa); MONI3 0x2bc read at
     // 0x50187ae2; the ISR 0x50185b76 acts on INTST1 bits 0 (frame), 8, 15 (the serial engine's completion), 18, 19, of
-    // which the model raises 0 and 15
+    // which the model raises 0, 8 (the histogram's end) and 15
     vsc: {
       kind: 2, base: 0x9C000000, size: 0x8000, channels: 2, stride: 0x4000, reg_end: 0x7EC, names: [422, 0],
       regs: { INTEN1: 0x00C, INTST1: 0x014, SYNC2: 0x22C, SYNC8: 0x380, MONI3: 0x2BC, INTEN2: 0x3C0, INTST2: 0x3C4 },
-      irq_mask: 0x8001,
+      irq_mask: 0x8101,
     },
     // the OSD engine (D): base 0x9c100000 (0x9bc00000 is a PWM block here), registers 0x00..0x50 only (every
     // immediate reference), no LUT upload, the list base a byte address; 12 layer records and the kind-3 one
@@ -452,16 +461,16 @@ export const FAMILIES = {
     // unit (E144 0x50355ce9), the library's attach gives it the handler 0x5035f673 (0x5035f908). The base, the 40 offsets
     // and the go's IRQ are the same on the thirteen bodies (X, a scan; test_imgpro.mjs --images). 0x9c600000, E143's base,
     // is another unit here (100 offsets, E144 0x5082a364..0x5082b6a6, D); passive until a start
-    imgpro: { base: 0x9CB00000, irq: 152, layout: 2 }, imgpro11: UNKNOWN, imgpro12: UNKNOWN, imgsat: UNKNOWN, snor: UNKNOWN, nand: UNKNOWN, dspeng: UNKNOWN, uart: UNKNOWN, vdec: UNKNOWN, imgpipe: UNKNOWN, c3d: UNKNOWN,
+    imgpro: { base: 0x9CB00000, irq: 152, layout: 2 }, imgpro11: UNKNOWN, imgpro12: UNKNOWN, imgsat: UNKNOWN, snor: UNKNOWN, nand: UNKNOWN, dspeng: UNKNOWN, pfc: UNKNOWN, uart: UNKNOWN, vdec: UNKNOWN, imgpipe: UNKNOWN, c3d: UNKNOWN,
     // the image library's pipeline block and the JPEG codec of this family, another layout than the OM-1's
     // (src/dev/imgpipeold.mjs, S-IMGPIPEOLD; docs/model-survey.md finding 193): the library's attaches give IRQ 148 the
     // handler E144 0x5035f339 and IRQ 146 the codec's 0x5035f73f (D); the library's view decode writes the same words at
     // these bases on all thirteen bodies, and ends on 148 (X). Passive until the firmware writes them
-    imgpipeold: { base: 0x9F000000, codec: 0x99900000, irq: 148, irq_codec: 146 },
+    imgpipeold: { base: 0x9F000000, codec: 0x99900000, irq: 148, irq_work: 149, irq_codec: 146 },
     // the switch of four domains, with a count of users each in the firmware (src/dev/pwrdom.mjs, A-PWRDOM-1): the block
     // above and the RAW codec below run in domain 0 (E144 0x50038f77 on, 0x5003900b off; E142's codec start 0x50b93426 ->
     // 0x50039e8c, D). The same words in the same form on all 13 bodies; the E118 family has no such unit (D)
-    pwrdom: { base: 0x99F00000 }, ca53: UNKNOWN,
+    pwrdom: { base: 0x99F00000 }, ca53: UNKNOWN, suspend: UNKNOWN,
     // the RAW codec CIC at 0x9b700000 (src/dev/cic.mjs, S-CIC's layout OLD; docs/model-survey.md finding 189): 28 of
     // E143's 39 registers, the driver one sequence on every body of the family (E142's start 0x50b93526, end
     // 0x50b93694, handler 0x50b936ac), and IRQ 145, which its init (E142 0x50b93384, called at 0x50171ceb) attaches with the
@@ -602,8 +611,8 @@ export const FAMILIES = {
     // encoder: per body, read by src/fw/facts.mjs encoderInit: the E144 family's block 0x9bd00000 on IRQ 116 on all three
     // (D; docs/model-survey.md finding 194), before the stub's page below
     scpu_link: UNKNOWN, is_link: UNKNOWN, gio_keys: UNKNOWN, tp_int: UNKNOWN, eye_int: UNKNOWN, hdmi: UNKNOWN, usb: UNKNOWN, audio: UNKNOWN, lens: UNKNOWN, dpc: UNKNOWN, dml: UNKNOWN, pdt: UNKNOWN, ems1: UNKNOWN, encoder: UNKNOWN,
-    imgpro: UNKNOWN, imgpro11: UNKNOWN, imgpro12: UNKNOWN, imgsat: UNKNOWN, snor: UNKNOWN, nand: UNKNOWN, dspeng: UNKNOWN, uart: UNKNOWN, vdec: UNKNOWN, imgpipe: UNKNOWN, c3d: UNKNOWN,
-    imgpipeold: UNKNOWN, pwrdom: UNKNOWN, ca53: UNKNOWN,
+    imgpro: UNKNOWN, imgpro11: UNKNOWN, imgpro12: UNKNOWN, imgsat: UNKNOWN, snor: UNKNOWN, nand: UNKNOWN, dspeng: UNKNOWN, pfc: UNKNOWN, uart: UNKNOWN, vdec: UNKNOWN, imgpipe: UNKNOWN, c3d: UNKNOWN,
+    imgpipeold: UNKNOWN, pwrdom: UNKNOWN, ca53: UNKNOWN, suspend: UNKNOWN,
     // the RAW codec CIC: the E144 family's unit, but IRQ 96 (E118's init 0x50a92bed attaches it at level 5; its start
     // 0x50a92d6a makes the same writes from a caller's block of its own; D, the three images: test/test_cic_old.mjs driverForm; docs/model-survey.md finding 189); passive until a start
     cic: { base: 0x9B700000, irq: 96, layout: 'OLD' },

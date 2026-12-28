@@ -9,7 +9,10 @@
 // where the code entry branches on their codes (uiin_inject_codes) and the joystick decoder's code table holds them, not
 // wired with its reason elsewhere; the pop-up strobe's row (strobe, the switch 0x1215) is wired on STROBE_POLARITY's
 // bodies and idles closed; the headphone and microphone jacks 0x1711 and 0x1712 are in the tables of JACK_POLARITY's
-// bodies alone and idle empty (state 1), and the build's two readers take state 0 for a plug (JACK_READERS). No session runs: each body's
+// bodies alone and idle empty (state 1), and the build's two readers take state 0 for a plug (JACK_READERS); the lock lever's
+// 0x123d and 0x123e, the grips' 0x2001 and 0x2003 and the AC adapter's 0x123f are switches of REST_BODIES' tables alone
+// and idle at state 1, neither closed; the controls grip and profile_control are wired on their bodies alone; the GUI
+// messages /api/controls gives the rows are the build's (Tables.index_for). No session runs: each body's
 // main block, its tables read by uiin_layout, in a child process of its own (the model is fixed when the lab is
 // imported).
 //   keyIdleTests  every body of src/fw/ports.mjs PORTS and E143; a body whose unpacked block is missing is a failure
@@ -56,6 +59,12 @@ export const STROBE_POLARITY = { E140: 0, E130: 0, E120: 0, E142: 1, E133: 1 };
 // (D, their UI_IN tables); null: the code is not there (docs/hle-gaps/4.5.md 4.5.8)
 export const JACK_POLARITY = { E118: [1, 1], E125: [1, 1], E134: [0, 0], E137: [null, 0], E139: [0, 0], E143: [0, 0], E144: [null, 0], E146: [0, 0],
   E147: [0, 0], E148: [null, 0] };
+// the bodies whose tables hold the lock lever's two positions, the grips' detect switches and the AC adapter's switch, each
+// a switch outside the producer's group (D, their UI_IN tables; E143's, E146's 0x2003 is in that group, whose image the
+// firmware's own init gives). The readers of state 0 (D): E134 0x508243cc answers 0 with 0x123d at state 0, else 2 with
+// 0x123e at state 0, else 1, and 0x50cd4d3e..0x50cd4d58 writes setting 15266 1, 2 and 0 for them; E137 0x509a3e66, E125
+// 0x509aa0ab and E118 0x50845ed3 enable the grip's dials
+export const REST_BODIES = { 0x123d: ['E134'], 0x123e: ['E134'], 0x2001: ['E118', 'E137', 'E144'], 0x2003: ['E118', 'E125', 'E139'], 0x123f: ['E134', 'E139'] };
 // what the build does with the answer d0 of the switch query, the instructions after its call: setSoundDevice's
 // automatic target (E143 0x50be94bd; E118 has no such function: 0x5074d0e0) and the writer of MODE_LINE_CONNECTION
 // (E143 0x50abe1df: `cmp 0,d0; bne; mov setting,d0; mov 1,d1`). The plug's side is
@@ -156,6 +165,26 @@ export async function bodyTests() {
     for (let at = bytes.indexOf(load); at >= 0; at = bytes.indexOf(load, at + 1)) if (bytes[at + 6] === 0xdd && form.test(bytes.toString('hex', at + 13, at + 29))) n += 1;
     ok(n >= 1, `${what}: no reader of the form ${form} in the build`);
   });
+  // the switches at rest at state 1
+  const producer = groups.findIndex(({ entries }) => entries.some((e) => e[2] === 0x0501));
+  for (const [code, on] of Object.entries(REST_BODIES)) {
+    const e = groups.flatMap(({ entries }, g) => (g === producer ? [] : entries.filter((x) => x[2] === Number(code)).map((x) => [g, ...x]))), what = `0x${Number(code).toString(16)}`;
+    ok(on.includes(MODEL) ? e.length === 1 && e[0][4] === 1 : e.length === 0, `${what}: the tables ${JSON.stringify(e)}, pinned on ${on}`);
+    for (const [g, b, bit, , , p] of e) ok(((imgs[g][b] >> bit) & 1) === 1 - p, `${what} idles at state 0`);
+  }
+  // the controls of the grip's switch and of the E-P7's Profile Control switch, whose code is a dial on E147 and E122
+  const grip = P.BY_ID.get('grip'), prof = P.BY_ID.get('profile_control'), dial = P.BY_ID.get('creative_dial'), lock = P.BY_ID.get('lock');
+  ok(grip.status === (REST_BODIES[0x2001].includes(MODEL) ? 'wired' : 'not-wired'), `grip: ${grip.status} (${grip.reason})`);
+  ok(prof.status === (MODEL === 'E142' ? 'wired' : 'not-wired') && (dial.status === 'wired' ? /a dial of 5 positions/ : MODEL === 'E142' ? /^null$/ : /0x1906 is not in /).test(`${prof.reason}`), `profile_control: ${prof.status} (${prof.reason})`);
+  if (MODEL === 'E142') ok(dial.status === 'not-wired' && /one two-state switch on E142, not a dial \(control profile_control\)/.test(dial.reason), `creative_dial on E142: ${dial.reason}`);
+  ok(lock.status === 'not-wired' && (MODEL === 'E134' ? /at its neutral position on E134/ : /are not in E1\d\d's UI_IN tables/).test(lock.reason), `lock: ${lock.reason}`);
+  // /api/controls: each row's GUI messages by the build's own event map, whose indices past 106 are not E143's everywhere
+  const { controlsDoc } = await import('../src/lab/playui.mjs');
+  const docs = new Map(controlsDoc(t).map((c) => [c.id, c])), gui = (id) => docs.get(id).gui_names[0];
+  const want9032 = t.index_msg.get(docs.get('main_dial').gui[0]) === 0x9032 && t.index_msg.get(docs.get('sub_dial').gui[0]) === 0x9031;
+  ok(want9032 && gui('lever') === 'EVT_ST_CHANGE_LEVER_SW' && gui('monitor') === 'EVT_ST_CHANGE_MONITOR_LIFT' && gui('fw_2403') === 'EVT_ST_CHANGE_MONITOR_JOINT' && gui('fw_1711') === 'EVT_ST_CHANGE_EXT_HP'
+    && gui('fw_3001') === 'EVT_KEY_CEC_OK' && gui('fw_0501') === 'EVT_ST_CHANGE_OUTPUT_HDMI' && [null, 'EVT_KEY_JOYSTICK_UP_ON'].includes(gui('js_up')),
+  `the rows' GUI messages: ${['main_dial', 'sub_dial', 'lever', 'monitor', 'fw_2403', 'fw_1711', 'fw_3001', 'fw_0501', 'js_up'].map((id) => `${id} ${docs.get(id).gui[0]} ${gui(id)}`).join(', ')}`);
   // the vjs_ rows: wired exactly where the code entry branches on their codes and the decoder's table holds them, on the
   // pinned bodies; vjs_ok's EV names wherever wired
   const vjs = P.CONTROLS.filter((c) => c.id.startsWith('vjs_')), injected = P.uiin_inject_codes(image), branches = vjs.every((c) => injected.has(c.inject[0]));
@@ -195,14 +224,26 @@ export async function bodyTests() {
   return { checks, bad };
 }
 
+// what a child's end says is wrong, a line each: none for status 0; a child that ended otherwise and printed nothing (one
+// killed for its memory) is named by its status and signal
+export function childFaults(r) {
+  if (r.status === 0) return [];
+  const lines = `${r.stdout ?? ''}${r.stderr ?? ''}`.split('\n').map((l) => l.trim()).filter(Boolean);
+  return lines.length ? lines : [`the child ended with status ${r.status}, signal ${r.signal}${r.error ? `, ${r.error.message}` : ''}, and printed nothing`];
+}
+
 // every body, each in a child: {checks, bad, bodies}
 export async function keyIdleTests() {
   const { PORTS } = await import('../src/fw/ports.mjs');
   const bodies = ['E143', ...Object.keys(PORTS)];
   const bad = [];
+  // the control: a child that kills itself, one that fails without a word, and one that ends well
+  const end = (code) => childFaults(spawnSync(process.execPath, ['-e', code], { encoding: 'utf8' }));
+  const ends = [end("process.kill(process.pid, 'SIGKILL')"), end('process.exit(3)'), end('')];
+  if (!/signal SIGKILL/.test(ends[0].join()) || !/status 3/.test(ends[1].join()) || ends[2].length) bad.push(`control: a child's silent end is not a fault: ${JSON.stringify(ends)}`);
   for (const m of bodies) {
     const r = spawnSync(process.execPath, [SELF, '--body'], { env: { ...process.env, OM_EMU_MODEL: m }, encoding: 'utf8' });
-    if (r.status !== 0) bad.push(...(r.stdout + r.stderr).trim().split('\n').filter(Boolean).map((l) => `${m}: ${l.trim()}`));
+    bad.push(...childFaults(r).map((l) => `${m}: ${l}`));
   }
   return { checks: bodies.length, bad, bodies };
 }

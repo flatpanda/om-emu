@@ -18,7 +18,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { LabError } from '../src/lab/errors.mjs';
-import { notRun } from './testrun.mjs';
+import { notRun, partNamed } from './testrun.mjs';
 
 const J = path.resolve(new URL('..', import.meta.url).pathname);
 const tester = () => {
@@ -290,6 +290,7 @@ export const partsOf = (model) => [['dial', customDial], ['tokens', customTokens
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const which = process.argv[2] ?? 'all', model = process.env.OM_EMU_MODEL || 'E143';
+  partNamed(which, ['all', ...partsOf(model).map(([name]) => name)]);
   let failed = 0;
   for (const [name, fn] of partsOf(model)) {
     if (which !== 'all' && which !== name) continue;

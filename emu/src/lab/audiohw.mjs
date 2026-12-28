@@ -1,4 +1,5 @@
-// The audio hardware in a play session (--audio auto, the default, or on; E143; docs/hle-gaps/4.5.md 4.5, where the
+// The audio hardware in a play session (--audio auto, the default, or on; E143; with --audio on also E134, E137, E139,
+// E144 and E148, whose port and SCA are src/dev/audiosca.mjs's, 4.5.11; docs/hle-gaps/4.5.md 4.5, where the
 // firmware addresses cited here are listed): the machine's audio serial port and SCA page (src/dev/audio.mjs), the
 // sound IC on PER_SIO's channel 14 (S-WM8946, src/lab/wm8946.mjs), the CPU 2 side of AUD_MAIN's start (S-AUDCPU2),
 // AUD_MAIN's start (H-AUDSTART) and the sink that hands the port's PCM to the session's audio output
@@ -27,6 +28,11 @@
 // (set_flg 0xf9) on ring [0][2] with bank-0's bit, as S-CPU2 posts CPU 2's reply. CPU 0 then takes IRQ 324 natively
 // and the drain sets flag 0xf9, which AUD_MAIN waits for. The power-on list does not run (its codec writes are CPU
 // 2's). Any other OlyTaStCpu call runs natively; a second start of the same id is an error.
+// AUD_LEVEL_MONITOR waits for the flag its id word (LEVEL_FLAG) names (E144 0x50829951): 1 clears its 92 bytes of peaks
+// and starts them, 2 stops them, 4 | n << 8 takes slot n's, 3 is the GUI's (S-CPU2, play.mjs). The driver sends the
+// first two at the start and the end of a sound input and the third at each slot, all through the cross-core post with
+// one of three small functions (E144 0x5082e62e, 0x5082e65d, 0x5082e644; D). Where CPU 2 is not there the stand-in takes
+// such a call off its ring at the post, acknowledges it and measures nothing: the GUI reads levels of 0 (_level_post).
 // With --cpu2 native (src/lab/cpu2.mjs; docs/hle-gaps/4.6.md 4.6.7) neither start is stood in: both go to CPU 2's CPUCONN
 // (cpu_conn kind 9) and its proxy starts the task there. AUD_WAKEUP's power-on list then runs on core 2, its
 // PER_SIO calls of channel 14 served by S-WM8946 at core 2's stops (wm8946.mjs serve_cpu2), and its list's waits
@@ -50,15 +56,19 @@
 // upper 16 bits, the low 8 dropped. Between the two the sound IC's gains, mono mix and mute are applied, each sample
 // with those of its own lab time (codecgain.mjs OutputStage; A-WM8946-3).
 import { A, MODEL_INFO, refuseUnmapped } from '../fw/model.mjs';
-import { FirmwareError, runtime, where } from './hle.mjs';
+import { FirmwareError, disasm, runtime, where } from './hle.mjs';
+import { IPI_STORE } from './irq.mjs';
 import * as K from './kernel.mjs';
 import { pack } from '../util/bytes.mjs';
 import { show } from '../util/show.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 import { AUDIO_MAX_S } from './audio.mjs';
 import { CodecLink } from './wm8946.mjs';
-import { OutputStage } from './codecgain.mjs';
+import { OutputStage, inputGain, micGain } from './codecgain.mjs';
+import { audioStage, jackStage } from '../fw/facts-audio.mjs';
+import { ruleOf } from '../fw/rules.mjs';
 import { bootFacts } from './menu.mjs';
+import { BOARD } from '../fw/board.mjs';
 
 class AudioHwError extends FirmwareError {}
 
@@ -71,9 +81,9 @@ function samples16(b, width) {
 }
 
 export const NATIVE_SOURCE = 'native';
-// H-CPU0SERVE: CPU 0 gets the port's RX interrupt at the latest this long before the slot that would overrun ends (a
-// turn of another core moves lab time by up to 1 ms, X)
-const RX_DUE_NS = 2e6;
+// H-CPU0SERVE: CPU 0 gets the port's interrupt at the latest this long before the slot that would overrun (RX) or
+// underrun (TX) ends (a turn of another core moves lab time by up to 1 ms, X)
+const DUE_NS = 2e6;
 // AUD_MAIN's entry 0x50a62a05 and its id word 0x60042dca (USTART3's OlyTaSt at 0x501e950b); the id words of the CPU 0
 // tasks it starts, AUD_COPY_DATA 0x60042dc8 (0x50a62a72) and AUD_WATCH_DOG 0x60042d34 (0x50a62aa0), and of its CPU 2
 // tasks, AUD_WAKEUP 0x60043614 (0x50a62a14) and AUD_LEVEL_MONITOR 0x60043602 (0x50a62a90); OlyTaStCpu 0x5002d325,
@@ -84,7 +94,10 @@ const RX_DUE_NS = 2e6;
 export const AUDIO_E143 = {
   main: A(0x50A62A05), main_id: A(0x60042DCA), starts: [A(0x60042DC8), A(0x60042D34)],
   cpu2: [[A(0x60043614), 'AUD_WAKEUP'], [A(0x60043602), 'AUD_LEVEL_MONITOR']],
-  task_start_cpu: A(0x5002D325), reply: A(0x50A62D75), stage: 6, exec_queue: A(0x600431D4) };
+  task_start_cpu: A(0x5002D325), reply: A(0x50A62D75), stage_wait: A(0x50024DE8), exec_queue: A(0x600431D4) };
+// the head of a function that sets the level monitor's flag, `add -4,sp; movhu (LEVEL_FLAG),d0`, and the flag's id word,
+// read from the GUI's own such function 0x50aaa173 (S-CPU2's); the instruction after the post's doorbell store
+const LEVEL_POST = [0xF8, 0xFE, 0xFC, 0xFC, 0xAC], LEVEL_SET = A(0x50AAA173), AFTER_DOORBELL = IPI_STORE + 1;
 const CPU2 = 2, TIME_STEPS_MAX = 100000, WAKEUP_MS = 1000;
 
 export class AudioHw {
@@ -94,14 +107,16 @@ export class AudioHw {
     this.f = MODEL_INFO.audio ? AUDIO_E143 : null;
     this.port = this.lab.sim.m.devices.audio;
     if (!this.f || !this.port) throw new AudioHwError('--audio on: the model has no audio facts (src/fw/models.mjs audio) or the machine no audio port');
-    this.lab.cpu0_due = () => this.port.rxDue(RX_DUE_NS);                          // H-CPU0SERVE (cpu2.mjs)
+    this.lab.cpu0_due = () => this.port.rxDue(DUE_NS) || this.port.txDue(DUE_NS);   // H-CPU0SERVE (cpu2.mjs)
     this.main_tid = null;
     this.cpu2 = new Map();         // CPU 2 id -> {name, lab_ns, reply}
     this.events = 0; this.frames = 0; this.unplayed = 0;   // the sink's: events emitted, frames, frames with no output
     this.blocks = 0;
+    this.level_posts = [0, 0];     // S-AUDCPU2: the level monitor's calls taken, and the last one's argument
     this.steps = 0;                // H-AUDTIME: the time jumps taken event by event
     this.log = [];
     this.stage = null;             // the sound IC's output (codecgain.mjs), from the bring-up on
+    this.jack = { level: null, used: false };   // A-SOUNDIN-1: the jack's pin as last driven; a sound was recorded from the jack
   }
   id(word) { const b = this.lab.sim.read(word, 2); return b[0] | b[1] << 8; }
   // AUD_EXEC, AUD_MAIN's queue (S-MODACK leaves it to AUD_MAIN, src/lab/camapp.mjs)
@@ -109,7 +124,7 @@ export class AudioHw {
   // H-AUDSTART, with S-AUDCPU2 installed first
   bring_up() {
     const lab = this.lab, f = this.f;
-    for (const a of [f.main, f.main_id, ...f.starts, ...f.cpu2.map(([w]) => w), f.task_start_cpu, f.reply, f.exec_queue]) refuseUnmapped(a, 'H-AUDSTART');
+    for (const a of [f.main, f.main_id, ...f.starts, ...f.cpu2.map(([w]) => w), f.task_start_cpu, f.reply, f.stage_wait, f.exec_queue]) refuseUnmapped(a, 'H-AUDSTART');
     const tasks = new Map([...lab.nk.tasks()].map(([t, [e]]) => [t, e]));
     const main = this.id(f.main_id);
     if (tasks.get(main) !== f.main || lab.nk.state(main) !== 0x10) throw new AudioHwError(`H-AUDSTART: AUD_MAIN's static task ${main} (the id word ${h8(f.main_id)}): entry ${h8(tasks.get(main) ?? 0)}, state 0x${lab.nk.state(main).toString(16)}: not ${h8(f.main)}, dormant`);
@@ -119,14 +134,21 @@ export class AudioHw {
     for (const id of this.cpu2_ids.keys()) if ((id >> 12) !== CPU2) throw new AudioHwError(`S-AUDCPU2: the id 0x${id.toString(16)} is not a CPU 2 task`);
     // the stage AUD_MAIN waits for (0x50024de8(stage) at 0x50a62a48: 2 ms sleeps until the stage's bit is set), which
     // S-BOOTSTAGE has set once the lab ran the section's constructors (src/lab/menu.mjs stage_bits)
-    const word = bootFacts().stage, b = lab.sim.read(word, 1)[0], bit = 1 << (f.stage - 1);
-    if (!(b & bit)) throw new AudioHwError(`H-AUDSTART: the stage word ${h8(word)} lacks stage ${f.stage}'s bit, which AUD_MAIN waits for (S-BOOTSTAGE sets it once the lab has run the section's constructors)`);
+    const stage = ruleOf(lab.image, 'audioStage', () => audioStage(lab.image, f.main, f.stage_wait));
+    const word = bootFacts().stage, bit = 1 << (stage - 1);
+    // on the flash-copy family S-BOOTSTAGE sets stage 1's bit alone (menu.mjs stage_bits): AUD_MAIN's is set here
+    if (BOARD.reset_head === 'flash-copy') {
+      lab.sim.write(word, Uint8Array.of(lab.sim.read(word, 1)[0] | bit));
+      this.log.push(['H-AUDSTART', `stage ${stage}'s bit set in ${h8(word)}`]);
+    }
+    if (!(lab.sim.read(word, 1)[0] & bit)) throw new AudioHwError(`H-AUDSTART: the stage word ${h8(word)} lacks stage ${stage}'s bit, which AUD_MAIN waits for (S-BOOTSTAGE sets it once the lab has run the section's constructors)`);
     this.codec = new CodecLink(lab);                // S-WM8946
     this.codec.bring_up();
-    this.stage = new OutputStage(this.codec.chip, () => lab.lab_time(), () => this.port.format?.rate ?? 48000);
+    this.stage = new OutputStage(this.codec.chip, () => lab.lab_time(), () => this.port.format?.rate ?? 48000, this.s.opts.speaker_drc === 'on');
     this.port.startTap = (t) => this.codec.chip.tx_start(t);
     if (this.s.cpu2) this.codec.serve_cpu2(this.s.cpu2);   // --cpu2 native: core 2's calls of channel 14 too
     lab.hook(f.task_start_cpu, (h, r) => this._start_cpu(h, r), 'S-AUDCPU2');
+    if (!this.s.cpu2) lab.observe(AFTER_DOORBELL, () => this._level_post(), 'S-AUDCPU2 level');
     this.time_steps();
     lab.lt.allow.add(f.main);
     for (const [, e] of this.starts) lab.lt.allow.add(e);
@@ -211,6 +233,20 @@ export class AudioHw {
     this.log.push(['S-AUDCPU2', `${name} 0x${id.toString(16)} started on CPU 2${rec.reply ? `; its reply ${rec.reply.func} on ring ${rec.reply.ring} [${rec.reply.index}]` : ''}`]);
     h.finish(r, { d0: K.E_OK });
   }
+  // S-AUDCPU2: the driver's posts to AUD_LEVEL_MONITOR, at the instruction after the doorbell's store
+  _level_post() {
+    const { lab } = this, { sim } = lab, intc = lab.nk.intc;
+    if (!intc.ipi_pending(CPU2)) return;
+    const [wp, rp, ring, bit] = lab.ipi_desc(CPU2, 0), w = sim.read(wp, 1)[0], k = sim.read(rp, 1)[0];
+    if (w === k) return;
+    const at = (n) => sim.u32(ring + 8 * (k % 32) + n) >>> 0, code = sim.read(at(0), 9), flag = sim.read(runtime(LEVEL_SET), 9);
+    if (disasm(at(0)) === LEVEL_SET || LEVEL_POST.some((b, i) => flag[i] !== b) || flag.some((b, i) => code[i] !== b)) return;
+    if ((k + 1) % 32 !== w) throw new AudioHwError(`S-AUDCPU2: ${(w - k + 32) % 32} calls wait on CPU 2's ring at a level monitor's post`);
+    intc.ipi_request(CPU2, 0, bit);
+    sim.write(rp, Uint8Array.of(w));
+    lab.xcpu_seen = intc.xcpu()[0];
+    this.level_posts = [this.level_posts[0] + 1, at(4)];
+  }
   // AUD_WAKEUP's 0x50035afd(0, reply, 0): the call on ring [0][2] and bank 0's bit (as PlayLab._s_cpu2's reply)
   _post_reply() {
     const lab = this.lab, intc = lab.nk.intc, func = runtime(this.f.reply);
@@ -221,6 +257,25 @@ export class AudioHw {
     lab.sim.write(wp0, new Uint8Array([(w0 + 1) % 32]));
     intc.ipi_request(0, bit0);
     return { func: h8(func), ring: h8(ring0), index: w0, bit: bit0 };
+  }
+  // the level on the pin of the jack's stage (A-SOUNDIN-1), 0 or 1, by the driver's own record of it (jackStage,
+  // src/fw/facts-audio.mjs): the byte it computes for a recording level, on the pin once nothing is pending; while a
+  // raised level waits for the end of its transfer, the pin's level before. null where that is not known
+  jack_pin() {
+    const f = ruleOf(this.lab.image, 'jackStage', () => jackStage(this.lab.image));
+    if (f === null) return null;
+    if (this.lab.sim.read(f.pending, 1)[0] === 0) {
+      const v = this.lab.sim.read(f.level, 1)[0];
+      if (v > 1) throw new AudioHwError(`A-SOUNDIN-1: the driver's level of the jack's pin at ${h8(f.level)} is ${v}, not 0 or 1`);
+      this.jack.level = v;
+    }
+    return this.jack.level;
+  }
+  // what a sound input's level gets on its way in (codecgain.mjs micGain), at the time of the slot that records it
+  input_gain() {
+    const chip = this.codec.chip, jack = inputGain(chip).input === 'jack';
+    if (jack) this.jack.used = true;
+    return micGain(chip, jack ? this.jack_pin() : null);
   }
   // the port's played slots to the session's audio output
   drain() {

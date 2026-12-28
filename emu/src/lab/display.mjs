@@ -69,7 +69,8 @@ export function deviceMask(device) {
 // the VSC channel of a device's composite and attach, channel 0 for 'hdmi' (which DEVICE, the panels' table, has not)
 const channelOf = (device) => (device === 'hdmi' ? HDMI_CHANNEL : lookup(DEVICE, device).channel);
 export const PERIODS_US = [16683, 20000, 10000, 8341];
-// E143's HDMI channel and its format table's period and vertical-total getters (docs/hle-gaps/4.9.md 4.9; D)
+// The HDMI channel of E143, E146 and E147 and its format table's period and vertical-total getters
+// (docs/hle-gaps/4.9.md 4.9; D)
 export const HDMI_CHANNEL = 0, HDMI_MASK = 0xFF000004, HDMI_TYPE = 4, HDMI_PERIOD_FN = A(0x501D5996), HDMI_VTOTAL_FN = A(0x501D5A67);
 // a getter's form: `and 0xff000000,d0; lsr 24,d0; mul 80,d0; add table,d0; mov d0,a0; mov (field,a0),d0` (fc e0 00 00 00
 // ff, f8 c4 18, f9 14 50, fc c0 imm32, f1 e0, f8 00 field), the period's field 4, the vertical total's 40 (E143; E146
@@ -208,18 +209,20 @@ export const TH_REQUEST_SIZE = 224;
 // element or a bank there is not. Only a load into an element the lab did not allocate (lv_alloc) allows them
 export const MM_UNALLOCATED = new Map([[0x08010004, 'MM handle -> address: no such element or bank (0x50534dd1, status 4)'],
   [0x08010005, 'MM handle -> address: the element is not allocated (0x50534dd1, status 2; the address is computed)']]);
-export const A19_BIT = 4, A20_BIT = 8, A_VSCHIST3_BIT = 16, A_EVFLEVEL_BIT = 32, A_HILIGHT_OFF_BIT = 64, A_HILIGHT_ON_BIT = 128, A_IMGLEVEL_BIT = 512, A_IMGARGB_BIT = 2, A_FIELDS_BIT = 256, A_PEAK_BIT = 0x800, A_OSDBLINK_BIT = 0x1000;
+export const A19_BIT = 4, A20_BIT = 8, A_VSCHIST3_BIT = 16, A_EVFLEVEL_BIT = 32, A_HILIGHT_OFF_BIT = 64, A_HILIGHT_ON_BIT = 128, A_IMGLEVEL_BIT = 512, A_IMGARGB_BIT = 2, A_IMGSCALE_BIT = 0x400, A_FIELDS_BIT = 256, A_PEAK_BIT = 0x800, A_OSDBLINK_BIT = 0x1000;
 export const OPT_IN = { A15: 'CTRL3 = 0x41, as left by the live-view setup (0x501e04b7(ch, 0) ORs 0x40 into the v1.9 value 1 in progressive scan), does not change the composite of the latched bank',
   A19: 'IMG3 with format 2 and PLANC 0x1000, 0x1100 or 0x1074 (bit 12, the format setter\'s per-pixel alpha bit, with the level field at 0, at A7\'s full 128 or at 58, the EVF face layer\'s transmittance 70 that api_disp 0x503e69b8 sets under camapp 3; the face/AF frame plane CPU 3\'s DISP_FRAME draws, A(0x501dcb1a) setup) is rows of 8-bit indices, nearest-neighbour scaled by its resize steps (output pixel i of row j takes source column floor(i * sh / 4096) of source row floor(j * sv / uv): one per pixel on the TFT, each twice on the EVF, sh = sv = 2048); index 0 leaves the pixel below, 1..7 replace it with the YCbCr word at +0xD00 + 4 * index (Cr << 16 | Cb << 8 | Y, as the channel setup A(0x501db1b4) converts the frame colours of A(0x51016e3e)); +0xD00..+0xD1C then do not change the composite otherwise',
   A20: 'HILIGHT1 (+0x5D0) written 0 shows what HILIGHT1 unwritten shows (A13): highlight and shadow off; its setters only read-modify-write bit 0 (the layer) and bits 0x330 (the two modes) (D)',
   'A-HILIGHT-1': 'the highlight unit\'s registers HIAREA1-3, HIBC and HILIGHT2-4 leave the composite unchanged while HILIGHT1 is written 0, the highlight\'s and the shadow\'s mode off: DISPLAY cmd 7 writes them before cmd 8 sets a mode, and the end, cmd 8 with both modes off, leaves them written (D: A(0x501e1ac2), A(0x501e1b8f)); that the chip looks at none of them then is I',
   'A-HILIGHT-2': 'the highlight unit on (HILIGHT1 [9:8] the highlight\'s and [5:4] the shadow\'s mode: 1 steady, 2 blinking), its registers in the forms of their writers: inside HIAREA the IMG1 pixels whose Y is at or above the highlight\'s level (HILIGHT2 [15:8], 192 + the byte / 4) show HILIGHT3\'s colour and those at or below the shadow\'s ([7:0] / 4) HILIGHT4\'s, under the planes above; a blinking mode shows them for HIBC frames of the channel\'s count and not for the next HIBC (D: the modes, the levels, the colours, the period; I: Y as the level compared, the whole replacement, the layer 0 as IMG1, the blink\'s phase)',
   'A-EVFFIELDS-1': 'on the EVF (channel 1) a two-field scan (SYNC1 bit 24 clear, SYNC4 the second field\'s lines, every area\'s y and height halved and its AREA3 the same y) shows the picture the progressive scan does: each field every other row, the first the even ones, the planes\' vertical steps being the whole picture\'s; and CTRL2 1, CTRL3 8, VLFRM 0x1110, a blink count of 31 and a kept AREA3, which a change between the two scans leaves, change nothing in either (I)',
-  'A-IMGARGB-1': 'IMG2 with format 3 (R8G8B8a8) and PLANC 0x1100 (the per-pixel alpha bit at the full level) is rows of 4-byte pixels alpha, B, G, R, each colour through the full-range BT.601 of the palettes and blended by alpha / 255 over the planes below, at 1:1; a scaled plane shows nothing while every pixel of it has alpha 0, and is refused otherwise (I: the byte order, kind 2\'s, and the blend)',
+  'A-IMGARGB-1': 'IMG2 with format 3 (R8G8B8a8) and PLANC 0x1100 (the per-pixel alpha bit at the full level) is rows of 4-byte pixels alpha, B, G, R, each colour through the full-range BT.601 of the palettes and blended by alpha / 255 over the planes below, at 1:1; a scaled plane shows nothing while every pixel of it has alpha 0, and is refused otherwise, but for A-IMGARGB-2 (I: the byte order, kind 2\'s, and the blend)',
+  'A-IMGARGB-2': 'a scaled IMG plane in format 3 with its own alpha (A-IMGARGB-1\'s on kind 1, the same on kind 2) is taken two taps wide and two high, linear, by the steps its registers hold, each of the four stored bytes on its own, the tap past the source\'s last column or row being that one again, and the result is blended as at 1:1 (D: the setters of the steps take no format; I: the taps, the bytes each on their own, the edge)',
   'A-HILIGHT-3': 'the highlight unit of the kind-2 and kind-3 VSC on (HILIGHT1 +0x250, its modes where A-HILIGHT-2 has them), its registers in the forms of their writers: the IMG1 pixels whose Y is at or above HILIGHT2 [15:8] show HILIGHT3\'s colour and those at or below [7:0] HILIGHT4\'s, under the planes above, as A-HILIGHT-2 reads the unit; on kind 2 inside AREA28-30 and a blinking mode for BC3 [7:0] frames of the channel\'s count and not for the next (D: the modes, the levels, the colours, the window, the period; I: what A-HILIGHT-2 infers); on kind 3, whose code writes no window and no period, over the whole video area (I) and a blinking mode held in its shown half (the period is ?)',
   'A-IMGLEVEL-1': 'IMG2 at a PLANC of 2 x a level 1..127 is blended over the planes below it by level / 128 (D: the level is 128 - the image request\'s img_trans; I: the curve); any other PLANC but 0x100 stays PLANC_UNOBSERVED',
   'A-PEAK-1': 'the peaking unit (PEAK1 bit 0) on for IMG1, its registers in the forms of their writers (0x501e25cd, 0x501e27c8, 0x501e2832, 0x501e2967): IMG1 is shown at the request\'s place (its area register starts two lines earlier, D); inside PEAKAREA a pixel whose Y, through the curve PEAK10-14 and the zero-sum 5 x 5 filter PEAK6-8, is above PEAK2 or below PEAK3 shows PEAK4\'s or PEAK5\'s colour, and PEAK9 moves the Y of the plane\'s other pixels (D: the values and their fields; I: the order of the steps, the 8-bit Y, the comparison, the offset\'s use); with PEAK1 written 0 the registers it was left with change nothing (I)',
   'A-PEAK-2': 'the peaking unit of the kind-2 VSC (PEAK1 +0x32c bit 0) on for IMG1, its registers in the forms of their writers: read as A-PEAK-1 reads the OM-1\'s, IMG1 at the request\'s place (its area register starts two lines earlier, D) and inside AREA25-27 the pixels whose Y, through the curve PEAK10-14 and the filter PEAK6-8, is above PEAK2 or below PEAK3 in PEAK4\'s or PEAK5\'s colour, PEAK9 on the Y of the plane\'s other pixels (D: the values and their fields, the filter\'s and the curve\'s words the OM-1\'s; I: what A-PEAK-1 infers); with PEAK1 0 the unit is not looked at (I)',
+  'A-AFPLANE-2': 'on the kind-2 VSC IMG3 with format 2, the per-pixel alpha bit and the full level (control 0x201100; the AF frame\'s plane, which DISP_FRAME draws) is rows of 8-bit indices, scaled as the OSD planes are (A6); index 0 leaves the pixel below, 1..7 replace it with the word at +0x2e00 + 4 * index (Cr << 16 | Cb << 8 | Y, converted from DISP_FRAME\'s colour table by the channel\'s set-up, D), as A19 reads the OM-1\'s plane (I)',
   'A-OSDBLINK-1': 'a pixel of an OSD plane with bit 7 set takes the palette entry of its low seven bits for the half period in the plane\'s OnBC [7:0] (frames) and nothing for the next (D: the half period, 128 entries a palette; X: the GUI draws the empty battery\'s sign so; I: that bit 7 is the blink, and the phase)',
   'A-VSCHIST-3': 'the histogram unit\'s registers (HIST1, HISTAREA1-3, HIST2, HIST3) written in the forms of their only writers (the set-up A(0x501e127f), A(0x501e1488), the start A(0x501e14a4)) leave the mixer output unchanged: the unit is a measurement the CPU reads back (bins at +0x4000) and the histogram shown is drawn by CPU 2 into a GUI layer from them (D, X); that the unit adds nothing to the output is I',
   'A-EVFLEVEL-1': 'on the EVF (channel 1) an OSD plane whose PLANC is 2 x a level below 128 of the EVF level table A(0x602ae4b4) (126 .. 38: the brightness steps\' OSD levels, 101 at +-0 and 89 the menu\'s dim among them) shows its palette colours scaled toward black by level / 128, each pixel still blended by its own tra: the level is the OSD\'s own brightness, not its opacity (I: only the EVF\'s brightness path writes it, trading it against the panel\'s byte; the TFT\'s brightness writes none; DISPLAY cmd 5 / 6 name the IMG field a transmittance); any other level, plane or channel stays PLANC_UNOBSERVED',
@@ -623,6 +626,7 @@ export class DisplayLab extends OsdLab {
     this.bank_watch = null;
     this.img_attach = new Map();
     this.img_decoded = null;       // the frames a decode wrote (src/lab/playmod.mjs), for the IMG edge guard
+    this.img_cleared = null;       // S-IMGLIB's fills (src/lab/imglib.mjs), for check_img_unchanged
     this.img_filled = null;        // the imgpro unit's fills and copies (the same, decoded_fit)
     this.img_path = null;
     this.assumptions_in_use = new Set();
@@ -993,7 +997,7 @@ export class DisplayLab extends OsdLab {
     // idle slice, to the frame's event) and a --replay's run through it meet the firmware at the same instruction
     // (rung short, the event fired at the store's commit at the limit, one instruction before the run through it took
     // it: X, 2026-12-03, test/test_mtime.mjs mtimeReplay, S1's release 2 ns late)
-    const st = this.sim.m.timeState?.() ?? null, k = st === null ? 0 : st.nsPerInsn;
+    const k = this.sim.m.devices.time?.nsPerInsn ?? 0;
     const nx = k ? this.sim.m.timeNext() : null, atLimit = nx !== null && nx > limit - k && nx <= limit;
     const ring = k && limit - k > this.vsc.time() && !atLimit ? limit - k : limit;
     if (this.doorbell(CMD_RUN_TO_EVENT, 0, ring)) throw new FirmwareError(`RUN_TO_EVENT(${limit}) refused at lab time ${this.vsc.time()}`);
@@ -1290,7 +1294,7 @@ export class DisplayLab extends OsdLab {
   unit_overwrote(img) {
     const end = img.base + (img.height - 1) * img.stride + 2 * img.width;
     const hit = (r, rows) => r.t_ns >= img.loaded_ns && r.dst < end && r.dst + rows * r.pitch > img.base;
-    return (this.img_filled?.() ?? []).some((r) => hit(r, r.rows)) || (this.img_decoded?.() ?? []).some((r) => hit(r, r.dst_height));
+    return (this.img_filled?.() ?? []).some((r) => hit(r, r.rows)) || (this.img_cleared?.() ?? []).some((r) => hit(r, r.rows)) || (this.img_decoded?.() ?? []).some((r) => hit(r, r.dst_height));
   }
   // ---- bus (A16/A17): the firmware's live-view buffers
   // LV_BANKS against the static table 0x602c2d61 in the image (run time address)
@@ -1520,6 +1524,18 @@ export class DisplayLab extends OsdLab {
     }
     return { written: changed[0], mirror: changed[1], img0, request: address, start };
   }
+  // IMG1's vertical scaler off by the setter fn the through image's attach has (src/fw/facts-play.mjs imgRows), given
+  // one height for the source and the area; called while the DISPLAY task runs, as live_view's nested. False where it
+  // is off
+  img_rows_off(device, fn) {
+    const c = channelOf(device), at = this.vsc.offsets.get('RSZ1');
+    if (!(this.sim.u32(VSC_CHANNEL[c] + at) & 0x10)) return false;
+    if (this.call_depth && this.depth >= TASK_STACKS.length) throw new IndexError('img_rows_off: no free nested-run slot');
+    const size = this.alloc(pack('<2H', 2, 2), 4), rec = this.alloc(pack('<4I', 0, size, 0, size), 4);
+    this.call(fn, { d0: deviceMask(device), a0: rec }, null, null, 5000, null, this.call_depth ? [TASK_CALLERS[this.depth], TASK_STACKS[this.depth]] : null);
+    if (this.sim.u32(VSC_CHANNEL[c] + at) & 0x10) throw new FirmwareError(`img_rows_off: ${h8(fn)} left RSZ1's bit 4 set`);
+    return true;
+  }
   // The scaled request's source, size and place on the device's panel without the application's own area functions, the
   // layout the mutant lv-scaled asks for: LV_SCALED on kind 1, on kind 2 the largest picture of the source's aspect in
   // the channel's view, on kind 3 the whole view
@@ -1541,6 +1557,9 @@ export class DisplayLab extends OsdLab {
     const w = Math.min(vw, Math.floor(vh * aspect) & ~1), h = Math.min(vh, Math.floor(vw / aspect) & ~1);
     return [[w, h], [(vw - w) >> 1, (vh - h) >> 1]];
   }
+  // the whole display panel_fit fits into. Kind 3 by the panels' table: its one channel serves both displays, and its view
+  // is the other display's until the application has opened this one (X, E118 and E120)
+  panel_size(device) { return GEN2 ? this.view_size(device) : MODEL_INFO.panels[device]; }
   // The display as a play view's grid is laid out on it: {size: its pixels, scaled: the GUI's canvas is scaled onto it}.
   // Kind 1: the panels' table. The others: the channel's view and whether its OSD planes have another step than 1:1 (X: the GUI's index cells reach x 1301 on E145, whose view is 1440 x 480, and x 653 on E118 and E130, 720 x 480)
   panel_view(device) {
@@ -1602,13 +1621,21 @@ export class DisplayLab extends OsdLab {
     if ((rsz1 & 1) || ((rsz1 & 0x10) && rsz4 !== unit)) return null;
     const fills = this.img_filled ? this.img_filled() : [], copies = fills.filter((f) => f.mode === 1)
       .map((f) => ({ t_ns: f.t_ns, dst: f.dst, dst_width: f.bytes >> 1, dst_height: f.rows, pitch: f.pitch }));
-    const at = sadr * 16, stride = (dmald >>> 3) * 128;
+    // (kind 2 gives the address whole and the stride in 64 bytes, IMG1DMA9 and IMG1DMA15)
+    const at = GEN2 ? sadr : sadr * 16, stride = GEN2 ? dmald * 64 : (dmald >>> 3) * 128;
     // the newest decode, the newest copy and the newest frame fill that hold IMG1's address: the newest of the three
     // wrote it last (a column of theirs: the scene's crop lies in a decode's rows, right of its columns, X: 4.9.9)
     const holds = (d) => at >= d.dst && at < d.dst + d.dst_height * d.pitch && (at - d.dst) % d.pitch < 2 * d.dst_width;
     const dec = decodes.findLast(holds), copy = copies.findLast(holds), fd = copy && !(dec && dec.t_ns > copy.t_ns) ? copy : dec;
     const ff = fills.findLast((f) => f.mode === 5 && at >= f.dst && at < f.dst + f.rows * f.pitch && (at - f.dst) % f.pitch < f.bytes);
     const own = () => fd.pitch === stride ? { regs, src: [fd.dst_width, fd.dst_height], base: fd.dst, stride: fd.pitch, path: 'decode' } : null;
+    // a decode after a fill, from the fill's first column and row, that does not cover it: the frame is the fill (X: a
+    // picture 2 columns narrower than the frame, whose half column at the left the firmware rounds to none: 898 of
+    // E143's 900 for 1024 x 684, 718 of E144's 720 for 1023 x 683)
+    if (dec && ff && fd === dec && dec.t_ns >= ff.t_ns && dec.dst === ff.dst && dec.pitch === ff.pitch && ff.pitch === stride
+      && 2 * dec.dst_width <= ff.bytes && dec.dst_height <= ff.rows && (2 * dec.dst_width < ff.bytes || dec.dst_height < ff.rows)) {
+      return { regs, src: [ff.bytes >> 1, ff.rows], base: ff.dst, stride, path: 'fill' };
+    }
     if (!ff || (dec && dec.t_ns >= ff.t_ns)) return fd ? own() : null;
     // the fills side by side with it in the same rows, made since that decode: one frame
     let lo = ff.dst, hi = ff.dst + ff.bytes;
@@ -1703,13 +1730,13 @@ export class DisplayLab extends OsdLab {
     return sends;
   }
   // Opt-in assumptions in the VSC model's debug window: A15, A19, A20, A-VSCHIST-3, A-EVFLEVEL-1 (which acts on
-  // channel 1 alone), A-HILIGHT-1, A-HILIGHT-2, A-IMGLEVEL-1, A-IMGARGB-1, A-PEAK-1, A-OSDBLINK-1 and A-EVFFIELDS-1
-  // (channel 1 alone); on kinds 2 and 3 A-EVFLEVEL-2 and A-HILIGHT-3 in the bits of A-EVFLEVEL-1 and A-HILIGHT-2, on
-  // kind 2 A-PEAK-2 in A-PEAK-1's.
+  // channel 1 alone), A-HILIGHT-1, A-HILIGHT-2, A-IMGLEVEL-1, A-IMGARGB-1, A-IMGARGB-2 (kinds 2 and 3 too), A-PEAK-1,
+  // A-OSDBLINK-1 and A-EVFFIELDS-1 (channel 1 alone); on kinds 2 and 3 A-EVFLEVEL-2 and A-HILIGHT-3 in the bits of A-EVFLEVEL-1 and A-HILIGHT-2, on
+  // kind 2 A-PEAK-2 in A-PEAK-1's and A-AFPLANE-2 in A19's.
   assume(name, on, channels = [1, 2]) {
     const bit = { A15: 1, A19: A19_BIT, A20: A20_BIT, 'A-VSCHIST-3': A_VSCHIST3_BIT, 'A-EVFLEVEL-1': A_EVFLEVEL_BIT, 'A-EVFLEVEL-2': A_EVFLEVEL_BIT,
       'A-HILIGHT-1': A_HILIGHT_OFF_BIT, 'A-HILIGHT-2': A_HILIGHT_ON_BIT, 'A-IMGLEVEL-1': A_IMGLEVEL_BIT, 'A-HILIGHT-3': A_HILIGHT_ON_BIT,
-      'A-IMGARGB-1': A_IMGARGB_BIT, 'A-EVFFIELDS-1': A_FIELDS_BIT, 'A-PEAK-1': A_PEAK_BIT, 'A-PEAK-2': A_PEAK_BIT, 'A-OSDBLINK-1': A_OSDBLINK_BIT }[name];
+      'A-IMGARGB-1': A_IMGARGB_BIT, 'A-IMGARGB-2': A_IMGSCALE_BIT, 'A-EVFFIELDS-1': A_FIELDS_BIT, 'A-PEAK-1': A_PEAK_BIT, 'A-PEAK-2': A_PEAK_BIT, 'A-AFPLANE-2': A19_BIT, 'A-OSDBLINK-1': A_OSDBLINK_BIT }[name];
     if (bit === undefined) throw new ValueError(`unknown opt-in assumption ${name}`);
     for (const c of channels) {
       if (bit > 0xFF) this.vsc.set_assume2(c, (this.vsc.assumed2(c) & ~(bit >>> 8)) | (on ? bit >>> 8 : 0));
@@ -1727,7 +1754,7 @@ export class DisplayLab extends OsdLab {
     for (let p = 0; p < 3; p++) {
       const name = PLANES[p];
       if (!((header.drawn >>> p) & 1)) continue;
-      if (p === 2 && (header.assumed & A19_BIT)) continue;             // A19: the face/AF frame plane reads its own buffer
+      if (p === 2 && (header.assumed & A19_BIT)) continue;             // A19, A-AFPLANE-2: the face/AF frame plane reads its own buffer
       // IMG2 or IMG3 latched with RSZ1 bits 0 and 4 clear: one source pixel per output pixel, so no second tap and no
       // edge question for A6 (no attach records these planes: under camapp 3 DISPLAY cmd 5 shows the through image's
       // bank as IMG2 behind the menu, docs/hle-gaps/4.2.md 4.2.4). IMG1 keeps its attach rule (its 1:1 on channel 2 rests
@@ -1738,6 +1765,7 @@ export class DisplayLab extends OsdLab {
       // the lab's own kind-3 IMG1 attach (S-K3IMG) has no firmware fit to check
       if (K3 && p === 0 && this.img_attach.get(c)?.path === 'K3') continue;
       if (p > 0 && this.unscaled(c, p)) continue;
+      if (p === 1 && (header.assumed & A_IMGSCALE_BIT)) continue;      // A-IMGARGB-2: its own rule for a tap past the edge
       const regs = name === 'IMG1' ? this.img_steps(c, true) : null;
       let fit = name === 'IMG1' ? (this.decoded_fit(c, regs) ?? this.img_attach.get(c) ?? null) : null;
       const source = fit && (fit.path === 'TH' ? this._th_source(fit) : fit.src);

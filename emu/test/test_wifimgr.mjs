@@ -15,7 +15,7 @@
 //                 name and the password the manager gave the A53's Wi-Fi daemon (S-A53AP); it stays over a heartbeat;
 //                 MENU ends the access point and the A53; a second visit does the same, and the lever's off from the page
 //   setupControl  control: with no wlan0 (OPEN's 19) the last page never comes, and the A53 stops
-//   permitControl control: without A-WIFIPERMIT no Bluetooth start reaches the A53's daemon
+//   permitControl control: without A-WIFIPERMIT the A53 starts and no Bluetooth start reaches its daemon
 //   nativeRefused the option under control camapp 1, where S-TRAACK answers the transactions: refused at the start
 //   node emu/test/test_wifimgr.mjs   (OM_EMU_MODEL=E146 or E147 for those; exit 1 on a failure)
 import path from 'node:path';
@@ -84,7 +84,7 @@ export async function wifimgrUnits() {
   const other = [ask(1, cfg(1, 1)), ask(2), ask(3), ask(1, cfg(2, 0)), ask(3), ask(3), ask(6), ask(0x66)], none2 = new AccessPoint();
   none2.mutant = 'no-wlan'; none2.command(1, cfg(2, 1));
   ok(JSON.stringify([first, other, none2.command(2, none).result, none2.open]) === JSON.stringify([['refused', 'refused', 0, 'refused', 'refused', 1, 0, [0, 6], 0, 0, [0, 4], 'refused', 0, 0], [0, 0, 'refused', 0, 0, 'refused', 'refused', 'refused'], 19, false])
-    && ap.config.ssid === 'NET' && ap.config.pass === '12345678' && said.includes('the access point "NET", channel 1: nothing is sent, nobody joins'), `S-A53AP: ${JSON.stringify([first, other, ap.config, said])}`);
+    && ap.config.ssid === 'NET' && ap.config.pass === '12345678' && said.includes('the access point "NET", channel 1: nothing is sent, and no phone can join it'), `S-A53AP: ${JSON.stringify([first, other, ap.config, said])}`);
   return r;
 }
 
@@ -222,7 +222,8 @@ export async function permitControl() {
   const { MODEL, ok, r } = await tester(), S = await open(`${MODEL}-permit`, { mutant: 'no-wifipermit' });
   try {
     const x = S.run(...PAIR, 'wait:7000');
-    ok(S.w.permits === 0 && !x.wifi.some((t) => /^A53 from: port 28/.test(t)), `control: without A-WIFIPERMIT no Bluetooth start reaches blebridge (${short(x.rec)}; ${JSON.stringify(x.wifi)})`);
+    // (the A53 starts and answers on ports 27 and 26 as in pairNative; the Bluetooth start, port 28, is all that is missing)
+    ok(x.rec.ok && /^H-WIFISTART: /.test(x.wifi[0]) && is(x.wifi.slice(1), START.slice(0, 3)) && S.w.node.starts === 1, `control: without A-WIFIPERMIT the A53 starts and no Bluetooth start reaches blebridge (${short(x.rec)}; starts ${S.w.node.starts}; ${JSON.stringify(x.wifi)})`);
   } finally { S.s.close(); }
   return r;
 }

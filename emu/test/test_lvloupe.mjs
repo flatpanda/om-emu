@@ -132,8 +132,9 @@ export async function lvLoupeUnits() {
 }
 
 // one Player session through the steps, the composed picture after each as [w, h, the pixels' R, G, B, 0], and
-// after a shot the frame its rec view holds and its file: {step, capture, file}
-async function run(mutant, steps, options = {}) {
+// after a shot the frame its rec view holds and its file: {step, capture, file}. Every step composes its frame; the
+// picture is kept (2 MB) where keep(the step's index) says so, null elsewhere
+async function run(mutant, steps, { keep = () => true, ...options } = {}) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
@@ -148,8 +149,10 @@ async function run(mutant, steps, options = {}) {
   try {
     pl.open_session();
     const s = pl.session, lab = s.lab;
-    const picture = () => {
-      const [w, h, raw] = s.frame('boundary', true), words = new Uint32Array(raw.buffer, raw.byteOffset, w * h), px = new Uint8Array(4 * w * h), seen = new Map();
+    const picture = (kept) => {
+      const [w, h, raw] = s.frame('boundary', true);
+      if (!kept) return null;
+      const words = new Uint32Array(raw.buffer, raw.byteOffset, w * h), px = new Uint8Array(4 * w * h), seen = new Map();
       for (let i = 0; i < words.length; i++) {
         const c = words[i] & 0xFFFFFF;
         if (!seen.has(c)) seen.set(c, ycc_to_rgb(c));
@@ -170,7 +173,7 @@ async function run(mutant, steps, options = {}) {
     for (const t of steps) {
       const [k, v] = t.split(':');
       (act[k] ?? (() => key(k)))(v);
-      r.steps.push({ name: t, picture: picture(), window: s.lv_window(), tele: s.lv_tele && [s.lv_tele.on, s.lv_tele.ratio], area: words(), geometry: s.lv?.geometry, device: s.device, hdmi: s.hdmi_view?.sent ?? null, state: lab.sim.u32(magnifyFns(lab.image).state) >>> 0 });
+      r.steps.push({ name: t, picture: picture(keep(r.steps.length)), window: s.lv_window(), tele: s.lv_tele && [s.lv_tele.on, s.lv_tele.ratio], area: words(), geometry: s.lv?.geometry, device: s.device, hdmi: s.hdmi_view?.sent ?? null, state: lab.sim.u32(magnifyFns(lab.image).state) >>> 0 });
     }
     r.used = pl.stand_ins_in_use();
   } catch (e) { r.error = e.stack.slice(0, 900); }
@@ -257,18 +260,25 @@ export async function edgeSession() {
   if (!LOUPE[MODEL]) return { checks: 1, bad: [`${MODEL}: run with OM_EMU_MODEL=E143, E146 or E147`] };
   const [set, button] = LOUPE[MODEL], corner = [...Array(26).fill('right'), ...Array(14).fill('down')];
   const steps = ['wait:1500', 'scene:chart', set, 's1', button, button, 'dial:1', ...corner, 'dial:-1', 'dial:-3', 'ok', ...[2, 3, 4].flatMap((a) => [`set:${ASPECT}=${a}`, button, button, 'dial:-3', ...corner, 'ok'])];
-  const r = await run(undefined, steps);
+  const at14 = 6 + corner.length, end = (k) => at14 + 4 + k * (corner.length + 5) + corner.length + 3;     // (each aspect's last arrow)
+  const corners = [[at14, '4:3'], [at14 + 1, '4:3'], [at14 + 2, '4:3'], [end(0), '3:2'], [end(1), '16:9'], [end(2), '1:1']];
+  const r = await run(undefined, steps, { keep: (i) => corners.some(([k]) => k === i) });
   ok(!r.error && r.steps.length === steps.length, `${MODEL}: every step runs: ${r.error}`);
   if (r.error) return { checks, bad };
-  const at14 = 6 + corner.length, end = (k) => at14 + 4 + k * (corner.length + 5) + corner.length + 3;     // (each aspect's last arrow)
-  for (const [i, aspect] of [[at14, '4:3'], [at14 + 1, '4:3'], [at14 + 2, '4:3'], [end(0), '3:2'], [end(1), '16:9'], [end(2), '1:1']]) {
+  for (const [i, aspect] of corners) {
     const { area: [x, y, rate], window: v, picture: [w, h, px], geometry: g } = r.steps[i], half = v ? g.src.map((n, k) => v.part * n / g.frame[k] / 2) : [], want = LIMITS[aspect][rate], what = `${MODEL}, ${aspect}, the corner at ${rate / 100}x`;
     ok(J([x, y]) === J(want), `${what}: the area's middle ${x}, ${y}, want ${want}`);
     const off = v ? v.at.map((c, k) => Math.abs(c - 0.5 - [x, y][k] / 200)) : [1, 1], over = v ? [x, y].map((c, k) => Math.max(0, 0.5 + c / 200 + half[k] - 1)) : [0, 0];
     ok(v && v.at.every((c, k) => c - half[k] > -1e-9 && c + half[k] < 1 + 1e-9) && off.every((d, k) => Math.abs(d - over[k]) < 1e-9), `${what}: the window ${J(v)} is in the frame, off the area's middle by ${off}, want ${over}`);
-    // the chart's squares reach the picture's lower edge: the last rows are not one row again and again
-    const row = (n) => { let sum = 0; for (let k = 0; k < w; k += 7) sum += px[4 * (n * w + k) + 1]; return sum; };
-    if (i === at14 + 2) ok(new Set(Array.from({ length: 30 }, (_, k) => row(h - 1 - k))).size > 3, `${what}: the picture's last rows differ`);
+    // the scene's grain reaches the picture's lower right corner: none of the last 60 rows and columns repeats its
+    // neighbour
+    const p = new Uint32Array(px.buffer, px.byteOffset, w * h), twice = (n, m, at) => {
+      const out = [];
+      for (let k = n - 1; k >= n - 60; k--) { let j = 0; while (j < m && p[at(k, j)] === p[at(k - 1, j)]) j++; if (j === m) out.push(k); }
+      return out;
+    };
+    const rows = twice(h, w, (y, x) => y * w + x), columns = twice(w, h, (x, y) => y * w + x);
+    ok(!rows.length && !columns.length, `${what}: no row or column twice: rows ${J(rows)}, columns ${J(columns)} are their neighbours'`);
   }
   return { checks, bad };
 }
@@ -295,10 +305,11 @@ export async function aspectSession() {
   };
   const loupe = (a) => [`set:${ASPECT}=${a}`, button, button, 'dial:-1', 'ok', 'wait:300'], on = [1, 2, 3, 4].flatMap(loupe);
   const steps = ['wait:1500', 'scene:chart', set, 's1', ...on, 'lv', 'wait:1200', 's1', ...on, 'lv', 'wait:1200', 's1', 'plug', ...on];
-  const r = await run(undefined, steps, { hdmi: 'on' });
+  const first = [4, 4 + on.length + 3, 4 + 2 * (on.length + 3) + 1];
+  // (of each aspect ratio's six steps the pictures of the fourth, magnified, and the last are read)
+  const r = await run(undefined, steps, { hdmi: 'on', keep: (i) => first.some((i0) => i >= i0 && i < i0 + on.length && [3, 5].includes((i - i0) % 6)) });
   ok(!r.error && r.steps.length === steps.length, `${MODEL}: every step runs: ${r.error}`);
   if (r.error) return { checks, bad, notes };
-  const first = [4, 4 + on.length + 3, 4 + 2 * (on.length + 3) + 1];
   // (an aspect ratio set while the histogram runs waits for the application's next view, test_lvarea.mjs: the plain
   // rectangle is looked at after magnify. The rate is kept: 10x, then 7x at the first aspect ratio and what the dial makes of it at the next ones)
   const rate = (st) => Math.round(100 / st.window.part) / 100;
@@ -485,6 +496,7 @@ export async function teleSession() {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
+  (await import('./testrun.mjs')).partNamed(process.argv.slice(2), ['--units', '--rules', '--session', '--magnify', '--edge', '--aspect', '--stand-in', '--tele']);
   const argv = process.argv.slice(2), want = (x) => argv.length === 0 || argv.includes(x) || (x !== '--units' && argv.includes('--session'));
   const byHand = ['--rules', '--stand-in'];         // not in --session, nor without an argument
   let n = 0;

@@ -1,5 +1,5 @@
-// The movie recorder's commands from TAKE natively (--mvr native, off by default; docs/hle-gaps/4.3.md 4.3.90,
-// 4.3.112).
+// The movie recorder's commands from TAKE natively (--mvr native and --mvr avm, off by default; docs/hle-gaps/4.3.md
+// 4.3.90, 4.3.112, 4.3.115).
 //
 // TAKE's through start sends MOV_COMMAND 1 to MVR_MAIN on CPU 2, its through stop 2 and REC 16. By default S-TAKEREQ
 // (take.mjs) answers them and MVR_MAIN stays in its state 0. With this option MVR_MAIN takes them, in the states read
@@ -44,14 +44,17 @@
 //             it (FRAME_CODES), and on E146 and E147 the format TAKE_MOV makes of it (+718): with 0 there a recording
 //             refuses it (0x5043b0b4, X). The picture memories a begin takes (0x504378ce) are given back by 0x5045a188:
 //             at once for a frame not posted; for a movie's with note 49, for the image stages that would have used it;
-//             a still's is MVR's own business (0x504517d0 on CPU 2, X)
+//             a still's is MVR's own business (0x504517d0 on CPU 2, X). With --lv-frames on none of them is made: each
+//             frame of the through is TAKE_MOV's own (take.mjs S-THRSRC), begun and posted by it at 0x506e4453 and
+//             0x506e46f0, and the recording has all its frames, which MVR counts (docs/hle-gaps/4.2.md 4.2.23)
 // S-MVRIMG    MVR's stages on CPU 2 that the lab does not run: the three image stages (MVR_IMG_PRE, MVR_IMG_EXE and
 //             MVR_IMG_AFT), the still development and the task behind it. A post of MVR_MAIN's to one of their queues
 //             is taken off (0x5044ec1b) and answered after the step with its own token as the note, status 0; a still
 //             through gets note 1 {status 0, kind 1}. A frame begun while the recording byte is 3 goes on to MVR_MOVIE
-//             by the last stage's own function (0x5045d11f), without a picture. On E146 and E147 a stage, and not
-//             MVR_MAIN, sends MVR_MOVIE command 22, by a function of its own (facts-rec.mjs movieStart)
-// S-MVRAVM    the AV middleware, which the lab does not run. Every request of MVR's to it goes by 0x5045090f: init
+//             by the last stage's own function (0x5045d11f), without a picture; that and the free of its record run on
+//             CPU 2, as the stage does (Cpu2.finish_series). On E146 and E147 a stage, and not MVR_MAIN, sends MVR_MOVIE
+//             command 22, by a function of its own (facts-rec.mjs movieStart)
+// S-MVRAVM    the AV middleware, which --mvr native does not run. Every request of MVR's to it goes by 0x5045090f: init
 //             0x1001, run 0x1002, stop 0x1003, free 0x1004, a video frame 0x1005, a sound frame 0x1006 and the first
 //             frame's metadata 0x1008. It is not posted; after the step its queue gets {status 0, the token, the
 //             parameter}, the words the readers take: 0x50450aab compares the token and frees the parameter, the
@@ -61,14 +64,27 @@
 //             make nothing: the first one's flash read rings a doorbell that nothing serves in the lab (X), and the
 //             other two work on its picture
 //
-// Where it ends: nothing is encoded and the recorder makes no file, so the recording's file stays S-MOVFILE's
-// (camapp.mjs, by api_movie's start and stop). The recorder's own end of a file finds no name in its table
-// (0x5044afc1's +12808 is 0) and logs 0x39002607 (0x5045b5c4); who fills that table is not read.
+// Where --mvr native ends: nothing is encoded and the recorder makes no file, so the recording's file stays S-MOVFILE's
+// (camapp.mjs, by api_movie's start and stop).
+//
+// --mvr avm (docs/hle-gaps/4.3.md 4.3.115): the AV middleware's own tasks serve the requests instead of S-MVRAVM. They
+// run already for Play Movie (playmod.mjs H-MOVPSTART): AVM_COM2 takes the commands, AVM_V2 the video frames and AVM_A0
+// the sound's, and CPU 1's encoder driver and muxer make the file, which the firmware's file system writes to the
+// card. What the option adds:
+//   MVR_EXEC      the task that starts and ends the recording's sound (MVR_EXEC below), which no request 0x1006 comes
+//                 without; it waits for TAKE_MOV's call at a frame's exposure (expose)
+//   the frames    H-MVRFRAME's at the recording's rate, not three (film)
+//   S-VENC        the encoder unit's own work (src/dev/venc.mjs)
+// The recorder's file is then the recording's: no S-MOVFILE. The movie module's end of a file puts its name into the
+// recorder's table (0x5042e60f -> 0x5044b036: +8 on, 64 bytes each, their count at +12808), whose reader 0x5045b550
+// logs 0x39002607 when there is none.
 import { A } from '../fw/model.mjs';
 import { frameFormat, movieStart } from '../fw/facts-rec.mjs';
 import { ruleOf } from '../fw/rules.mjs';
-import { runtime } from './hle.mjs';
+import { ISR_CALLER, ISR_SP, runtime } from './hle.mjs';
+import { in_interrupt } from './kernel.mjs';
 import { FirmwareError } from './errors.mjs';
+import { Venc } from '../dev/venc.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 
 const MVR = {
@@ -97,11 +113,15 @@ const MVR = {
   // `mov 708,d0`, the place of those parameters in the record, behind the part 0x50460aa6 copies first (740 on E146 and
   // E147); the last image stage's post of a recorded frame to MVR_MOVIE (command 23); the free of the record
   part: A(0x50460AB5), encode: A(0x5045D11F), free: A(0x5000300E),
+  exposed: A(0x5042E1B3),        // TAKE_MOV's call at a frame's exposure (0x506e4868): d0 the frame's number
   // after AVM's init: the picture 597 of the resources loaded, decoded (640 x 480) and made small (160 x 120)
   load: A(0x5044B771), decode: A(0x5044B7D2), scale: A(0x5044B941),
   avm: A(0x5045090F),            // MVR's request to the AV middleware: a0 -> {reply queue, token, command, parameter}
 };
-const KIND_MOVIE = 3, KIND_STILL = 1, STATE_THROUGH = 2, NOTE_FRAME = 49;
+// the setting 7793 as TAKE_FUNC keeps it: 3 at the dial's Movie, 10 from the start of a recording at the size code 9
+// (X). TAKE_MOV's own test has every kind but 1 a movie's where the frame's settings say so (0x506dc039, D); others are not
+// seen here
+const KIND_MOVIE = 3, KIND_MOVIE9 = 10, KIND_STILL = 1, STATE_THROUGH = 2, NOTE_FRAME = 49;
 // a recording's commands of TAKE's: what follows each. TAKE sends 17 before MVR_MAIN has taken 26 off its queue (X), so
 // its state does not tell
 const RECORD_NEXT = { 16: 26, 26: 17, 17: 23 };
@@ -112,9 +132,16 @@ const WORDS = 18;
 // frame whose code is not one of its size's, 2 or 3 at 3 and 6, 8 or 10 at 8, 9 or 11 at 9 (D). The lower one is
 // assumed: on the camera TAKE_MOV copies it from the front end's frame (0x506db8d7), which the lab does not make
 const RECORD_CODE = 4, PART_SIZE = 17, FRAME_CODES = { 3: 2, 6: 2, 8: 8, 9: 9 };
+// (recordable)
+const SIZE_NO_END = 3, RATE_MAX = 60;
 // in the parameters: the recording byte at the begin, and the byte of a frame that is not recorded (0x5045d699)
-const PART_RECORDING = 11, PART_SKIP = 21, RECORDING = 3;
+const PART_RECORDING = 11, PART_SKIP = 21, RECORDING = 3, FEED_MAX = 4;
 const RECORD = 1024, PART = 128, RECORD_COUNT = 10, RECORD_RATE = 24, RATE = 60, LIMIT = 5000000, FRAMES_MAX = 16;
+
+// --mvr avm: the task that starts the recording's sound, as H-CPU2TASKS starts the others (its start site is in
+// USTART2's stage, before MVR_MAIN's: cpu2.mjs CPU2_STARTS)
+export const MVR_EXEC = [A(0x60043612), A(0x501E9341), A(0x5045AA03), 'MVR_EXEC', null];
+const INIT = 0x1001;             // MVR's first request to AVM in a recording
 
 export class MvRec {
   constructor(cpu2) {
@@ -133,10 +160,17 @@ export class MvRec {
     this.slots = this.imm32(MVR.taken, 0xA8) - 1; this.setup = this.imm32(MVR.setup, 0xDD);
     this.format = ruleOf(this.lab.image, 'frameFormat', () => frameFormat(this.lab.image));   // (null on E143)
     this.start = ruleOf(this.lab.image, 'movieStart', () => movieStart(this.lab.image));      // (null on E143)
+    this.films = this.s.opts.mvr === 'avm';    // AVM's own tasks encode and write the file
+    this.asked = new Map();                    // --mvr avm: MVR's requests to AVM, command -> how many
+    this.inits = [];                           // and the lab times of its inits, the newest one
+    this.sent = 0;                             // the frames of the running recording so far
     this.main = null; this.movie = null;       // the two contexts, from their handlers' d0
     this.kind = null;                          // the kind of the last frame begun
+    this.tc = null;                            // the raw time code of the recording's first frame, {first}
+    this.declined = false;                     // the last command 16 was S-TAKEREQ's: MVR does not record that one
     this.log = [];                             // [lab ns, what], the last ones (PlaySession.trim)
     this.frames = 0; this.notes = 0; this.requests = 0; this.encoded = 0; this.thumbs = 0;
+    this.movie_asked = 0;                      // the movie frames S-THRSRC asked movie_frame for
     cpu2.add_stops([
       [runtime(MVR.post), 'S-MVRIMG', (api) => this.post(api)],
       [runtime(MVR.through), 'MVR_MAIN command 1', (api) => {
@@ -145,7 +179,8 @@ export class MvRec {
       }],
       [runtime(MVR.turned), 'MVR_MAIN state 14', () => { this.picture(true); return 'step'; }],
       [runtime(MVR.prepare), 'MVR_MOVIE command 21', (api) => {
-        this.movie = api.R[0] >>> 0; this.note('MVR_MOVIE takes command 21'); this.picture(true);
+        this.movie = api.R[0] >>> 0; this.tc = null; this.note('MVR_MOVIE takes command 21');
+        this.take.thr_on_time(); this.picture(true);
         return 'step';
       }],
       [runtime(MVR.recording), 'MVR_MAIN note 2', (api) => {
@@ -162,13 +197,17 @@ export class MvRec {
         return this.c2.finish(api);
       }]),
       [runtime(MVR.avm), 'S-MVRAVM', (api) => {
-        this.avm([0, 4, 8, 12].map((k) => api.u32((api.R[4] >>> 0) + k) >>> 0));
-        api.R[0] = 0;
+        const w = [0, 4, 8, 12].map((k) => api.u32((api.R[4] >>> 0) + k) >>> 0);
+        if (this.films) { this.request(w); return 'step'; }
+        this.avm(w); api.R[0] = 0;
         return this.c2.finish(api);
       }]]);
     this.lab.hook(MVR.avm, (h, r) => {
-      this.avm([0, 4, 8, 12].map((k) => this.lab.sim.u32((r.a0 >>> 0) + k) >>> 0)); h.finish(r, { d0: 0 });
+      const w = [0, 4, 8, 12].map((k) => this.lab.sim.u32((r.a0 >>> 0) + k) >>> 0);
+      if (this.films) { this.request(w); this.lab.passthrough(r); return; }
+      this.avm(w); h.finish(r, { d0: 0 });
     }, 'S-MVRAVM (CPU 0)');
+    if (this.films) this.lab.sim.m.devices.vdec.encoder = this.encoder = new Venc(this.lab.sim.m.devices.vdec);
   }
   u16(a) { const b = this.lab.sim.read(a, 2); return b[0] | b[1] << 8; }
   imm8(at) {
@@ -193,20 +232,27 @@ export class MvRec {
   note(what) { this.log.push([this.lab.lab_time(), what]); }
   main_state() { return this.main === null ? 0 : this.u16(this.main); }
   movie_state() { return this.movie === null ? 0 : this.u16(this.movie); }
-  // the kind TAKE's through has now, or null for one not read
+  // the kind TAKE's through has now, a movie's as KIND_MOVIE, or null for one not read
   through_kind() {
     const k = this.lab.sim.read(MVR.kind, 1)[0];
-    return k === KIND_MOVIE || k === KIND_STILL ? k : null;
+    return k === KIND_MOVIE9 ? KIND_MOVIE : k === KIND_MOVIE || k === KIND_STILL ? k : null;
   }
+  through_movie() { return this.through_kind() === KIND_MOVIE; }
   // the last command of TAKE's that went to MVR_MAIN, but for the picture's words, which change no state
   last_command() {
-    const q = this.take.requests.findLast((r) => r.queue === this.queues.commands && r.command !== null
-      && r.command !== WORDS);
+    const q = [...(this.take.last_sent.get(this.queues.commands)?.values() ?? [])].findLast((r) => r.command !== WORDS);
     return q && q.answer.startsWith('native') ? q.command : null;
   }
-  // whether MVR_MAIN takes this command of TAKE's itself. A synchronous request asks twice (take.mjs cpu2_sync)
+  // whether MVR_MAIN takes this command of TAKE's itself. A synchronous request asks twice (take.mjs cpu2_sync). It
+  // takes 16 in the movie's standby alone: a REC at P (E147's switch at stills) comes while it is in the stills' state,
+  // and that recording is not MVR's (16 comes before S-MOVFRAMES' start of the recording, X, the three bodies)
   takes(q, command) {
     if (q !== this.queues.commands) return false;
+    const own = this.takes_command(command);
+    if (command === 16) this.declined = !own;
+    return own;
+  }
+  takes_command(command) {
     if (command === WORDS) return true;
     const st = this.main_state(), last = this.last_command(), next = RECORD_NEXT[last];
     if (next !== undefined) {
@@ -236,6 +282,7 @@ export class MvRec {
   release(record) { this.lab.call(MVR.release, { a0: record }, null, [0xA0, 12], LIMIT); }
   // H-MVRFRAME: one frame of the through, begun; `posted`, or its picture memories given back
   picture(posted) {
+    if (this.take.thr_frames) { this.kind = this.through_kind() ?? this.kind; return; }
     const kind = this.kind = this.through_kind() ?? this.kind, movie = kind === KIND_MOVIE ? 1 : 0;
     const run = (fn, regs, frame) => this.lab.call(fn, regs, null, frame, LIMIT);
     this.later(`H-MVRFRAME: a frame of the kind ${kind}`, () => {
@@ -243,12 +290,17 @@ export class MvRec {
         const rec = new Uint8Array(RECORD);
         rec[RECORD_COUNT] = 1; rec[RECORD_RATE] = RATE; rec[this.movie_at] = movie;
         const a0 = this.lab.alloc(rec, 4);
-        run(MVR.begin, { a0, d0: 0 }, [0xF0, 60]);
+        // in an interrupt's context, as TAKE_MOV's callback runs: the begin sets MVR's flag, CPU 2's, by the call that
+        // sends it to another CPU only from an interrupt, and logs an error for each frame from a task (X; docs 4.2.18)
+        in_interrupt(this.lab.lt, () => this.lab.call(MVR.begin, { a0, d0: 0 }, null, [0xF0, 60], LIMIT, null,
+          [ISR_CALLER, ISR_SP]));
         const skipped = this.lab.sim.read(a0 + this.skipped_at, 1)[0];
         this.frames += 1; this.note(`a frame of the kind ${kind} begun${skipped ? ', left out' : ''}`);
         if (posted && !skipped) {
           if (movie) this.frame_code(a0);
-          run(MVR.frame, { a0 }, [0, 4]); this.note('posted'); return;
+          run(MVR.frame, { a0 }, [0, 4]); this.note('posted');
+          if (this.films) this.expose(this.lab.sim.u32(a0));
+          return;
         }
         this.release(a0);
         const [put, got] = this.lab.sim.read(this.slots, 2);
@@ -258,6 +310,41 @@ export class MvRec {
       }
     });
   }
+  // --mvr avm: the movie module told of a frame's exposure, by its number, as TAKE_MOV tells it: at a recording's first
+  // one it has MVR_EXEC start the sound (0x5045c1ce, 0x5045c1ee on CPU 2, 0x5045aaac)
+  expose(id) { this.lab.call(MVR.exposed, { d0: id }, null, null, LIMIT); }
+  // what S-THRSRC's record says of a movie frame (A-THRSRC-3), or null at a still's kind: its code, its rate, its
+  // length in lab time and its settings, which TAKE_MOV copies into MVR's record (+89 the movie flag; +75, +76 and
+  // +91 as it takes them for a frame without settings)
+  movie_frame() {
+    if (this.through_kind() !== KIND_MOVIE) return null;
+    const { mode, code, rec, fps } = this.s.camapp.movie_speed(), size = this.s.camapp.movie_size(mode);
+    const S = new Uint8Array(176);
+    this.movie_asked += 1;
+    this.recordable(size);
+    S[89] = 1; S[91] = 254; S[75] = S[76] = 6;
+    return {
+      code: this.size_code(size), rate: rec || (code === 23 ? 24 : code), frame_ns: 1e9 / fps, size,
+      settings: this.lab.alloc(S, 4),
+    };
+  }
+  // a recording that MVR does not end is refused at its first frame (X, the three bodies; docs/hle-gaps/4.2.md 4.2.23).
+  // At the size code 3 AVM is asked for no frame, and after TAKE's command 17 MVR_MAIN stays in its state 20 (10 on
+  // E146 and E147). Above 60 frames a second MVR_MOVIE, at the stop, starts the image library's pipeline block,
+  // which CPU 2 does not have in the lab: its first write there is a fault
+  recordable(size) {
+    if (this.main_state() <= this.standby) return;
+    const { mode, rec } = this.s.camapp.movie_speed(), no = (what) => {
+      throw new FirmwareError(`S-MVRIMG: a recording ${what} (mode ${mode}): not modelled; it is without --mvr native`);
+    };
+    if (size === SIZE_NO_END) no(`at the size code ${size} does not end in MVR_MAIN`);
+    if (rec > RATE_MAX) no(`of ${rec} frames a second ends with a picture of the image library's on CPU 2`);
+  }
+  size_code(size) {
+    const code = FRAME_CODES[size];
+    if (code !== undefined) return code;
+    throw new FirmwareError(`--mvr native: a movie frame of the size code ${size}: no frame code read for it`);
+  }
   // the front end's code of a movie frame at a0, and on E146 and E147 the format TAKE_MOV works out of it by the movie
   // module's own function (the other words it takes are 0 in this record)
   frame_code(a0) {
@@ -265,6 +352,7 @@ export class MvRec {
     if (code === undefined) {
       throw new FirmwareError(`H-MVRFRAME: a movie frame of the size code ${size}: no frame code read for it`);
     }
+    this.recordable(size);
     this.lab.sim.write(a0 + RECORD_CODE, new Uint8Array([code, 0, 0, 0]));
     if (!this.format) return;
     const ask = new Uint8Array(16);
@@ -282,27 +370,53 @@ export class MvRec {
         + 'not on MVR_MAIN\'s');
     }
     this.note(`command ${command} to ${to}, token ${token}`);
-    this.later(`S-MVRIMG: note ${token} (${to}, command ${command})`, () => {
-      if (token === NOTE_FRAME) this.image(record);
-      this.answer(token, 0);
-    });
+    this.later(`S-MVRIMG: note ${token} (${to}, command ${command})`, () => this.answer(token, 0));
+    if (token === NOTE_FRAME) return this.c2.finish_series(api, this.image(record));
     api.R[0] = 0;
     return this.c2.finish(api);
   }
-  // the last image stage's end of a frame (0x5045d699): on E146 and E147 the first one after REC has the stage start
-  // the encoder (facts-rec.mjs movieStart); a recorded one goes to MVR_MOVIE; the picture memories and the record are
-  // given back
+  // the last image stage's end of a frame (0x5045d699), the calls of it: on E146 and E147 the first one after REC has
+  // the stage start the encoder (facts-rec.mjs movieStart); a recorded one goes to MVR_MOVIE; the picture memories and
+  // the record are given back. On CPU 2, as there: the record is MVR_MAIN's copy (0x50460b82) and the message to
+  // MVR_MOVIE, which that task frees (0x50469046), another block of the malloc of the core that runs it (0x5000319c and
+  // 0x50003466 pick its bank by the core's number). Freed on CPU 0 a record stays taken, and after some 25 frames CPU 2's
+  // 32 blocks are gone (X)
   image(record) {
-    const part = record + this.part_at, byte = (k) => this.lab.sim.read(part + k, 1)[0];
+    const part = record + this.part_at, byte = (k) => this.lab.sim.read(part + k, 1)[0], calls = [];
+    const add = (fn, frame = this.lab.frame(fn)) => calls.push([runtime(fn), frame, record]);
     if (this.start && this.lab.sim.read(record + this.start.flag, 1)[0] === 1) {
-      this.lab.call(this.start.send, { a0: record }, null, null, LIMIT); this.note('the encoder\'s start to MVR_MOVIE');
+      add(this.start.send); this.note('the encoder\'s start to MVR_MOVIE');
     }
     if (byte(PART_RECORDING) === RECORDING && byte(PART_SKIP) === 0) {
-      this.lab.call(MVR.encode, { a0: record }, null, null, LIMIT);
-      this.encoded += 1; this.note('a recorded frame to MVR_MOVIE');
+      this.tc ??= this.s.camapp.movtc_first();                                       // (0x50449c38 reads it, then counts)
+      add(MVR.encode); this.encoded += 1; this.note('a recorded frame to MVR_MOVIE');
     }
-    this.release(record);
-    this.lab.call(MVR.free, { a0: record }, null, [0, 4], LIMIT);
+    add(MVR.release, [0xA0, 12]); add(MVR.free, [0, 4]);
+    return calls;
+  }
+  // --mvr avm: a request that goes to AVM's own queues
+  request([, token, command]) {
+    if (!this.s.camapp.play_native?.movie) throw new FirmwareError('--mvr avm: AVM\'s tasks do not run (H-MOVPSTART)');
+    this.asked.set(command, (this.asked.get(command) ?? 0) + 1);
+    if (command === INIT) this.inits = [this.lab.lab_time()];
+    this.note(`AVM command 0x${command.toString(16)}, token ${token}, to AVM`);
+  }
+  // whether AVM has made the file of a recording that started at the lab time t0 (camapp.mjs movfile_run)
+  filmed(t0) { return this.films && this.inits.some((t) => t >= t0); }
+  // --mvr avm: the recording's frames at its own rate, from the time both contexts record until api_movie's stop: those
+  // that are due since the last tick (camapp.mjs tick), all of them: a slice of an idle session can take the time of
+  // eight. They come FEED_MAX at a time with the answers run in between, as a begun frame's picture memories come back
+  // with its note 49 (image), and a frame begun with none left is left out (X, from six on). Those due since the last
+  // tick before the stop are not made; MVR_ENC fills the last group of pictures
+  film(m) {
+    if (!this.films || !m || m.stopped !== null) { this.sent = 0; return; }
+    if (this.main_state() !== this.standby + 2) return;
+    const due = Math.floor((this.lab.lab_time() - m.t0) / 1e9 * m.fps);
+    if (!this.sent) this.sent = due - 1;
+    while (this.sent < due && m.stopped === null) {
+      for (const to = Math.min(due, this.sent + FEED_MAX); this.sent < to; this.sent++) this.picture(true);
+      if (this.sent < due) this.s.camapp.pump();
+    }
   }
   // S-MVRAVM: a request to the AV middleware, not posted; its answer after the step
   avm([reply, token, command, parameter]) {
@@ -317,6 +431,7 @@ export class MvRec {
   }
   status() {
     return { main: this.main_state(), movie: this.movie_state(), kind: this.kind, frames: this.frames,
-      notes: this.notes, encoded: this.encoded, requests: this.requests, thumbs: this.thumbs };
+      notes: this.notes, encoded: this.encoded, requests: this.requests, thumbs: this.thumbs,
+      ...(this.films && { asked: Object.fromEntries(this.asked), encoder: this.encoder.status() }) };
   }
 }

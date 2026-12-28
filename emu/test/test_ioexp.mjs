@@ -235,15 +235,16 @@ export async function ioexpSession() {
       const n0 = s.ioexp.taken.length;
       s.ioexp.take_log();                            // (the bring-up's: UI_IN's key read, 4.7.27, and the PBH's writes)
       const chip = s.ioexp_task?.chip ?? null;
+      ok((chip !== null) === (task === 'auto'), `${tag}: PER_IOEXP's chip is ${chip ? 'there' : 'missing'}`);
       if (chip) chip.log = [];
       let stop = null;
       try { s.switch_input('mode_dial', movie); s.camapp.pump(); idle(2000); } catch (e) { stop = e.message; }
       const body = s.ioexp.taken.slice(n0).filter((x) => x.expander === 'body');
       const log = s.ioexp.take_log().map(([, t]) => t).filter((t) => t.startsWith('body'));
       const running = () => { const rx = lab.sim.m.devices.audio.status().rx; return [stop === null && s.status().mode_dial === movie && rx?.starts === 1 && rx.running, JSON.stringify(rx)]; };
-      if (chip) {
+      if (task === 'auto') {
         // pin 18: port 2's data register and its mask beside it, {the level 0, bit 2}, twice (4.7.44)
-        const writes = chip.log.filter(([o]) => o === 'write').map(([, g, v]) => `${g.toString(16)}=${v}`).join(' '), [on, rx] = running();
+        const writes = (chip?.log ?? []).filter(([o]) => o === 'write').map(([, g, v]) => `${g.toString(16)}=${v}`).join(' '), [on, rx] = running();
         ok(writes === 'c4=0 c5=4 c4=0 c5=4' && s.ioexp.taken.length === n0 && on, `${tag}: the dial's Movie writes pin 18 twice through PER_IOEXP (${writes}), no stand-in taking a request (${s.ioexp.taken.length - n0}), the RX recording (${rx}): ${stop?.slice(0, 300)}`);
       } else if (route) {
         ok(body.length === 2 && body.every((x) => x.cmd === 1 && /disasm 0x50056058/.test(x.from)) && log.length === 2 && log.every((t) => /pins 0x00040000, word \d+\) .*: no callback$/.test(t)) && s.ioexp.pending.length === 0,

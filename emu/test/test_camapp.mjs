@@ -10,7 +10,8 @@
 //                  and wrap around, PLAY returns;
 //                  REC with LLPSW pressed starts nothing; LLPSW released (from the start with the native lens: S-LENSMCU
 //                  in place of S-LENS) and the mode dial at 7, REC starts a recording
-//                  (the screen changes, and settles: the 'ISO Auto' and 'L0' items go) and REC again ends it, its time off S-CARD's movie time left;
+//                  (the screen changes and stays, but for the 'ISO Auto' and sensitivity items, which blink) and REC
+//                  again ends it, its time off S-CARD's movie time left;
 //                  --replay of the session log ends on the same frame;
 //                  control camapp 2 starts the HLS components as well (S-BOOTDONE, S-CPU3); OK opens the Super Control
 //                  Panel, MENU opens and closes the menu (S-SETSAVE), PLAY shows playback and returns, the menu stops the
@@ -40,9 +41,9 @@
 //                  the card's pictures (the play module's header getter finds the picture not loaded), right (which
 //                  fills the other bank) and left are taken, PLAY returns; then S1 makes the session's first take
 //                  request, S-TAKERDY's event finishes the take-ready (794, phase 103) and the through image's
-//                  histogram runs again with IMG1 on, left enabled by playback: its bins' read is not modelled and
-//                  stops the session (the furthest point, docs/hle-gaps/4.1.md 4.1.12; where it is modelled: S2's
-//                  take-picture request is not answered, phase 106, MENU not taken); control: S-MODACK's requests left
+//                  histogram runs again with IMG1 on, left enabled by playback, its bins counted (4.2.7); S2's
+//                  take-picture request is not answered, phase 106, MENU not taken (the furthest point,
+//                  docs/hle-gaps/4.1.md 4.1.12); control: S-MODACK's requests left
 //                  in PLAY_EXEC's queue, right's blocks the OXF main thread there; with --hdmi on the plug's two TRA 588
 //                  are the component's (no S-OUTDEV), the HDMI device opens and channel 0 composes its window with
 //                  the GUI's planes (A15), and the plug's cmd 15 waits as the menu's does; in both, the native lens's
@@ -100,6 +101,7 @@
 //   node emu/test/test_camapp.mjs
 import fs from 'node:fs';
 import path from 'node:path';
+import { partNamed } from './testrun.mjs';
 
 const J = path.resolve(new URL('..', import.meta.url).pathname);
 
@@ -194,21 +196,31 @@ export async function camappSession() {
       await pl.input({ type: 'token', token: 'WAIT:1000' });
       const [f4] = await pl.frame();
       await pl.key('rec', 'down'); await pl.key('rec', 'up');
+      const [f5a] = await pl.frame();
       await pl.input({ type: 'token', token: 'WAIT:1500' });
       s = await pl.status();
       const [f5] = await pl.frame();
-      ok(s.camapp?.recording_s >= 1.5 && sha(f5) !== sha(f4), `REC starts a recording, the screen changes: ${s.camapp?.recording_s} s`);
-      await pl.input({ type: 'token', token: 'WAIT:1000' });
-      const [f5b] = await pl.frame();
-      // the recording screen drops the 'ISO Auto' and 'L0' items: with S-LENS between 1.5 and 2.5 s after
-      // REC, with the native lens before 1.5 s (I: the frames). The REC mark's time stays 00:00 in the lab either way
-      // (X: master 93016b8's frames), so the change checked here is not the time.
-      ok(sha(f5b) !== sha(f4) && (native_lens || sha(f5b) !== sha(f5)), 'the recording screen settles (the ISO Auto and L0 items go)');
+      // the 'ISO Auto' and sensitivity ('L100') items at the bottom right blink, on and off for about 250 ms each,
+      // before REC, while it records and after it (X: frames 50 ms apart over 2, 4 and 2 s; why is not read, ?). So the
+      // screen is compared outside their box, and the box on its own. The REC mark's time stays 00:00 in the lab (X:
+      // master 93016b8's frames)
+      const split = (png) => {
+        const f = path.join(out, 'f.png'); fs.writeFileSync(f, png);
+        const [, , rows] = read_png(f), box = [], rest = [];
+        rows.forEach((r, y) => { if (y >= 553 && y < 595) { box.push(r.subarray(3 * 750, 3 * 890)); rest.push(r.subarray(0, 3 * 750), r.subarray(3 * 890)); } else rest.push(r); });
+        return { box: Buffer.concat(box), rest: Buffer.concat(rest) };
+      };
+      const [c4, c5a, c5] = [f4, f5a, f5].map(split);
+      ok(s.camapp?.recording_s >= 1.5 && !c5a.rest.equals(c4.rest), `REC starts a recording, the screen changes: ${s.camapp?.recording_s} s`);
+      const during = [];
+      for (const ms of [1000, 150, 150, 150]) { await pl.input({ type: 'token', token: `WAIT:${ms}` }); during.push(split((await pl.frame())[0])); }
+      ok([c5, ...during].every((c) => c.rest.equals(c5a.rest)), `the recording screen stays as its first frame, outside the two items: ${[c5, ...during].map((c) => c.rest.equals(c5a.rest))}`);
+      ok(during.some((c) => !c.box.equals(during[0].box)), 'the ISO Auto and sensitivity items blink while it records');
       await pl.key('rec', 'down'); await pl.key('rec', 'up');
       await pl.input({ type: 'token', token: 'WAIT:100' });
       s = await pl.status();
       const [f6] = await pl.frame();
-      ok(s.camapp?.recording_s === null && sha(f6) !== sha(f5), `REC again ends it: ${s.camapp?.recording_s}`);
+      ok(s.camapp?.recording_s === null && !split(f6).rest.equals(c5a.rest), `REC again ends it: ${s.camapp?.recording_s}`);
       ok(s.camapp?.card_used_s >= 1.5, `S-CARD: the recording comes off the movie time left (${s.camapp?.card_used_s} s used)`);
       [last] = await pl.frame();
     });
@@ -396,13 +408,10 @@ const GUI_MENU = '0x0b02', GUI_SHOOTING = '0x0108', GUI_NO_PICTURE = '0x0505';
 const THR_STATE = 0x60362B38, THR_RUNNING = 1, THR_NOT_RUNNING = 2;
 const HEADER_INFO_CODE = 0x518B62DC, HEADER_NOT_LOADED = 6152, PLAY_CAP_STATE = 0x62B0DC8C, PLAY_CAP_FAILED = 4;
 //   the furthest point (docs/hle-gaps/4.1.md 4.1.12): the sequence parts' phases 103 (the take-ready finished, 794) and
-//   106 (after S2, waiting for TAKE's answer to the take-picture request); the TFT channel's DMAEN (bit 5: IMG1) and
-//   the VSC model's refusal of a read of the histogram's bins (+0x4000) of a run whose source plane was on (its
-//   value 1, src/dev/vsc.mjs)
+//   106 (after S2, waiting for TAKE's answer to the take-picture request); the TFT channel's DMAEN (bit 5: IMG1)
 //   RIGHT_BANK: the live-view bank's third element, as the scene holds the first and PLAY's fill the second (X)
 const RIGHT_BANK = 0x9BB2E800, SEQ_PHASE = 0x60364A1C, PHASE_READY_FINISH = 103, PHASE_TAKE_PICTURE = 106;
 const TFT_DMAEN = 0x9BB90060, DMAEN_IMG1 = 0x20;
-const HIST_SOURCE_READ = /vsc ERROR HIST_UNMODELLED pc \S+ ch 2 off 0x4000 value 0x00000001 /;
 const PLAY_EXEC = 0x3F, API_SEND_RETURN = 0x503EBA07, OLYQEWR = 0x5002C151, OXF_MAIN_TASK = 57;
 const hx = (v) => (v === undefined || v === null ? String(v) : '0x' + (v >>> 0).toString(16));
 // LENS_EXEC and LENS_COMMAND, and the native lens's tasks that wait on them (LENS_MAIN 92, LENS_COMMAND 91); a data
@@ -544,21 +553,19 @@ export async function traRoutingSession() {
       // TAKE_EXEC, whose status S-TAKERDY follows with TAKE's event 0x04080032; Com_EvSenderManager builds 794 and the
       // sequence goes to phase 103 (until 2026-11-11 nothing finished the take-ready and it waited in phase 102).
       // The through image's histogram, which the menu's cmd 15 stopped, then runs again, and playback of the card's
-      // pictures has left IMG1 enabled on the TFT channel (DMAEN bit 5): DISPLAY cmd 16's read of the bins of a run
-      // whose source plane is on is not modelled (A-VSCHIST-2 covers a plane that is off), and the session stops
-      // there, in S1's step. Where that read is modelled the pass goes on as on a card without pictures
-      // (test_take_ready.mjs takeReadySession): S2 is the take-picture request, which S-TAKERDY does not answer, the
-      // sequence waits in phase 106 and MENU sets no GUI event
+      // pictures has left IMG1 enabled on the TFT channel (DMAEN bit 5): DISPLAY cmd 16 reads the bins of a run whose
+      // source plane is on, which the VSC model counts (docs/hle-gaps/4.2.md 4.2.7; it stopped the session in S1's step
+      // before). The pass goes on as on a card without pictures (test_take_ready.mjs takeReadySession): S2 is the
+      // take-picture request, which S-TAKERDY does not answer, the sequence waits in phase 106 and MENU sets no GUI
+      // event
       const img1 = (lab.sim.u32(TFT_DMAEN) & DMAEN_IMG1) !== 0;
       let stop = null;
       try { s.key('s1', 'down'); s.camapp.pump(); idle(600); } catch (e) { stop = e.message; }
       const phase = lab.sim.u32(SEQ_PHASE);
       ok(ca.module_queues.has(0x5A) && JSON.stringify(takeApi) === '[32]' && built794.length === 1 && ca.takerdy_events === 1 && phase === PHASE_READY_FINISH,
         `${tag}: the session's first take request (controls ${takeApi.map(hx)}) is this S1's, to S-MODACK's TAKE_EXEC (${ca.module_queues.has(0x5A)}); S-TAKERDY's event (${ca.takerdy_events}) brings 794 (${built794.length}) and phase ${phase}`);
-      if (stop !== null) {
-        ok(img1 && HIST_SOURCE_READ.test(stop) && ca.card_images() === 3,
-          `${tag}: with IMG1 left on by playback (${img1}) the histogram's bins read stops the session in S1's step: ${stop.slice(0, 300)}`);
-      } else {
+      ok(stop === null && img1, `${tag}: S1 after playback, IMG1 left on by it (${img1}), runs on with the histogram's bins counted: ${stop?.slice(0, 300) ?? 'no stop'}`);
+      if (stop === null) {
         s.key('s2', 'down'); s.camapp.pump(); idle(700);
         s.key('s2', 'up'); s.camapp.pump(); s.key('s1', 'up'); s.camapp.pump(); idle(2000);
         const [after, rec] = key('menu'), waits = lab.sim.u32(SEQ_PHASE);
@@ -1119,6 +1126,12 @@ export async function modeDialSession() {
   return { checks, bad };
 }
 
+// The bodies with the clamp-form plane, by name (bin/test.mjs runs this on each, test_facts.mjs pins the fact's
+// presence), and those of them whose plane has no AF upload (D, docs/model-survey.md finding 165): a fact or an upload
+// lost on a body fails here and does not choose an easier branch
+export const PLANE_BODIES = ['E144', 'E139', 'E134', 'E137', 'E142', 'E140', 'E133', 'E125', 'E130', 'E145', 'E129', 'E132'];
+export const NO_AF_UPLOAD = ['E145', 'E129', 'E132'];
+
 // The frame plane's AF mode per body (src/lab/camapp.mjs frameModeAf, S-TAKEFRAME; docs/model-survey.md finding 165).
 // E143's mask form keeps its AF bit 4. On a clamp-form body (fact frame_plane) the start's S-TAKEFRAME leaves the
 // plane's mode byte at 3, the number its AF upload tests; S1's S-AFOSD upload then gets past that test (the way on
@@ -1141,6 +1154,7 @@ export async function framePlaneSession() {
   const { frameModeAf } = await import('../src/lab/camapp.mjs');
   const { runtime } = await import('../src/lab/hle.mjs');
   const fp = ON_LAB_MODEL ? null : FACTS[MODEL]?.frame_plane ?? null;
+  ok((fp !== null) === PLANE_BODIES.includes(MODEL), `${MODEL}: the fact frame_plane ${fp === null ? 'missing' : 'read'}; the bodies that have it: ${PLANE_BODIES.join(' ')}`);
   if (fp === null) { ok(frameModeAf() === 4, `${MODEL}: no clamp-form plane, S-TAKEFRAME's AF request ${frameModeAf()} (want E143's bit 4)`); return { checks, bad }; }
   ok(frameModeAf() === 3, `${MODEL}: S-TAKEFRAME's AF request on the clamp form ${frameModeAf()} (want 3)`);
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
@@ -1158,6 +1172,7 @@ export async function framePlaneSession() {
     const key = (action) => { const rec = s.key('s1', action); s.camapp.pump(); return rec.camapp.filter(([k]) => k === 'afosd').map(([, d]) => d); };
     ok(mode() === 3 && s.camapp.take_mode === 3, `${MODEL}: the start's frame mode byte ${h8(fp.mode)} = ${mode()}, S-TAKEFRAME's ${s.camapp.take_mode} (want 3)`);
     const up = fp.uploads[2];
+    ok((up === null) === NO_AF_UPLOAD.includes(MODEL), `${MODEL}: the plane's AF upload ${up === null ? 'none' : h8(up)}; the bodies without one: ${NO_AF_UPLOAD.join(' ')}`);
     if (up === null) {
       const log = key('down');
       ok(log.length === 1 && /^none: /.test(log[0]), `${MODEL}: S1 with no AF upload in the plane: S-AFOSD ${JSON.stringify(log)} (want none)`);
@@ -1234,6 +1249,7 @@ export async function framePlaneSession() {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const only = process.argv[2];
+  partNamed(only, ['camapp', 'heap', 'workload', 'dial', 'tra', 'frames', 'playnative', 'playdecode', 'plane']);
   const run = async (name, fn) => (!only || only === name ? fn() : { checks: 0, bad: [] });
   const r = await run('camapp', camappSession), h = await run('heap', heapSession), w = await run('workload', heapWorkloadSession), m = await run('dial', modeDialSession);
   const t = await run('tra', traRoutingSession);

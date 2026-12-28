@@ -3,8 +3,9 @@
 // answers what CPU 1 sends to node 4 as the A53's daemons do, and plays isc_cgi's client role for an HTTP request
 // the lab injects, isc_file's client role for an HTTP file GET, isc_olnet's request framing, and the records of
 // wifi_upnp, wifi_mdns, wifi_remocon (with its RTP datagrams) and blebridge. A session with
-// --wifi native builds it (src/lab/a53node.mjs) with the back ends of isc_olnet (src/lab/a53ap.mjs) and blebridge; the
-// others are tested alone (test/test_a53isc.mjs). The transport (FIFOs, doorbells, the hardware lock) is not here; the
+// --wifi native builds it (src/lab/a53node.mjs) with the back ends of isc_olnet (src/lab/a53ap.mjs) and blebridge, and
+// with a station that has joined (src/lab/wifipeer.mjs) isc_cgi's requests and wifi_remocon's; the others are tested
+// alone (test/test_a53isc.mjs). The transport (FIFOs, doorbells, the hardware lock) is not here; the
 // caller hands in each MN -> node 4 message and takes each reply through send().
 //
 //   new A53Isc({ send, mem, net, pool, hhhr, olnet, upnp, mdns, remocon, ble })
@@ -23,7 +24,8 @@
 //                               (28/29): what their system() calls, sockets and BSA calls do (below)
 //   start()                     sccore's start-complete
 //   receive(port, bytes)        one MN -> node 4 message
-//   cgiRequest(req, done)       an HTTP request as isc_cgi relays it; done({ slot, data }) when the MN's reply is in
+//   cgiRequest(req, done, refused)   an HTTP request as isc_cgi relays it; done({ slot, data }) with the MN's reply;
+//                               refused(code) when the MN answers its block with a code on port 13 (else that throws)
 //   fileRequest(req, done)      an HTTP GET as isc_file serves it from the MN's files; done({ path, out }) at the end
 //   olnetEvent(code, data)      an isc_olnet event on port 21
 //   childExit(name)             wifi_upnp's or wifi_mdns's child ended ('upnp' / 'mdns'; below)
@@ -99,10 +101,12 @@ export const PENDING = Symbol('pending');
 // isc_cgi (D: 0x10e30..0x11914 and the MN's 0x517dc330..0x517dc7d1; X: run-isc.sh scenario=cgi with wget GET and
 // POST). Per request isc_cgi ISC_alloc_mem's 16 KiB and:
 //   node 4 -> p12  {handle[24], +0x18 0}        handle: +0 u16 block, +4 u32 size (the rest: stack bytes, X)
-//   MN     -> p16  32 B, +0x18 0 accepted        (MN 0x517dc3a3; isc_cgi reads only +0x18, 0x10fa8)
+//   MN     -> p16  32 B, +0x18 0                 (MN 0x517dc3a3; isc_cgi reads only +0x18, 0x10fa8. The MN sends no
+//                  other value: when its attach or its cache step fails it sends nothing, 0x517dc3d8..0x517dc40b, D)
 //   node 4 writes the info block (CGI_INFO bytes) into the buffer, then
 //   node 4 -> p11  the handle's first 16 bytes   +8 u64 the buffer's A53 physical address after attach (X)
-//   MN     -> p13  32 B, +4 0 accepted           (isc_cgi 0x11538)
+//   MN     -> p13  32 B, +4 0 accepted           (isc_cgi 0x11538; the MN's word is the dispatcher's of the request
+//                  before when this one has no body: 0x517dc610, docs/hle-gaps/4.10.md 4.10.20)
 //   per reply chunk until their lengths reach the total:
 //   MN     -> p12  {handle[24], +0x18 0}         (MN 0x517dc330; the MN has written the chunk into the buffer)
 //   node 4 -> p16  the record, +8 u64 the A53 physical address, +0x10 its own user address, +0x18 0 ok / 1 an
@@ -206,7 +210,8 @@ export const MDNS_INFO = 264, MDNS_PID = 0x100, MDNS_VID = 0x104, UPNP_STR2 = 0x
 //            address:port (SO_SNDTIMEO 10 ms; 0x10f98)
 //   2 close  (0x11124)
 //   3 frame  +8 the data buffer (an MN address), +0xc its length, +0x10 the payload (an MN address in the frame window
-//            0xb69ec000, the A53's /dev/mem map of 0x2_b69ec000 for 0x72000 bytes made at its start), +0x14 its length,
+//            0xb69ec000, the A53's /dev/mem map of 0x2_b69ec000 for 0x72000 bytes made at its start; E146's and E147's
+//            daemons, otherwise the same code, map 0x2_b6e5c000 for as many, 0x10dac: D), +0x14 its length,
 //            +0x18 a count (0: 1). The datagrams: the payload behind a 12-byte RTP header, the first datagram with the
 //            data buffer's bytes from +12 (the extension, the X bit set) and at most 12 payload bytes, the others at
 //            most 1460 payload bytes, the marker on the last; the sequence counts the datagrams sent since the start,
@@ -243,9 +248,9 @@ const fail = (what) => { throw new Error(`A53 ISC: ${what}`); };
 
 export class A53Isc {
   constructor({ send, mem = null, net = null, pool = null, hhhr = null, olnet = null, upnp = null, mdns = null,
-    remocon = null, ble = null }) {
+    remocon = null, remoWin = REMO_WIN, ble = null }) {
     this.send = send; this.mem = mem; this.net = net; this.pool = pool; this.hhhr = hhhr; this.olnet = olnet;
-    this.upnp = upnp; this.mdns = mdns; this.remocon = remocon; this.ble = ble;
+    this.upnp = upnp; this.mdns = mdns; this.remocon = remocon; this.remoWin = remoWin; this.ble = ble;
     this.kinds = { upnp: { busy: false, queue: [] }, mdns: { busy: false, queue: [] } };
     this.remo = { open: false, ip: 0, port: 0, seq: 0, ts: 0, result: 0 };   // wifi_remocon's globals (0x10f58)
     this.bleBusy = null; this.bleQueue = [];
@@ -255,6 +260,7 @@ export class A53Isc {
     this.slots = new Array(SLOTS).fill(null);   // in-flight socket records
     this.dropped = 0;
     this.cgi = null; this.cgiQueue = [];
+    this.cgiRefused = [];                        // the URIs refused on port 13 (cgiRequest's refused): the MN answers them
   }
 
   start() { this.send(NODE_CPU1, PORT.PWR_REP, Uint8Array.of(1, 0, 0, 0)); }
@@ -493,7 +499,7 @@ export class A53Isc {
   // changes nothing: the request stays in flight with its buffer, and the right message continues it. A message
   // that ends the request (the MN's refusal on p16 or p13, a reply chunk longer than the buffer) frees its buffer,
   // starts the next queued request and throws. A step that allocated a buffer and then failed frees that buffer.
-  cgiRequest(req, done) {
+  cgiRequest(req, done, refused = null) {
     const method = CGI_METHOD[req.method];
     if (!method) fail(`CGI method ${req.method}`);
     if (typeof req.uri !== 'string') fail(`CGI URI ${req.uri}`);
@@ -502,7 +508,7 @@ export class A53Isc {
     const remote = req.remote ? ascii(req.remote).subarray(0, 16) : null;
     const log = req.log ? ascii(req.log).subarray(0, 32) : null;
     if (!this.pool || !this.mem) fail('CGI without a pool or memory');
-    this.cgiQueue.push({ req, done, method, body, uri, remote, log });
+    this.cgiQueue.push({ req, done, refused, method, body, uri, remote, log });
     if (!this.cgi) this.cgiNext();
   }
 
@@ -564,7 +570,15 @@ export class A53Isc {
 
   cgiStep(port, d) {
     const c = this.cgi;
+    // The MN runs a request that it refused, and its answer comes when that is done (a take: some 0.2 s later, X), when
+    // the next request may be in flight. Nothing in the record tells the two apart: the block is the same one, given
+    // back and taken again. So the first record here after a refusal is nobody's
+    if (port === PORT.CGI_HANDLE && this.cgiRefused.length) fail(`CGI port ${port} with ${c ? c.req.uri : 'no request'} in flight: the MN answers a request that it refused on port 13 (${this.cgiRefused.join(', ')}), and what isc_cgi does with that answer is not known`);
     if (!c) fail(`CGI port ${port} with no request in flight`);
+    // an answer that comes before port 13's word: the MN waits up to 5 s for a body to be taken before it sends that
+    // word (0x517dc5dc), and a CGI that fails without a look at the body has answered by then (X). isc_cgi reads port
+    // 13 there, so the record on port 12 waits its turn (I)
+    if (c.state === 'accepted' && port === PORT.CGI_HANDLE && !c.early) { c.early = Uint8Array.from(d); return; }
     const want = { ack: PORT.CGI_ACK, accepted: PORT.CGI_RESULT, chunk: PORT.CGI_HANDLE, data: PORT.CGI_DATA }[c.state];
     if (port !== want) fail(`CGI port ${port} in state ${c.state} (expected ${want})`);
     if (c.state === 'ack') {                       // the MN took the inquiry
@@ -576,7 +590,14 @@ export class A53Isc {
     }
     if (c.state === 'accepted') {                  // the MN accepted the request chunk
       if (d.length !== 32) fail(`CGI p13 of ${d.length} bytes`);
-      if (u32(d, 4) !== 0) this.cgiAbort(`CGI request refused: ${u32(d, 4)}`);
+      if (u32(d, 4) !== 0) {
+        if (!c.refused) this.cgiAbort(`CGI request refused: ${u32(d, 4)}`);
+        this.pool.free(c.h); this.cgi = null; this.cgiRefused.push(c.req.uri);
+        const early = c.early;
+        try { this.cgiNext(); } finally { c.refused(u32(d, 4)); }
+        if (early) this.cgiStep(PORT.CGI_HANDLE, early);
+        return;
+      }
       c.sent += c.chunkLen;
       if (c.body && c.sent < c.body.length) {
         c.state = 'ack';
@@ -584,7 +605,9 @@ export class A53Isc {
         return this.send(NODE_CPU1, PORT.CGI_HANDLE, rec);
       }
       c.state = 'chunk';
-      return;
+      const { early } = c;
+      c.early = null;
+      return early ? this.cgiStep(PORT.CGI_HANDLE, early) : undefined;
     }
     if (c.state === 'chunk') {                     // a reply chunk is in the buffer
       if (d.length !== 32) fail(`CGI p12 of ${d.length} bytes`);
@@ -841,7 +864,7 @@ export class A53Isc {
   remoFrame(d) {
     const at = u32(d, 0x10), plen = u32(d, 0x14), dat = u32(d, 8), dlen = u32(d, 0xc);
     // remo_conv_addr: the A53 address (at & 0x3fffffff) | 0x2_80000000 within [base, base + size] (0x11b28)
-    const off = (((at & 0x3fffffff) | 0x80000000) >>> 0) - REMO_WIN;
+    const off = (((at & 0x3fffffff) | 0x80000000) >>> 0) - this.remoWin;
     if (off < 0 || off > REMO_WIN_SIZE) return;
     if (off + plen > REMO_WIN_SIZE) {
       fail(`wifi_remocon payload of ${plen} bytes at 0x${at.toString(16)} runs past its window`);

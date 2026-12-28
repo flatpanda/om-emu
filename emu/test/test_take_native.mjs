@@ -61,8 +61,9 @@
 //                   callback and the AF maker-note fill natively (4.3.94): the picture on the card, TAKE_MAIN's reply after it, StlEnd2's take-complete
 //                   event natively, 791, 790, 786 and the standby (round 2); the mutant no-takebc leaves StlRdy2 on
 //                   its pending bit 0x20000. Round 3: S1 released during the still: TAKE_EXPOSE's still end 5 -> 1, no
-//                   RdyAbort 0x401, the shot's 782 after the power manager's status publish where that falls after the
-//                   shot, else at the next S1; the mutant no-aehold (the 0x601's AE answered after its step) leaves
+//                   RdyAbort 0x401, the shot's 782 at the next S1, and with the power manager's status event posted
+//                   after the shot at the event on E143, whose application cancels the rec view for it, still at the
+//                   next S1 on E146 and E147; the mutant no-aehold (the 0x601's AE answered after its step) leaves
 //                   TAKE_EXPOSE in 5, StlTake's TAKE_FOCUS RELEASE_END, and the next S1's 0x400 logs 0x0e001f04
 //   node emu/test/test_take_native.mjs [session|through|rec|recp|power|still|control]
 import { fileURLToPath } from 'node:url';
@@ -100,10 +101,12 @@ const EXPOSE_STATE = A(0x62ABD78A), EXPOSE_REFUSED = 0x0E001F04;
 // poll (0x500441b8 -> 0x500445c8) publishes at the poll after the status changes (4.1.33 round 4)
 const MODULE_EVENT_POST = A(0x50025095), POWER_STATUS = 0x040A0074;
 // the application's rec view cancel check (checkCancelRecviewSubAppMdlRecview, E143 0x51057ab7) on the key code the
-// status publish reaches it as ("Other Key Pressed": 0x0300006e on E143 and E146, 0x0300006f on E147, X): E143's list
-// of codes that keep the rec view (0x51057bb7..0x51057be3) lacks it, so the publish cancels the rec view (TRA 997, the
-// sequence's END_RECVIEW) and 782 follows; E146's and E147's lists have it (`cmp 0x0300006e,d3` / `cmp 0x0300006f,d3;
-// beq` to "keep", D: the sites below), so the rec view stays until the next S1 (docs/hle-gaps/4.1.md 4.1.39)
+// status publish reaches it as ("Other Key Pressed": 0x0300006e on E143 and E146, 0x0300006f on E147, X): of E143's
+// compares (0x51057bb7..0x51057be3) only those with 0x0900001f (0x51057bcd) and 0x06000001 (0x51057bd5) keep the rec
+// view (the cancel flag a2 cleared, 0x51057bf5); this code is in none of them, so 0x5105a09a decides (its answer 1
+// cancels, 0x51057bed) and the publish cancels the rec view (TRA 997, the sequence's END_RECVIEW), and 782 follows;
+// E146 and E147 compare it too (`cmp 0x0300006e,d3` / `cmp 0x0300006f,d3; beq` to the same clear, D: the sites below),
+// so the rec view stays until the next S1 (docs/hle-gaps/4.1.md 4.1.39)
 const RECVIEW_KEPT = { E146: [0x51064CD8, 0x6E], E147: [0x5106E90A, 0x6F] }[MODEL] ?? null;
 
 async function open(extra = {}, still = false, frames = false) {
@@ -329,9 +332,11 @@ export async function stillSession() {
   // asks TAKE_EXPOSE's 0x50594512 (5 -> 1), StlTake sends TAKE_FOCUS RELEASE_END and StlEnd2 goes to RdyAbort, which
   // skips its TAKE_FOCUS 0x401 (0x503c3cce..0x503c3cea); the next S1 is refused nowhere. The shot's 782 below follows
   // the end of its rec view, so the session starts at the selfie position (the mutant monpins-selfie: MODE_RECVIEW 30,
-  // docs/hle-gaps/4.7.md 4.7.24; at the normal start 782 comes within S2, S2_NORV)
-  {
-    const tag = '--take native, the still with S1 released during it';
+  // docs/hle-gaps/4.7.md 4.7.24; at the normal start 782 comes within S2, S2_NORV). Twice: with the power manager's
+  // status publish where the session has it (none in the releases' wait of any body now, X), and with the same event
+  // given to the firmware's module event post by the test once the shot's 786 is in
+  for (const post of [false, true]) {
+    const tag = `--take native, the still with S1 released during it${post ? ', the status event posted after 786' : ''}`;
     let x = null;
     try {
       x = await open({ x_mutant: 'monpins-selfie' }, true);
@@ -351,7 +356,12 @@ export async function stillSession() {
       // still is not traced), too late for the still's stop, so S2's steps take S-KEYBITS' pushes from here, as the
       // mutant no-giopress, whose slot monpins-selfie holds)
       s.gio_route = null;
-      s.key('s2', 'down'); ca.pump(); idle(30); s.key('s2', 'up'); ca.pump(); s.key('s1', 'up'); ca.pump(); idle(3000);
+      s.key('s2', 'down'); ca.pump(); idle(30); s.key('s2', 'up'); ca.pump(); s.key('s1', 'up'); ca.pump();
+      if (post) {
+        for (let i = 0; i < 60 && !seq.includes('101:786'); i++) idle(50);
+        lab.call(MODULE_EVENT_POST, { d0: POWER_STATUS, d1: 0x200, a0: 0 }, null, null, 50000000); s.settle('the test\'s status event');   // (as 0x500445d9..0x500445e1 posts it, D)
+      }
+      idle(post ? 1000 : 3000);                  // (short of the rec view's own end, 3 s after 786, which brings 1168 and 782, X)
       const rq = take.requests.slice(r0), releases = seq.slice(q0), afterShot = pubs.includes(true);
       const fe = rq.find((q) => q.dir === 'out' && q.task === 'TAKE_MAIN' && q.name === 'TAKE_FOCUS' && q.token === 0x53);
       const f401 = rq.some((q) => q.dir === 'out' && q.task === 'TAKE_MAIN' && q.name === 'TAKE_FOCUS' && q.command === 0x401);
@@ -368,6 +378,7 @@ export async function stillSession() {
         ok(JSON.stringify(b) === JSON.stringify([0xfc, 0xcb, code, 0, 0, 3, 0xc8, b[7]]), `${tag}: ${h8(site)} is the cancel check's cmp 0x30000${code.toString(16)},d3; beq (${b.map((x) => x.toString(16)).join(' ')})`);
       }
       const cancels = afterShot && !RECVIEW_KEPT;
+      if (post) ok(afterShot, `${tag}: the event fell after 786 (${pubs}): ${releases}`);
       const at782 = releases.indexOf('101:782');
       ok(cancels ? at782 > releases.indexOf('101:786') : at782 < 0, `${tag}: 782 at the releases ${cancels ? 'after 786, the status published after the shot' : `not, the status published ${afterShot ? 'after the shot and its key keeping the rec view' : 'before the shot'}`}: ${releases}`);
       seq.length = 0; s.key('s1', 'down'); ca.pump(); idle(600);

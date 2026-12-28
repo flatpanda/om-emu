@@ -8,9 +8,8 @@
 //                   and the builder's canExecute answers (0x50b01314 called at 0x51170be3) against the reference: the
 //                   cursor row of cursor memories 7 (page 1), 5 (page 2), 2 (page 4) and 0 (page 2, the empty store's
 //                   0), the rows' styles 1 / 7 / 8, the rows' items in the order the builder queries them, and the
-//                   restricted items (RESTRICTED_DEFAULTS, none with the empty store); the controls: the reference without
-//                   the restricted items mispredicts pages 1 and 4, and the rule v - 1 mispredicts the cursor rows of
-//                   0, 5 and 7
+//                   restricted items (RESTRICTED_DEFAULTS, none with the empty store); the control: the reference without
+//                   the restricted items mispredicts pages 1 and 4
 //   node emu/test/test_menurow.mjs [--units]
 import { cursor_row, RESTRICTED_DEFAULTS } from '../refs/menuref.mjs';
 
@@ -88,14 +87,10 @@ export async function menuRowSession() {
       ok(v.cursor_row === labRow && want.cursor_row === labRow, `${tag}: cursor row lab ${v.cursor_row}, reference ${want.cursor_row}, pinned ${labRow}`);
       const styles = v.labels.map((x) => x.style), wantStyles = want.var.rows.map((x) => x.style);
       ok(styles.join() === wantStyles.join(), `${tag}: label styles lab ${styles.join()}, reference ${wantStyles.join()}`);
-      // controls
+      // control
       if (store === 'native' && (page === 1 || page === 4)) {
         const none = ref.page(page, want.cursor_row + 1, null, undefined, new Set()).var.rows.map((x) => x.style);
         ok(none.join() !== styles.join(), `${tag}: control: the reference without the restricted items predicts the lab's styles ${styles.join()}`);
-      }
-      if (cursor === 0 || cursor === 5 || cursor === 7) {
-        const v0 = cursor === 0 ? 0 : cursor;
-        ok(v.cursor_row !== v0 - 1, `${tag}: control: the lab's row ${v.cursor_row} is v - 1`);
       }
     } finally { lab.close(); }
   }

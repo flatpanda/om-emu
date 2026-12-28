@@ -52,7 +52,7 @@ export async function navEvf() {
   ok(/connect state 255 after the EVF's connect message, not 5/.test(t.error ?? ''), `${MODEL}: control: without S-TAKEOVER the connect sets no state (${show(t.error ?? t)})`);
   if (!CONNECT_BODIES.includes(MODEL)) {
     const c = tried(class extends N.NavSession { gui_connect() { this.gui_connected = null; } });
-    ok(c.state === MM.STATE_MENU && c.layout === 1 && c.frames.every((f, k) => f !== a.frames?.[k]), `${MODEL}: control: without the connect the menu keeps layout 1 and draws other frames (${show(c)})`);
+    ok(c.state === MM.STATE_MENU && c.layout === 1 && c.frames?.every((f, k) => /^[0-9a-f]{12}$/.test(f) && f !== a.frames?.[k]) && c.frames[0] !== c.frames[1], `${MODEL}: control: without the connect the menu keeps layout 1 and draws other frames (${show(c)})`);
   }
   return { checks, bad };
 }

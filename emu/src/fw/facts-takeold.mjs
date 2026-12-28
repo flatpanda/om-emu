@@ -4,19 +4,19 @@
 // once on each of the three images, and on no other of the 19.
 import { hex8 as h8 } from '../util/hex.mjs';
 import { u32 } from '../util/bytes.mjs';
-import { bytesAt, callAt, le32, oneAt } from './facts-scan.mjs';
+import { bytesAt, callAt, le32 } from './facts-scan.mjs';
 
 const D = (o) => h8(0x50000000 + o), any = (n) => Array(n).fill(null);
-function allAt(img, pat, from = 0, to = img.length) {
+export function allAt(img, pat, from = 0, to = img.length) {
   const at = [], k = pat.findIndex((x) => x !== null);
   for (let o = img.indexOf(pat[k], from + k); o >= 0 && o - k + pat.length <= to; o = img.indexOf(pat[k], o + 1)) if (bytesAt(img, o - k, pat)) at.push(o - k);
   return at;
 }
 // a call as these images make them: `call d32` (7 bytes) or `call d16` (5)
-const call = (img, o) => (img[o] === 0xdd || img[o] === 0xcd ? callAt(img, o) : null);
+export const call = (img, o) => (img[o] === 0xdd || img[o] === 0xcd ? callAt(img, o) : null);
 const STATE_BYTES = 20, STATES_MAX = 64, STATE_SPAN = 0x340;
 // the entry of TAKE's state `name`: the row {number, name, entry, ..} of 20 bytes whose table counts up from 0
-function stateEntry(img, base, name, rule) {
+export function stateEntry(img, base, name, rule) {
   const text = [0, ...[...name].map((c) => c.charCodeAt(0)), 0], rows = [];
   for (const s of allAt(img, text)) for (const w of allAt(img, le32((base + s + 1) >>> 0))) {
     const row = w - 4, n = row >= 0 ? u32(img, row) : STATES_MAX;
@@ -144,7 +144,7 @@ export function takeFillsOld(img, { base, copy }) {
 // the white-balance preset table (0x5021361e, table 0xa1c5854c), by whose rows the EXIF set divides (0x50212ef5)
 const PRECON_BIND = [0xfc, 0xac, ...any(4), 0xfc, 0xad, ...any(4), 0x18, 0x19, 0x90, 0x01, 0xdd, ...any(6)];
 const PRECON_FORM = [...PRECON_BIND, ...PRECON_BIND, 0xdd, ...any(6), 0x1c, 0xdf, 0x00, 0x04], PRECON_RESET = 2 * PRECON_BIND.length, RESET_SPAN = 0xc0;
-const PRESET_HEAD = [0x00, 0x42, 0x0c, 0xfc, 0xcc, ...any(4), 0x42, 0x04, 0xfc, 0xcc, ...any(4), 0x42, 0x08, 0x0c];
+export const PRESET_HEAD = [0x00, 0x42, 0x0c, 0xfc, 0xcc, ...any(4), 0x42, 0x04, 0xfc, 0xcc, ...any(4), 0x42, 0x08, 0x0c];
 export function preconInit(img) {
   const builds = (o) => { for (let p = o; p < o + RESET_SPAN; p++) { const c = call(img, p); if (c && bytesAt(img, c.to, PRESET_HEAD)) return true; } return false; };
   const at = allAt(img, PRECON_FORM).filter((o) => builds(call(img, o + PRECON_RESET).to));

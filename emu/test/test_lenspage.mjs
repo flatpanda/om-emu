@@ -81,6 +81,8 @@ import { LENSES, lensOf, stepOf, builtinLens, BUILTIN_LENSES } from '../src/lab/
 import * as SC from '../src/lab/scene.mjs';
 import { notRun } from './testrun.mjs';
 import { sceneCarry, focalSlider, focalBeforeScene, zoomControl, nearestStep, lensText, apMenu, apLabel, sceneAperture, apBeforeScene, apInUse, cameraFnumber, cameraShutter, cameraIso, shutterSync, shutterInUse, isoSync, isoInUse, formatSessionText, STOPS, AP_DEFAULT, AP_AUTO } from '../web/ui.mjs';
+import { atEnd } from '../host/atend.mjs';
+import { testCards } from '../checks/lib/cardenv.mjs';
 
 const EMU = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const J = JSON.stringify;
@@ -365,10 +367,10 @@ export function lenspageUnits() {
   ok(ui.includes("put('sc-iso', iso.value, iso.text, iso.disabled)") && ui.includes("for (const id of ['sc-sh', 'sc-iso'])"), "the ISO control syncs through isoSync and has the 'auto' entry");
   ok(html.includes('<option value="">no lens asked for</option>') && fs.readFileSync(path.join(EMU, 'web/index.html'), 'utf8').includes("sel.add(new Option('no lens asked for', ''))"),
     'both pages\' lens menus open on "no lens asked for"');
-  // the browser page's lens change: the carry kept, the session stopped, then the page loaded again
+  // the browser page's lens change: the carry kept, the session stopped (leave), then the page loaded again
   const web = fs.readFileSync(path.join(EMU, 'web/index.html'), 'utf8'), from = web.indexOf('async function changeLens(sel)');
-  const order = ['if (!fwCached) { refuse(', 'sessionStorage.setItem(CARRY, ', "postMessage({ type: 'quit' })", 'PP.waitFor(() => PP.stopped', "location.replace('?' + next.toString())"].map((t) => web.indexOf(t, from));
-  ok(from > 0 && order.every((x, i) => x > (order[i - 1] ?? from)), `index.html's lens change: refused without a cached firmware, the carry kept, the session stopped, the page loaded again: ${J(order)}`);
+  const order = ['if (!fwCached) { refuse(', 'await loseCard(', 'sessionStorage.setItem(CARRY, ', 'await leave(', "location.replace('?' + next.toString())", 'async function leave(', "postMessage({ type: 'quit' })", 'PP.waitFor(() => PP.stopped'].map((t) => web.indexOf(t, from));
+  ok(from > 0 && order.every((x, i) => x > (order[i - 1] ?? from)), `index.html's lens change: refused without a cached firmware, asked for a card in memory, the carry kept, the session stopped, the page loaded again: ${J(order)}`);
   const worker = fs.readFileSync(path.join(EMU, 'web/worker.mjs'), 'utf8'), saved = worker.indexOf('while (nvram?.pending()) await nvram.pending()');
   ok(saved > 0 && worker.indexOf("post({ type: 'stopped' })", saved) > saved, 'the Worker answers stopped after the last save of the settings');
   const NOTE = '<div class="lensinfo" id="sc-apnote" hidden>aperture set by the camera: at A and M, turn its dials</div>';
@@ -387,12 +389,13 @@ export async function lenspageBrowser() {
   if (!chrome) return { ...t, notes, not_run: NO_CHROME };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const child = spawn(process.execPath, [path.join(EMU, 'bin/play.mjs'), '--model', 'E118', '--lens', '150-600', '--no-browser', '--nvram', 'off', '--card', 'off'],
-    { env: { ...process.env }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+    { env: testCards(), stdio: ['ignore', 'pipe', 'pipe'] });         // (in the test's process group: what stops the test stops it)
   let log = '';
   child.stdout.on('data', (d) => { log += d; }); child.stderr.on('data', (d) => { log += d; });
   const prof = fs.mkdtempSync(path.join(process.env.TMPDIR || '/tmp', 'lenspage-'));
   let c = null;
-  const stop = () => { try { process.kill(-child.pid, 'SIGTERM'); } catch (_) { /* gone */ } c?.cleanup(); fs.rmSync(prof, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); };
+  const stop = () => { child.kill('SIGTERM'); c?.cleanup(); fs.rmSync(prof, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); };
+  const off = atEnd(stop);   // (also when a signal ends this test alone, which the player does not get)
   try {
     let url = null;
     for (let i = 0; i < 120 && !url; i++) { await sleep(500); url = /play: (http:\/\/127\.0\.0\.1:\d+\/\?t=[\w-]+)/.exec(log)?.[1] ?? null; }
@@ -496,11 +499,15 @@ export async function lenspageBrowser() {
     ok(r?.lens === '' && r.mount === null && hidden && r.min === '8' && r.max === '150' && r.focalText === '150 mm' && !r.apOff && !r.note && !r.apText.startsWith('auto') && r.scene.ev === 7,
       `"no lens asked for" picked: no mount, no lens line, the slider 8..150, the aperture control on in auto without its note, the scene carried: ${J([hidden, r])}`);
     ok(J(r?.zoom) === J(['8', '150', '150', '150 mm', '8 mm –', '150 mm –', 'no lens']), `the zoom control with no lens asked for: ${J(r?.zoom)}`);
-    ok(r?.phase === 'running', `the session running at the end: ${r?.phase}`);
+    // (read again some time later: the status above is the one that was waited for)
+    await sleep(1500);
+    r = await read();
+    ok(r?.phase === 'running' && r.readout !== null, `the session running at the end: ${J([r?.phase, r?.readout])}`);
     notes.push(`player ${url.replace(/\?t=.*/, '')}`);
+    ok(p.thrown.length === 0, `thrown on the page, caught by nothing: ${J(p.thrown)}`);
   } catch (e) {
     ok(false, `${e.stack || e}`.slice(0, 600));
-  } finally { stop(); }
+  } finally { off(); stop(); }
   return { ...t, notes };
 }
 

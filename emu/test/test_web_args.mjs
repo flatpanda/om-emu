@@ -1,11 +1,11 @@
 // Firmware-free unit tests for browser player URL/session option parsing (web/args.mjs) and session info formatting
 // (web/ui.mjs formatSessionText):
-//   - defaults for cpu2 ('auto'), camapp ('1'), play_native ('auto')
-//   - valid values for cpu2 (auto|stand-in|native), camapp (1|2|3), play_native (auto|on|off) matching host/playcli.mjs
+//   - defaults for cpu2, camapp and play_native ('auto')
+//   - valid values for cpu2 (auto|stand-in|native), camapp (auto|1|2|3), play_native (auto|on|off)
+//   - these choices and defaults are those of the options in host/playcli.mjs and bin/session.mjs
 //   - rejection (ValueError) of invalid values (empty string, out-of-range, wrong type, unknown text)
 //   - session text includes cpu2 / camapp / play_native when non-default and omits them when default
-//   - irq (play's --irq): any by default, tb on request, the same choices and default as host/playcli.mjs, in the
-//     session text only when tb
+//   - irq (play's --irq): any, the default and the only choice, as in host/playcli.mjs; the session text names none
 //   node emu/test/test_web_args.mjs
 import fs from 'node:fs';
 import { playerArgs } from '../web/args.mjs';
@@ -30,20 +30,19 @@ export function webArgsUnits() {
   }
 
   // 2. Valid choices for cpu2, camapp, play_native
-  for (const v of ['auto', 'stand-in', 'native']) {
-    const a = playerArgs({ cpu2: v });
-    ok(a.cpu2 === v, `cpu2=${v}: got ${JSON.stringify(a.cpu2)}`);
-  }
-  for (const v of ['auto', '1', '2', '3']) {
-    const a = playerArgs({ camapp: v });
-    ok(a.camapp === v, `camapp=${v}: got ${JSON.stringify(a.camapp)}`);
-  }
-  for (const v of ['auto', 'on', 'off']) {
-    const a = playerArgs({ play_native: v });
-    ok(a.play_native === v, `play_native=${v}: got ${JSON.stringify(a.play_native)}`);
+  const cli = ['../host/playcli.mjs', '../bin/session.mjs'].map((f) => [f.slice(3), fs.readFileSync(new URL(f, import.meta.url), 'utf8')]);
+  for (const [key, opt, choices] of [['cpu2', '--cpu2', ['auto', 'stand-in', 'native']], ['camapp', '--camapp', ['auto', '1', '2', '3']], ['play_native', '--play-native', ['auto', 'on', 'off']]]) {
+    for (const v of choices) ok(playerArgs({ [key]: v })[key] === v, `${key}=${v}: got ${JSON.stringify(playerArgs({ [key]: v })[key])}`);
+    for (const [f, src] of cli) {
+      const m = new RegExp(`\\{ opt: '${opt}', type: 'str', choices: \\[([^\\]]*)\\], default: '([^']*)' \\}`).exec(src), theirs = m?.[1].split(',').map((x) => x.trim().slice(1, -1));
+      ok(JSON.stringify(theirs) === JSON.stringify(choices) && m[2] === playerArgs({})[key], `${f}'s ${opt}: choices ${theirs}, default ${m?.[2]}; the page's ${choices}, ${playerArgs({})[key]}`);
+    }
   }
 
-  for (const v of ['cable', 'host']) {
+  for (const [k, off, on] of [['lv_frames', 'auto', 'on'], ['wifi', 'stand-in', 'native'], ['loader', 'stand-in', 'native']]) {
+    ok(playerArgs({})[k] === off && playerArgs({ [k]: off })[k] === off && playerArgs({ [k]: on })[k] === on, `${k}: ${off} by default, ${on} asked for`);
+  }
+  for (const v of ['cable', 'host', 'charger']) {
     const a = playerArgs({ usb: v });
     ok(a.usb === v && playerArgs({}).usb === 'cable', `usb=${v}: got ${JSON.stringify(a.usb)}`);
   }
@@ -55,12 +54,24 @@ export function webArgsUnits() {
       `combined options: ${JSON.stringify({ cpu2: a.cpu2, camapp: a.camapp, play_native: a.play_native, hdmi: a.hdmi, creative_dial: a.creative_dial })}`);
   }
 
+  // the lens and what is kept are the Worker's own (env), checked here and not among the lab's options
+  {
+    const a = playerArgs({ lens: 'stand-in', nvram: true, card: true, debug_api: true, no_bgdraw: false });
+    ok(playerArgs({ lens: 'native' }) && !['lens', 'nvram', 'card'].some((k) => k in a) && a.debug_api === true && a.no_bgdraw === false, `lens, nvram, card and the flags: ${JSON.stringify(a)}`);
+  }
+
   // 3. Invalid values are rejected with ValueError
   for (const [k, badVals] of [
     ['cpu2', ['', 'on', 'off', 'standin', 'AUTO', 0, null, true]],
     ['camapp', ['', '0', '4', 'native', '1a', 1, 2, null, false]],
     ['play_native', ['', '1', '0', 'true', 'false', 'native', 'ON', 1, null, true]],
-    ['usb', ['', 'on', 'off', 'HOST', 1, null, true]],
+    ['usb', ['', 'on', 'off', 'HOST', 'storage', 1, null, true]],
+    ['lv_frames', ['', 'native', true]], ['wifi', ['', 'on', true]], ['loader', ['', 'on', true]],
+    ['lens', ['', 'standin', 'stand_in', 'off', 'NATIVE', 1, null, true]],
+    ['nvram', ['', 'off', 'on', '1', 1, null]],          // (the page gives true for 1 and leaves 0 out: web/index.html)
+    ['card', ['', 'off', 'on', '1', 1, null]],
+    ['debug_api', ['', 'on', 'yes', 1, null]],
+    ['no_bgdraw', ['', 'on', 'yes', 1, null]],
   ]) {
     for (const v of badVals) {
       const e = thrown(() => playerArgs({ [k]: v }));
@@ -79,6 +90,10 @@ export function webArgsUnits() {
   const customText = formatSessionText({ ...base, cpu2: 'stand-in', camapp: '3', play_native: 'on' }, {}, 'HOW');
   ok(customText.includes('cpu2 stand-in') && customText.includes('camapp 3') && customText.includes('play_native on'),
     `non-default sessionText includes cpu2/camapp/play_native: ${customText}`);
+
+  // and what more the session was started with (the start options of 2026-12-28)
+  const more = { usb: ['charger', 'a charger'], battery: ['60:5', 'the battery at 60 % at the start, 5 % less a minute'], lv_frames: ['on', '--lv-frames on'], wifi: ['native', '--wifi native'], loader: ['native', '--loader native'], c3d: ['model', '--c3d model'] };
+  for (const [k, [v, words]] of Object.entries(more)) ok(formatSessionText({ ...base, [k]: v }, {}, 'HOW').includes(words) && !defText.includes(words), `sessionText with ${k} ${v}: ${formatSessionText({ ...base, [k]: v }, {}, 'HOW')}`);
 
   // 5. irq: any, the default and the only choice (tb, the TB-layout look model, removed 2026-12-14), refused
   // otherwise; its choices and default those of play's --irq

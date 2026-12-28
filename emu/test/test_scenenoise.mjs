@@ -60,10 +60,12 @@ export function noiseUnits() {
   ok(Math.sqrt(cov(dark[1], dark[1])) > 5 * Math.sqrt(cov(clean[1], clean[1])), `a shadow at ISO 25600 and at 200: ${Math.sqrt(cov(dark[1], dark[1])).toFixed(2)}, ${Math.sqrt(cov(clean[1], clean[1])).toFixed(2)} codes`);
   // the colours: red and blue by themselves; green takes the blotches' luminance off
   const C = codes(frame(0.18, 25600)), rb = corr(C[0], C[2]), rg = corr(C[0], C[1]), wantRg = -slow * LUMA[0] / LUMA[1] * GAINS[0] / Math.sqrt(GAINS[0] * (1 + slow) * (1 + green));
-  ok(Math.abs(rb) < 0.03 && Math.abs(rg - wantRg) < 0.03, `the colours' correlation: red and blue ${rb.toFixed(3)}, red and green ${rg.toFixed(3)}, want 0 and ${wantRg.toFixed(3)}`);
-  // (the noise until 2026-12-27: one value for the three)
-  const one = C[0].map((v) => v - mean(C[0]));
-  ok(corr(one, one.map((v) => 0.9 * v)) > 0.99, 'control: one value for the three colours is a correlation of 1');
+  const apiece = (b, g) => Math.abs(b) < 0.03 && Math.abs(g - wantRg) < 0.03;
+  ok(apiece(rb, rg), `the colours' correlation: red and blue ${rb.toFixed(3)}, red and green ${rg.toFixed(3)}, want 0 and ${wantRg.toFixed(3)}`);
+  // (the noise until 2026-12-27, one value for the three: a frame of it, in its luminance alone, measured the same way)
+  const old = Array.from({ length: H }, (_, y) => Uint8Array.from({ length: 2 * W }, (_, i) => (i & 1 ? 128 : Math.round(117 + 12 * NORMAL[((y >> 1) * 7919 + (i >> 2) * 31) % NORMAL.length]))));
+  const O = codes(old), orb = corr(O[0], O[2]), org = corr(O[0], O[1]);
+  ok(orb > 0.99 && org > 0.99 && !apiece(orb, wantRg) && !apiece(0, org), `control: one value for the three colours is found out: red and blue ${orb.toFixed(3)}, red and green ${org.toFixed(3)}`);
   // the blotches: a pixel and the one 4 to the right are alike in colour, not in luminance
   const w = W / 2, apart = (p) => corr(p.filter((_, i) => i % w < w - 4), p.filter((_, i) => i % w >= 4)), Y = C[0].map((_, i) => LUMA[0] * C[0][i] + LUMA[1] * C[1][i] + LUMA[2] * C[2][i]), Cr = C[0].map((v, i) => v - Y[i]);
   ok(apart(Cr) > 0.08 && Math.abs(apart(Y)) < 0.02, `4 pixels apart: the colour ${apart(Cr).toFixed(3)}, the luminance ${apart(Y).toFixed(3)}`);

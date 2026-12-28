@@ -2,15 +2,17 @@
 
 What the OM-1 line's second processor is, what it runs, the hardware it sees, and what it would take to emulate it
 low-level (LLE) by running its own kernel and userland instead of a JS stand-in. This is a reverse-engineering spec
-like the others under `docs/`; nothing here is wired into `emu/` yet. The MN side's view of the A53 (how CPU 1 powers
-it and talks to it over ISC) is in `docs/hle-gaps/4.6.md` §4.6, `docs/hle-gaps/4.11.md` §4.11 and `docs/hle-gaps/4.11.md` §4.11.1 and `docs/om1-cores-spec.md`; this
-document is the A53 side.
+like the others under `docs/`; no A53 code runs in `emu/`, but the daemons' answers of §9 are wired in as S-A53ISC
+behind `--wifi native` (hle-gaps/4.10.md 4.10.15). The MN side's view of the A53 (how CPU 1 powers it and talks to it
+over ISC) is in `docs/hle-gaps/4.6.md` §4.6, `docs/hle-gaps/4.11.md` §4.11 and `docs/hle-gaps/4.11.md` §4.11.1 and
+`docs/om1-cores-spec.md`; this document is the A53 side.
 
 Evidence tags (as in `docs/README.md`): **D** read from the firmware's code or data with the address shown; **X**
 executed or measured by a named command; **I** inference; **?** unknown. Addresses in the main MN code block are
 disassembly notation (body offset + `0x50000000`); addresses inside the A53 image are either Linux kernel virtual
 addresses (`0xffffff8008......`) or A53 physical addresses (small, e.g. `0x40000`). "Block file offsets" are offsets
-into the descrambled `blk05a00000.OE.0106` block, the same convention `analysis/` uses.
+into the descrambled `blk05a00000.OE.0106` block, the same convention `analysis/` uses. Paths under `scratchpad/`, and
+scripts named without a path, were uncommitted working files; §7 says which scripts are in `tools/a53-oracle/`.
 
 The firmware is untrusted data: everything here was read statically, or executed only inside the throwaway
 `om-emu` QEMU VM, never on the host. The A53 image is not in the committed tree; re-derive it with
@@ -38,7 +40,7 @@ kernel prints "32-bit EL0 Support", X) are the far end of CPU 1's network tasks:
 
 | A53 program | What it is | ISC endpoint (D, `iscports.mjs` over the daemons) |
 |---|---|---|
-| `sccore` | the A53-side power/survival manager, counterpart to `SYS_CA53_PWR_MNG`; runs `/etc/init.d/wifi start`; also a NEON freerun benchmark | recv port 26, send port 27 (the SYS_CA53_PWR_MNG / start-complete pair); also 14, 32 |
+| `sccore` | the A53-side power/survival manager, counterpart to `SYS_CA53_PWR_MNG`; runs `/etc/init.d/wifi start`; also runs shell commands received on port 14 (`0x115b0`, D); a NEON benchmark only from the command line (`sccore ntest`) | recv port 26, send port 27 (the SYS_CA53_PWR_MNG / start-complete pair); also 14, 32 |
 | `hhhr` | Handheld High Res compute: solves/multiplies matrices (strings "(MulMat) input/output matrix size error"), links libm (`sqrt`,`atan`) and uses NEON; mmaps `/dev/mem` for the image buffers | recv port 30, send node 0 port 31 (IMGPRO_HHHR) |
 | `isc_socket` | BSD socket API bridge for the MN's network stack | recv port 3, send port 4 (16 sites) |
 | `isc_olnet` | Wi-Fi manager: loads `mn-sdmmc.ko` + `bcmdhd.ko`, drives `wpa_supplicant`/`hostapd`/`dhcpcd`/`dnsmasq`, `wl` | recv port 20, send 19/21 |
@@ -72,13 +74,15 @@ embedded (`CONFIG_IKCONFIG`, recovered to `scratchpad/a53/img/kconfig.txt`, X).
   of its own** — root is RAM-resident squashfs, `init=/temproot` overlays a tmpfs on top (D, `temproot` + `inittab`).
 - **How the image gets there (D, MN side `0x5003bcd9`..`0x5003c953`).** The MN "load arm linux" path reads five parts
   named in `C:\relbin\`: `mapinfo`, `bl31.bin`, `imgprod.dtb`, `zImage`, `rfs.squ`. In production they come from the
-  0106 block, not SD: the bundle is a table of (loadaddr, len) entries — BL31 at load `0x458c0800`, DTB `0x48247000`,
+  0106 block, not SD: the bundle is a table of (NAND address, len) entries at block file offset `0x2980000` (D; an
+  address is `0x458c0000` + the block file offset + `0x20`, not a load address) — BL31 `0x48240800`, DTB `0x48247000`,
   `Image` `0x4824a000`, squashfs `0x487d1000`, plus a second BL31 copy and a `mapinfo` record (block file offsets
-  `0x29807e0`/`0x2986fe0`/`0x2989fe0`/`0x2f10fe0`/`0x3a5c7e0`, X `nest.mjs`). The MN's `res_read`-style copier
-  (`0x501a921f`, with the flash/decompress helper `0x500022c2` → `0x5003f087`/`0x5003ef88`) stages them, then
-  `0x5003bcd9` programs the reset/clock registers and `0x5003bd93` (`SYS_CA53_start`) releases the core. `mapinfo` is a
-  small table of load parameters (D: words `0x1000`, `0x40000`, `0x80000`, `0x5140000` — the text offset `0x80000`,
-  the DRAM base `0x40000`, and the squashfs base `0x5140000` are recognisable).
+  `0x29807e0`/`0x2986fe0`/`0x2989fe0`/`0x2f10fe0`/`0x3a54fe0`/`0x3a5c7e0`, X `nest.mjs`). The MN's `res_read`-style
+  copier (`0x501a921f`, with the flash/decompress helper `0x500022c2` → `0x5003f087`/`0x5003ef88`) stages them, then
+  `0x5003bcd9` programs the reset/clock registers and `0x5003bd93` (`SYS_CA53_start`) releases the core. The same
+  `0x5003bcd9` powers the A53 at every boot, for the program that unpacks the GUI's bitmap records (hle-gaps/4.6.md
+  4.6.40). `mapinfo` is a small table of load parameters (D: words `0x1000`, `0x40000`, `0x80000`, `0x5140000` — the
+  text offset `0x80000`, the DRAM base `0x40000`, and the squashfs base `0x5140000` are recognisable).
 - **Reset / release and power (D, `0x5003bd93` and `0x5003bcd9`).** `SYS_CA53_start` writes `0x9880034c = 2` and
   `0x98800360 = 0x200000`, the same `0x988003xx` gates "CPU 2"/"CPU 3" use (`docs/om1-cores-spec.md` §4 item 4); then
   sets ISC "up" flags and calls `0x5003bcd9`, which pokes `0x98800438/400/3c0/394` and a run of `0x988003xx`/`0x988004xx`
@@ -86,7 +90,7 @@ embedded (`CONFIG_IKCONFIG`, recovered to `scratchpad/a53/img/kconfig.txt`, X).
   hle-gaps/4.10.md 4.10.15. The other bits' meanings are **?**. The UART select writes `0x9a500614` (`ARM_UART1`) to
   steer the ARM shell to one of SIODBG/IIC7/SD0..2.
 - **EL3 / PSCI (D).** There is a real **ARM Trusted Firmware BL31** in the bundle: `v2.2(release)` built 2024-04-08,
-  strings `BL31: %s`, `arm_arch_svc`, `std_svc`, `PSCIv1.1`; its reset head sets `SCTLR_EL3`/`VBAR_EL3`/`SCR_EL3`
+  strings `BL31: %s`, `arm_arch_svc`, `std_svc`; its reset head sets `SCTLR_EL3`/`VBAR_EL3`/`SCR_EL3`
   (X, `objdump` of `scratchpad/a53/img/bl31a.bin`). PSCI `method = "smc"` → BL31 at EL3. A second BL31 variant adds an
   lz4 decompressor (strings `SSC_DECMP START`, `lz4 decomp`, `ca53b_write32`). So the SMC/PSCI provider is firmware we
   possess, not the MN. At boot the kernel finds "PSCIv1.1 detected" and starts at EL2 (X on QEMU with a stub BL31).
@@ -108,7 +112,7 @@ provide to reach each phase (§4).
 | GICv3 dist/redist | `0xa0080000` / `0xa00c0000` | `irq-gic-v3` (standard) | standard | model GICv3 (or reuse one); needed before any IRQ |
 | arch timer | — (sysreg) | `arm_arch_timer` | standard | CNTP/CNTV sysregs + one PPI; needed for the scheduler |
 | PSCI / EL3 | smc | ARM TF BL31 v2.2 (in bundle) | standard-ish | run BL31, or stub `CPU_ON`/`SYSTEM_OFF`/`PSCI_VERSION` |
-| UART console | `0x9a500600` (ttyS0), `0x98300000` (ttyS1) | `mn_sio_uart` (builtin) | **custom** | TX reg at membase+`0x18`, status at `+0x44` bit15; see §5 |
+| UART console | `0x9a500600` (ttyS0), `0x98300000` (ttyS1) | `mn_sio_uart` (builtin) | **custom** | TX reg at membase+`0x18`, status at `+0x44` bit15, the TX FIFO's free count at `+0x1c` (not 0); see the register model below |
 | irqcon | `0x99200000`/`0x99300000`/`0x99b00000`/`0x99b80000` | `irqcon_postcore_init`, `irqam32_*` (builtin) | **custom** | the four MN INTC banks; A53 side of the IPI/doorbell |
 | ISC hw lock | `0x97000000` (+`0x200`) | `isc_lock_init` → ioremap | **custom** | byte-per-id test-and-set lock array (`0x97000000+64*id`) |
 | SCCORE ctrl | `0x97f00b80` (len `0x80`) | `scc_init` → ioremap | **custom** | part of the `0x97f00000` shared block |
@@ -123,9 +127,12 @@ provide to reach each phase (§4).
 **Custom `mn_sio_uart` register model (D, kallsyms `mn_sio_uart_serial_in/out` at
 `0xffffff80082934b0`/`..e8`).** `serial_out(port, off, val)`: membase `= *(port+0x10)`; for `off` in `[0x40,0x54]`
 add a bank from `*(port+0x190)`; store word at `membase+off`; `dsb`. `console_putchar` polls status `off 0x44`
-(`tst #0x8000`) then writes the byte to `off 0x18`. That is the whole model needed for console output: a word FIFO at
-`+0x18` and a status word at `+0x44` whose bit 15 means "not ready". (Recovered via the kernel's own `kallsyms`, which
-`scratchpad/a53/tools/kallsyms2.mjs` reconstructs — 18,181 symbols, base-relative, no separate `System.map` needed.)
+(`tst #0x8000`) then writes the byte to `off 0x18`. It also polls `off 0x1c`, the TX FIFO's free count, and waits while
+that is 0 (`0xffffff8008293c3c..0xffffff8008293c44`, D); a write from userspace (`tx_chars` `0xffffff8008294138`) sends
+at most that many bytes and needs the TX interrupt as well (§9). For the kernel's own console output the whole model is
+a free count that is not 0 at `+0x1c`, a word FIFO at `+0x18` and a status word at `+0x44` whose bit 15 means "not
+ready". (Recovered via the kernel's own `kallsyms`, which `scratchpad/a53/tools/kallsyms2.mjs` reconstructs — 18,181
+symbols, base-relative, no separate `System.map` needed.)
 
 **The custom ISC windows, decoded register by register (D).** These are the four windows phase (c) needs; each fact
 is read from the A53's own aarch64 code (`iscdrv.ko` offsets, or kernel VAs against `vmlinux.elf`) and cross-checks the
@@ -179,9 +186,9 @@ These phases are the device budget for an in-emulator LLE, whatever engine runs 
   `syslogd`/`klogd`/`haveged`/`network`/`sccore`/`hhhr`/`dbgterm_server`. The UART trace (`qgdb.sh`, a gdb breakpoint on
   the UART TX register) shows it all the way to "Starting OLYMPUS APP..." and "dbgterm server start!!".
 - **(c) ISC up far enough to answer CPU 1.** Needs the custom devices: `irqcon` (so `iscdrv.ko` can hook its receive
-  IRQ 323), the ISC hw-lock at `0x97000000`, the ISC control block at `0x97f00c00` with node-4's FIFO, and the
-  doorbell at bank `+0x880`. On bare QEMU `iscdrv` cannot start (X: "isc: isc_start failed -6", `ENXIO`, because none
-  of those windows exist and `scc_init`/`isc_lock_init`/`irqcon` all `ioremap`-fault), and `sccore`'s first
+  virtual IRQ 14, §3), the ISC hw-lock at `0x97000000`, the ISC control block at `0x97f00c00` with node-4's FIFO,
+  and the doorbell at bank `+0x880`. On bare QEMU `iscdrv` cannot start (X: "isc: isc_start failed -6", `ENXIO`, because
+  none of those windows exist and `scc_init`/`isc_lock_init`/`irqcon` all `ioremap`-fault), and `sccore`'s first
   `OlyISC_...` call errors. So phase (c) is exactly the work of modelling the four custom windows above plus the
   transport already decoded in `docs/hle-gaps/4.11.md` §4.11.1. Once node-4's FIFO and doorbell exist and the MN side (CPU 1,
   or a JS stand-in for it) drains/fills them, `iscdrv` would start and `sccore`/`isc_socket`/`isc_olnet` would get
@@ -211,10 +218,10 @@ These phases are the device budget for an in-emulator LLE, whatever engine runs 
   details in `tools/a53-oracle/README.md`.
 
 **Custom vs standard, restated.** Custom (registers must be modelled from the kernel's aarch64 code, done above for the
-UART; `irqcon`, `isc_lock`, `scc`, `mn-mmc` remain): `ntcj,irqcon`, `ntcj,mn-sio-1-uart`, the ISC lock/control windows,
-`ntcj,mn-mmc`. Standard (reuse a known model or stub): GICv3, arch timer, PSCI/SMCCC, squashfs, slram, dwc3 (not
-probed). Wi-Fi/BT hardware: stub as absent for phases a–c; to make the Wi-Fi daemons progress you would model the SDIO
-`mn-mmc` enough for `bcmdhd` probe to succeed or intercept at the `wl`/`wpa_supplicant` boundary (§6) — but none of
+UART, `irqcon`, `isc_lock` and `scc`; `mn-mmc` remains): `ntcj,irqcon`, `ntcj,mn-sio-1-uart`, the ISC lock/control
+windows, `ntcj,mn-mmc`. Standard (reuse a known model or stub): GICv3, arch timer, PSCI/SMCCC, squashfs, slram, dwc3
+(not probed). Wi-Fi/BT hardware: stub as absent for phases a–c; to make the Wi-Fi daemons progress you would model the
+SDIO `mn-mmc` enough for `bcmdhd` probe to succeed or intercept at the `wl`/`wpa_supplicant` boundary (§6) — but none of
 that is needed to satisfy CPU 1's ISC traffic, which is what the emulator cares about.
 
 ## 5. Engine options and a recommendation
@@ -239,18 +246,21 @@ engine used only as an oracle.
 
 **Recommendation.** Do not build an A53 interpreter to satisfy the camera GUI. For the emulator's actual goal (running
 the MN firmware far enough to reproduce the camera), the A53 only needs to *answer* CPU 1's ISC messages, so the
-cheapest correct path is the **HLE ISC-node-4 service** already planned (`docs/hle-gaps/4.11.md` §4.11 "Seam"): a JS service
-that replies on ports 26/27 (power), 30/31 (HHHR), 1/2, 3/4, 11..16, etc. Keep the real A53 image + QEMU as the oracle
-that tells you what those replies should be. Treat a full in-JS AArch64 LLE as a separate, optional long-horizon track
-(a "run the camera's own Linux in the browser" showcase), not a prerequisite for anything.
+cheapest correct path is the **HLE ISC-node-4 service** (built since: S-A53ISC, `emu/src/lab/a53isc.mjs`, behind `--wifi
+native`, hle-gaps/4.10.md 4.10.15): a JS service that replies on ports 26/27 (power), 30/31 (HHHR), 1/2, 3/4, 11..16,
+etc. Keep the real A53 image + QEMU as the oracle that tells you what those replies should be. Treat a full in-JS
+AArch64 LLE as a separate, optional long-horizon track (a "run the camera's own Linux in the browser" showcase), not a
+prerequisite for anything.
 
-**Scheduling against the MN cores.** CPU 1 owns the A53 (D). The MN side today emulates **CPU 0 only** (`CPU 2`/`CPU 3`
-and CPU 1 are stand-ins, `ARCHITECTURE.md` C02). So a *native* A53-answers-CPU-1 loop depends on first having an
-emulated CPU 1 and the ISC transport on it — i.e. it sits behind the multi-core work (`docs/hle-gaps/4.6.md` §4.6) and the
-ISC decode (§4.11.1). **But the A53 can be brought up standalone first**, independent of the MN: a lab loader places
-`Image` + DTB (+ squashfs) exactly as the MN loader would (§2) and enters the kernel — which is precisely what the
-QEMU harness here does. So an LLE spike (phase a/b) needs no MN emulation at all; only phase (c) needs the MN side (or
-a JS stand-in for CPU 1's half of the ISC rings) to exchange messages.
+**Scheduling against the MN cores.** CPU 1 owns the A53 (D). Since 2026-12-23 CPUs 1, 2 and 3 run natively by default on
+the three bodies (hle-gaps/4.6.md 4.6.27), and with `--wifi native` CPU 1 exchanges ISC messages with S-A53ISC
+(4.10.15). The rest of this paragraph is from before that: the MN side emulated **CPU 0 only** (`CPU 2`/`CPU 3` and CPU
+1 were stand-ins, `ARCHITECTURE.md` C02). So a *native* A53-answers-CPU-1 loop depended on first having an emulated CPU
+1 and the ISC transport on it — i.e. it sat behind the multi-core work (`docs/hle-gaps/4.6.md` §4.6) and the ISC decode
+(§4.11.1). **But the A53 can be brought up standalone first**, independent of the MN: a lab loader places `Image` + DTB
+(+ squashfs) exactly as the MN loader would (§2) and enters the kernel — which is precisely what the QEMU harness here
+does. So an LLE spike (phase a/b) needs no MN emulation at all; only phase (c) needs the MN side (or a JS stand-in for
+CPU 1's half of the ISC rings) to exchange messages.
 
 ## 6. Wi-Fi / BT hardware
 
@@ -263,15 +273,16 @@ boundary. Not worth it for the emulator's goals.
 
 ## 7. How the QEMU oracle was set up (reproducible)
 
-Inside the `om-emu` VM (`orb -m om-emu bash -c '...'`; qemu-system-aarch64 11.1.2). Scripts in
-`scratchpad/a53/tools/`. The DTB was patched for virt only (`qdts.mjs`): GICv3 moved to virt's `0x8000000`/`0x80a0000`,
-the two SPIs above virt's 64-SPI range (`0x1c0..`, `0x15e`) renumbered into range, RAM rebased to virt's `0x40000000`
-and `mem=0x5140000` added. Then `qemu-system-aarch64 -M virt,gic-version=3 -cpu cortex-a53 -smp 2 -kernel Image -dtb
-... -device loader,file=rootfs.sqfs,addr=...`. QEMU's own PSCI/GIC/timer stand in for BL31 and the SoC. Console was
-captured two ways: a RAM dump + `printk` ring reader (`dmesg.mjs`, finds the `__log_buf` via the recovered
-`log_buf_addr_get`), and a live gdb breakpoint on the UART TX store (`qgdb.sh` + `uart.gdb`). A per-instruction exec
-trace is available via `-d exec,nochain -accel tcg,one-insn-per-tb` for cross-checking a JS interpreter. **None of this
-belongs in `emu/`** — it is an oracle only; the emulator stays pure JS.
+Inside the `om-emu` VM (`orb -m om-emu bash -c '...'`; qemu-system-aarch64 11.1.2). `qdts.mjs`, `dmesg.mjs` and
+`qrun.sh` are in `tools/a53-oracle/`; `nest.mjs`, `cmp3.mjs`, `kallsyms2.mjs`, `qgdb.sh` and `uart.gdb` are not in the
+repository: they were in the uncommitted `scratchpad/a53/tools/`. The DTB was patched for virt only (`qdts.mjs`): GICv3
+moved to virt's `0x8000000`/`0x80a0000`, the two SPIs above virt's 64-SPI range (`0x1c0..`, `0x15e`) renumbered into
+range, RAM rebased to virt's `0x40000000` and `mem=0x5140000` added. Then `qemu-system-aarch64 -M virt,gic-version=3
+-cpu cortex-a53 -smp 2 -kernel Image -dtb ... -device loader,file=rootfs.sqfs,addr=...`. QEMU's own PSCI/GIC/timer stand
+in for BL31 and the SoC. Console was captured two ways: a RAM dump + `printk` ring reader (`dmesg.mjs`, finds the
+`__log_buf` via the recovered `log_buf_addr_get`), and a live gdb breakpoint on the UART TX store (`qgdb.sh` +
+`uart.gdb`). A per-instruction exec trace is available via `-d exec,nochain -accel tcg,one-insn-per-tb` for
+cross-checking a JS interpreter. **None of this belongs in `emu/`** — it is an oracle only; the emulator stays pure JS.
 
 ## 8. The Cortex-A9 sibling design, and whether the LLE plan generalises
 
@@ -306,7 +317,7 @@ tagged "+shmem".
 
 | Daemon | recv port (len) | send port (node, len) | Payload (D) / behaviour |
 |---|---|---|---|
-| `sccore` | 26 (8) | 27 (node 1, 4) | **The SYS_CA53_PWR_MNG pair (live X).** Port-26 request is 8 bytes, byte0 = kind: `1` → `system("/etc/init.d/wifi start &")`; `2` → stop Wi-Fi, reply on 27; `3` → `fork` a prioritised survival child that mallocs `word@+4` bytes and replies on 27, then loops `memset`+`sleep(30)` (`iscdrv.ko+0x10e00`, D). At init `sccore` sends port-27 `{0x01,0,0,0}` = **start-complete** (the reply CPU 1 waits for) after spawning its 3 threads (`iscdrv.ko+0x10fc4`, D). Confirmed live: start-complete arrives, and a kind-3 request returns a port-27 reply echoing the requested size (X, `run-isc.sh`). Also port 14 (NEON freerun benchmark: recv a trigger, run NEON, send result) and port 32 (recv/echo "arm survival inquiry/reply" heartbeat). |
+| `sccore` | 26 (8) | 27 (node 1, 4) | **The SYS_CA53_PWR_MNG pair (live X).** Port-26 request is 8 bytes, byte0 = kind: `1` → `system("/etc/init.d/wifi start &")`; `2` → `system("/etc/init.d/wifi stop")` (`0x10ed0`), whose stop branch only saves the BSA log to the card and stops no daemon (D), then the reply `{2,0,0,0}` on 27; `3` → `fork` a prioritised survival child that mallocs `word@+4` bytes and replies on 27, then loops `memset`+`sleep(30)` (`sccore` `0x10e00`, D). At init `sccore` sends port-27 `{0x01,0,0,0}` = **start-complete** (the reply CPU 1 waits for) after spawning its 3 threads (`sccore` `0x10fc4`, D). Confirmed live: start-complete arrives, and a kind-3 request returns a port-27 reply echoing the requested size (X, `run-isc.sh`). Also port 14, a shell command (`sccore` `0x115b0`, log name `sccore_rcv_shell`, D: a 24-byte handle is received and its buffer attached; the text at `+5` is run with `popen` when byte `+3` is `r`, else the text at `+4` with `system`; an empty answer goes out on port 14 to node 1, so the sender is CPU 1, I; the NEON benchmark `0x11360` is only the command line `sccore ntest` and uses no port) and port 32 (recv/echo "arm survival inquiry/reply" heartbeat). |
 | `hhhr` | 30 (48) | 31 (node 0, 112) | HHHR compute (live X). Port-30 request 48 bytes (matrix sizes + buffer handle); mmaps `/dev/mem`, `ISC_dcache_clean_range` over the result, replies 112 bytes on port 31 to CPU 0 (`hhhr.dis 0x133a0`, D). Confirmed live: a 48-byte request returns a 112-byte port-31 reply to node 0 (X). |
 | `isc_socket` | 3 (64) | 4 (node 1, 64) | BSD-socket bridge. Fixed 64-byte request/response records; 16 send sites = the 16 socket ops (socket/bind/connect/send/recv/…); bulk data through the MN's own buffers, mapped by `/dev/mem` (`isc_socket.dis 0x10e54/0x11220`, D). A TCP server round trip runs live (X, §9.1). |
 | `isc_cgi` | 11 (16), 12, 13, 16 (32) | 11 (node 1, 16), 12, 13, 16 (node 1, 32) | OI.Share HTTP CGI relay, the client side: an HTTP request goes to the MN, the MN's reply comes back, through one `ISC_alloc_mem` buffer (`isc_cgi.dis 0x10ea8..0x11914`, D). A GET and a POST run live (X, §9.1). +shmem. |
@@ -343,9 +354,10 @@ Read from both ends: the A53 handlers (`isc_socket`/`isc_cgi`, armhf) and the MN
 (disasm notation = body offset + `0x50000000`), then run live in the oracle (X, `run-isc.sh` with `iscpeer.mjs`'s
 `scenario=socket` and `scenario=cgi`; the client inside the guest is the console shell's `wget`). The MN request/reply
 helper is `0x517dd738` (socket) and the CGI loops are `0x517dc442` / `0x517dc636`; all bottom out in the ISC service
-stubs `ISC_send_timeout` `0x5002bf41 -> 0x50aa2fe0` and `ISC_receive` `0x5002bf4f -> 0x50aa303c` (and `alloc`/`attach`
-`0x5002bf77`/`0x5002bf81` for bulk data). The JS service that answers as the A53 does is S-A53ISC
-(`emu/src/lab/a53isc.mjs`, wired behind `--wifi native`, hle-gaps/4.10.md 4.10.15; its tests replay these exchanges).
+stubs `ISC_send_timeout` `0x5002bf41 -> 0x50aa2fe0` and `ISC_receive` `0x5002bf4f -> 0x50aa303c` (and `alloc`
+`0x5002bf63`, `free` `0x5002bf6d`, `attach`/`detach` `0x5002bf77`/`0x5002bf81` for bulk data). The JS service that
+answers as the A53 does is S-A53ISC (`emu/src/lab/a53isc.mjs`, wired behind `--wifi native`, hle-gaps/4.10.md 4.10.15;
+its tests replay these exchanges).
 
 **Socket record** (64 B, port 3 in, port 4 out to node 1). `+0` u32 op 1..16; `+4..+0xb` the MN's request id, echoed
 (X); `+0xc` a byte the A53 sets to 1 in every reply: it copies each request into one of 12 slots and marks the slot busy
@@ -369,8 +381,8 @@ with no reply (`0x10f1c`, D). Dispatch is the jump table at `0x1107c`; the handl
 | 11 | close | `+0x10` fd | `+0x14` ret | X | `0x517ddaa5` |
 | 12 | select | `+0x10` a 24-B ISC mem handle to a 4 KiB buffer (below) | `+0x28` ret | X | `0x517ddace` (allocs 4 KiB) |
 | 13 | getsockopt | `+0x10` fd, `+0x14` level, `+0x18` name, `+0x1c` MN buf, `+0x20` len | `+0x24` ret | ? | |
-| 14 | setsockopt | as 13 | `+0x24` ret | ? | |
-| 15 | getsockerr | none ("NOT SUPPORTED") | `+0x10` the errno of the op's new thread | X (0) | |
+| 14 | setsockopt | as 13 | `+0x24` ret | ? | `0x517ddc05` |
+| 15 | getsockerr | none ("NOT SUPPORTED") | `+0x10` the errno of the op's new thread | X (0) | `0x517ddc65` |
 | 16 | setsockerr | none ("NOT SUPPORTED") | nothing | X | |
 
 `send` sends the whole length in chunks of at most 128 KiB and returns the length (`0x130d4`, D; X `0x44`). `recv`
@@ -418,8 +430,8 @@ after its ioctl) presumably rewrites (I). S-A53ISC answers both ops (`emu/src/la
 `REC.udp` in `test/test_a53isc.mjs`), the A53 user address left 0.
 
 **Open.** No MN caller of `recvfrom` was found, and the MN-side users of `select` (which tasks call `0x517ddace`, with
-what sets) were not traced. A `select` the kernel fails (`-1`) and a `recvfrom` whose source does not fit `+0x30` were
-not run live.
+what sets) were not traced; its direct calls are at `0x517e174f`, `0x517e185d`, `0x517e29b9` and `0x517e2b03` (D). A
+`select` the kernel fails (`-1`) and a `recvfrom` whose source does not fit `+0x30` were not run live.
 
 **CGI exchange** (D: `isc_cgi` `0x10ea8..0x11914`, MN `0x517dc330..0x517dc7d1`; X: a GET and a POST through
 `lighttpd`). `isc_cgi` is the client: per HTTP request (the FastCGI loop `0x11988`) it `ISC_alloc_mem`'s 16 KiB
@@ -430,7 +442,7 @@ not run live.
 | inquiry | A53 | 12, 32 | the 24-byte handle, `+0x18` 0 (`0x10ea8`) |
 | accepted | MN | 16, 32 | the record back, `+0x18` 0 (MN `0x517dc3a3` attaches it to check; `isc_cgi` reads only `+0x18`) |
 | request | A53 | 11, 16 | the handle's first 16 bytes, after the A53 wrote the info block into the buffer (`0x114c8`) |
-| taken | MN | 13, 32 | `+4` 0 accepted (MN `0x517dc626`; `isc_cgi` `0x11538` fails the request otherwise) |
+| taken | MN | 13, 32 | `+4` 0 accepted (MN `0x517dc626`; `isc_cgi` `0x11538` fails the request otherwise). For a request without a body the word is the one the request before left (hle-gaps/4.10.md 4.10.20) |
 | reply chunk | MN | 12, 32 | the handle again, `+0x18` 0, once the MN wrote the chunk into the buffer (MN `0x517dc330`) |
 | chunk ack | A53 | 16, 32 | the record after the A53's attach, `+0x18` 0 ok / 1 an error (`0x10ff4`); the MN reads only `+0x18` (`0x517dc389`) |
 | chunk notice | MN | 11, 16 | the handle's first 16 bytes (MN `0x517dc718`) |
@@ -449,8 +461,9 @@ method 2, the body at `+0x414`. The **reply chunk** the MN writes into the same 
 length, `+0xc` u32 a slot (MN: a value from `0x517f55eb` minus 1; `isc_cgi` stores it in its shared memory, `0x10c24`;
 the card slot, which `isc_file` reads back as its drive letter, §9.2), `+0x10` the data, which `isc_cgi` writes to
 FastCGI unchanged, so it starts with the CGI header lines (X: lighttpd took `Content-Type: text/plain` and passed the
-rest to `wget`; the MN's own header formats are at `0x51900788` and `0x5190d456`, D). A request body over one chunk and
-the MN's multi-chunk replies were not exercised live.
+rest to `wget`; the MN's own header formats are at `0x51900788` and `0x5190d456`, D). The MN's own answers start with
+`HTTP/1.1 200 OK` or another status line, not with a CGI `Status:` line (X in the lab, hle-gaps/4.10.md 4.10.20). A
+request body over one chunk and the MN's multi-chunk replies were not exercised live.
 
 ### 9.2 `isc_file` and `isc_olnet`: ports 5/6/8 and 19/20/21 (2026-12-13; D, X)
 
@@ -533,12 +546,14 @@ requests and answers (the header kept between requests) and hands the cmd to a b
 an event with its sender's length. No event was seen live (no radio).
 
 **Open.** The commands' own behaviour is the back end's: with no radio the Wi-Fi ones answer as above (X). With `--wifi
-native` S-A53AP stands for a working module whose access point nobody joins; which commands the MN sends for it is in
-hle-gaps/4.10.md 4.10.18. What the MN does with each event is not read. `isc_file`'s other 34 cmds (directory, write,
-rename, ... by the builders from `0x13408` up to `0x154f0`, none called from the GET) are decoded only as far as the
-table above; size's `+0xc` is ?; FILEISCAM's kind-2 sender `0x5089b5e1` has no caller read. Not exercised live: a read
-over SDRW_BUF_SIZE, a fopen or fread failure, a directory, a slot other than 0, SCAN_RESULTS / AP_INFO's 1446 bytes.
-`blebridge`, `wifi_remocon`, `wifi_upnp` and `wifi_mdns` follow in §9.3.
+native` S-A53AP stands for a working module whose access point only the lab's own station joins (S-WIFIPEER); which
+commands the MN sends for it is in hle-gaps/4.10.md 4.10.18. The MN's reader (`0x517f17a5`) turns `0x4002`, `0x4003`,
+`0x4005`, `0x4006`, `0x4008` and `0x4009` into the manager's commands 22, 23, 31, 26, 32 and 38 and drops the others
+(`0x517f17eb`); 22 and 23 are in 4.10.20. `isc_file`'s other 34 cmds (directory, write, rename, ... by the builders from
+`0x13408` up to `0x154f0`, none called from the GET) are decoded only as far as the table above; size's `+0xc` is ?;
+FILEISCAM's kind-2 sender `0x5089b5e1` is called at `0x5089bc54` and `0x5089bce9` (D), whose functions are not read. Not
+exercised live: a read over SDRW_BUF_SIZE, a fopen or fread failure, a directory, a slot other than 0, SCAN_RESULTS /
+AP_INFO's 1446 bytes. `blebridge`, `wifi_remocon`, `wifi_upnp` and `wifi_mdns` follow in §9.3.
 
 ### 9.3 `wifi_upnp`, `wifi_mdns`, `wifi_remocon` and `blebridge`: ports 24, 25, 1/2 and 28/29 (2026-12-13; D, X)
 
@@ -577,9 +592,9 @@ and stop `0x51804342` (only with the flag set; cleared after); mdns start `0x517
 and stop `0x517e7ee2`. Each sends with `ISC_send_timeout(4, port, rec, 32, 0x7fffffff)` and waits on the same port.
 
 **`wifi_remocon` (1 in; 1 and 2 out): the live view's RTP sender** (`0x10d88..0x11d54`; function names from its log
-strings). At its start it maps `/dev/mem` at `0x2_b69ec000` for `0x72000` bytes, the frame window (`0x10da0`; it exits
-if that fails), and clears its RTP header: version 2, payload type 96, sequence, timestamp and SSRC 0 (`0x10a40`). A
-32-byte record on port 1 (`0x10e2c`), `+0` u32 cmd:
+strings). At its start it maps `/dev/mem` at `0x2_b69ec000` (E146 and E147: `0x2_b6e5c000`) for `0x72000` bytes, the
+frame window (`0x10da0`; it exits if that fails), and clears its RTP header: version 2, payload type 96, sequence,
+timestamp and SSRC 0 (`0x10a40`). A 32-byte record on port 1 (`0x10e2c`), `+0` u32 cmd:
 
 | cmd | fields (D) | what it does (D) | MN sender (D) |
 |---|---|---|---|
@@ -618,18 +633,21 @@ answers at `0x518f407f..0x518f43a4`.
 an address), and a Bluetooth controller for every blebridge command past the start and for its 13 other port-28 senders
 (`0x12bc8..0x15294`, in the BSA callbacks: I from their function names, connections, writes, pairing), whose records are
 not decoded; S-A53ISC sends none of them. Not read: the other blebridge cmds' data layouts (`0x16080..0x1637c`), which
-MN code sends which remocon, upnp, mdns and blebridge request and when, what the MN does with remocon's port-2 answer,
-the strings' meaning (parameters `0xfd`, `0x62f1`), and remocon's cache-maintenance failures (results 1 and 2; not run).
-E147's MN sends command 12, the start of the advertising, 1 s after a start's -102 (X in the lab; the record `+4` 1,
-`+8` 1, `+0xc` 0, then the name and the pass key as digits); its answer without a controller is not measured.
+MN code sends which upnp, mdns and blebridge request and when (remocon's: hle-gaps/4.10.md 4.10.20, where port 2's
+answer is the flow control), the strings' meaning (parameters `0xfd`, `0x62f1`), and remocon's cache-maintenance
+failures (results 1 and 2; not run). E147's MN sends command 12, the start of the advertising, 1 s after a start's -102
+(X in the lab; the record `+4` 1, `+8` 1, `+0xc` 0, then the name and the pass key as digits); its answer without a
+controller is not measured.
 
 ## 10. Open questions
 
 1. The exact meaning of the `0x988003xx`/`0x988004xx` reset/clock/power bits `0x5003bcd9` programs before release (?).
 2. ~~The port-27 start-complete reply~~ — **resolved (§9; confirmed live, X):** `sccore` sends `{0x01,0,0,0}` on port 27
    at init, and the oracle receives it. The port-26 request kinds 1/2/3 are decoded and kind 3 round-trips live (§9);
-   which MN request code maps to A53 power-*off* vs the kinds above is still ? (the MN side `SYS_CA53_PWR_MNG`
-   `0x5003c8f4` was not re-scanned here).
+   the power-*off* is none of them: `SYS_CA53_PWR_MNG`'s request 0 calls SYS_CA53_stop `0x5003beca` (not while the
+   `0x10000` user's flag `0xa32a8750` is set, unless the request is that user's), which rings the doorbell `0x8000` at
+   `0x99200880` and waits until `0xa32a8748` is 0 (D; hle-gaps/4.10.md 4.10.15; the task's loop is `0x5003c8f4`, request
+   1 the start `0x5003c9ec`, 0 the stop `0x5003ca4e`).
 3. ~~Per-port payload formats~~ — **resolved (§9/§9.1, D; sccore + hhhr confirmed live, X):** message lengths and the
    sccore/hhhr bodies are decoded and round-trip live; the 64-byte socket record and 32-byte CGI record field layouts are
    now named (§9.1, D) and paired with the MN CPU-1 marshallers in the E143 block; `isc_file`'s and `isc_olnet`'s records

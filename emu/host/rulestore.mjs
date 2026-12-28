@@ -36,7 +36,7 @@ export function armRules(image, imageSha, model, { sources = ruleSources().map((
       fs.mkdirSync(dir, { recursive: true });
       const tmp = `${file}.tmp-${process.pid}${isMainThread ? '' : 'w'}`;
       fs.writeFileSync(tmp, v8.serialize(map));
-      fs.renameSync(tmp, file);
+      fs.renameSync(tmp, file); fresh = false;
       const age = (f) => fs.statSync(path.join(dir, f)).mtimeMs;
       const old = fs.readdirSync(dir).filter((f) => f.startsWith(`${model}-`) && f.endsWith('.bin')).sort((a, b) => age(b) - age(a));
       for (const f of old.slice(KEEP)) fs.rmSync(path.join(dir, f), { force: true });

@@ -478,7 +478,11 @@ export function c3dBoardUnits() {
   ok((c3d !== undefined) === (has === 'c3d'), `${MODEL}: ${has === 'c3d' ? 'the core' : 'no core'} at 0x9c200000`);
   if (has === 'imgpipe') ok(imgpipe !== undefined && BOARD.imgpipe.base === B, 'E143 keeps its pipeline block at 0x9c200000');
   const threw = (fn) => { try { fn(); return ''; } catch (e) { if (e !== BUS && e.code !== 2) throw e; return errors.join('') || 'a bus error'; } };   // a CPU access's bus error is fault 2
-  if (!c3d) return { checks: t.checks, bad: [...t.bad, ...(threw(() => { st32(B + 0x10d0, 1); }).includes('om1.c3d') ? ['another body answers as the core'] : [])] };
+  if (!c3d) {
+    const said = threw(() => { st32(B + 0x10d0, 1); });
+    ok(said !== '' && !said.includes('om1.c3d'), `${MODEL}: a store at the core's list start is refused, and not by the core: ${said || 'taken'}`);
+    return { checks: t.checks, bad: t.bad };
+  }
   // the device owns its three interrupts from the start, idle or not: a test line on one of them is refused (src/dev/intc.mjs ERR_TEST_DRIVEN)
   const owned = (list) => list.filter((q) => intc.driven[q]).join(' ');
   ok(owned([159, 160, 161]) === '159 160 161', `of its interrupts 159 to 161 the idle device drives: ${owned([159, 160, 161])}`);
@@ -596,7 +600,7 @@ export async function c3dDefault() {
 // ---- Color Creator in a play session
 // the keys from the shooting screen to it, and where its wheel's centre is on the 720 x 480 screen (X: each body's frame)
 // (E144's and E148's keys are those of emu/test/test_c3dvg.mjs in xulfr's fork, xulfr/om-emu at 45867e50)
-const SCREEN = {
+export const SCREEN = {
   E137: { keys: ['ok', 'right', 'right', 'right', 'ok', ...Array(7).fill('right'), 'info'], at: [560, 240] },
   E144: { keys: ['ok', 1500, 'right', 'right', 'right', 600, 'ok', 900, ...Array(7).fill('right'), 'info', 900], at: [560, 240] },
   E148: { keys: ['ok', 'ok', 1500, ...Array(7).fill('right'), 900, 'down', 900], at: [550, 240] },
@@ -646,7 +650,7 @@ async function creator({ c3d = 'model', mutant = null, live = true, gap = STEP_M
     };
     const shot = (name) => { const [w, h, ycc] = s.frame('boundary'); r.frames[name] = [w, h, Uint32Array.from(ycc, (v) => { const [R, G, B] = ycc_to_rgb(v & 0xffffff); return (R << 16 | G << 8 | B) >>> 0; })]; };
     idle(1500);
-    if (live) { pl.run_input({ type: 'scene', change: { liveview: true } }); idle(500); }
+    if (live) { pl.run_input({ type: 'scene', change: { liveview: true, preset: 'grey' } }); idle(500); }    // grey: the checks read its colours at fixed points
     try {
       for (const k of SCREEN[MODEL].keys) if (typeof k === 'number') idle(k); else press(k);
       shot('open');
@@ -872,7 +876,7 @@ export async function c3dRepeat(dir = null) {
       idle(pl, 1500);
       // with the lens focused once: the first S1's focus changes the scene's blur, and each opening is compared with the
       // screen after an S1
-      const scene = () => { give(pl, { type: 'scene', change: { liveview: true } }, 500); keys(pl, ['s1', 900]); };
+      const scene = () => { give(pl, { type: 'scene', change: { liveview: true, preset: 'grey' } }, 500); keys(pl, ['s1', 900]); };
       scene();
       for (let i = 0; i < times; i++) {
         const before = copies(pl);
@@ -1051,6 +1055,7 @@ export async function c3dStartUnits() {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
+  (await import('./testrun.mjs')).partNamed(process.argv.slice(2).filter((x, i, all) => all[i - 1] !== '--frames'), ['--default', '--session', '--again', '--repeat', '--frames']);
   if (process.argv.includes('--default')) {
     const r = await c3dDefault();
     for (const b of r.bad) console.log('  FAIL', b);

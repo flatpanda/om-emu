@@ -1,21 +1,22 @@
 // CPU 3 natively (--cpu3 auto, the default on E143 since 2026-12-02, or native; src/lab/cpu3.mjs, src/core/cores.mjs;
 // docs/hle-gaps/4.6.md 4.6.13, 4.6.15), E143:
 //   cores3Units  (no firmware) a machine with the cores option's more: [3]: each core reads its own core number at
-//                0x8050 and stores into its own local RAM at 0x50000000; core 0's quantum gives core 2 and core 3 a turn
-//                each; a doorbell and a level on bank 3 raise core 3's request and neither core 2's nor core 0's; a
-//                snapshot and restore keep core 3's state, and after the restore a doorbell on bank 3 again raises core
-//                3's request alone (the controller's per-bank records survive the machine's snapshot walker); the
-//                option refuses core 0 and a core given twice
+//                0x8050, stores it into its own local RAM at 0x50000000 and reads it back; core 0's quantum gives core 2
+//                and core 3 a turn each; a doorbell and a level on bank 3 raise core 3's request and neither core 2's nor
+//                core 0's; a snapshot and restore keep core 3's state, and after the restore a doorbell on bank 3
+//                again raises core 3's request alone (the controller's per-bank records survive the machine's snapshot
+//                walker); the option refuses core 0 and a core given twice
 //   cpu3Session  a session with --cpu3 stand-in (and --cpu1 stand-in) has no third core (the machine's other cores [2], S-DISPFRAME and
 //                S-CPU3 in use), nor one with --cpu2 stand-in (auto follows CPU 2); in a default session the third
 //                core runs CPU 3 from its entry 0x5000928d through its kernel
 //                (K-BOOTSYNC3, K-STARTBITS) to its idle loop's halt 0x50038b09, BOOT_CPU3's boot jobs skipped
 //                (H-CPU3JOBS) and USTART_L3 returning at its entry (H-CPU3LOADER), its 18 static tasks created;
 //                DISP_FRAME starts on it through OlyTaSt from CPU 0 (H-CPU3TASKS) and waits on its flag; the shooting
-//                screen with the live scene, S1 down (the AF frame and indicator) and S1 up give the frames of the
-//                stand-in session's S-DISPFRAME, the frame mode's and the AF upload's posts reaching DISP_FRAME through
-//                core 3's IRQ 324 (no S-CPU3 drain, no S-DISPFRAME turn), its DISPLAY cmd 6 served by S-DISPQ3, and
-//                its first device accesses the log mark's us clock read and the VSC registers its swap wait reads;
+//                screen with the live scene, S1 down (the AF indicator; the AF frame's place left out) and S1 up give the
+//                frames of the stand-in session's S-DISPFRAME, and the AF frame there is the firmware's own, 14 x 16;
+//                the frame mode's and the AF upload's posts reach DISP_FRAME through core 3's IRQ 324 (no S-CPU3 drain,
+//                no S-DISPFRAME turn), its DISPLAY cmd 6 served by S-DISPQ3, and its first device accesses the log
+//                mark's us clock read and the VSC registers its swap wait reads;
 //                the control cpu3-no-dispq3 leaves DISP_FRAME waiting for DISPLAY's reply and the AF frame undrawn;
 //                --cpu3 native without native CPU 2 is refused. MDET on core 3 (H-CPU3MDET), in the default session
 //                after those frames: subject detection at MOTOR_SPORTS starts MDET's six tasks on core 3 through
@@ -34,8 +35,10 @@
 //                natively, and MDET's frame table stops)
 //   node emu/test/test_cpu3.mjs [--units]
 import { fileURLToPath } from 'node:url';
+import { shoot, AF_BOX } from './test_cpu1.mjs';
 
 const MOV_ID = [0x30, 0x50, 0x80], ST = (a) => [0xFC, 0x81, a & 0xff, (a >>> 8) & 0xff, (a >>> 16) & 0xff, a >>> 24];
+const LD = (a) => [0xFC, 0xA4, a & 0xff, (a >>> 8) & 0xff, (a >>> 16) & 0xff, a >>> 24];   // mov (abs32),d0
 const IMM = (v) => [0xFC, 0xCC, v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, v >>> 24];
 export async function cores3Units() {
   const bad = [];
@@ -44,21 +47,22 @@ export async function cores3Units() {
   const { createMachine } = await import('../src/machine.mjs');
   const m = createMachine({ rom: new Uint8Array(0x1000), insnLimit: 0, cores: { second: 2, more: [3], quantum: 1000 } });
   const P0 = 0xA3000000, P2 = 0xA3000100, P3 = 0xA3000180, OUT = 0xA3000800;
-  // core 0: its number to OUT, then a loop; cores 2 and 3: theirs to OUT + 4 / + 8 and into their local RAM, a loop
+  // core 0: its number to OUT, then a loop; cores 2 and 3: theirs to OUT + 4 / + 8 and into their local RAM, then a
+  // loop that reads it back from there to OUT + 12 / + 16
   m.dbgWrite(P0, Uint8Array.from([...MOV_ID, ...ST(OUT), 0x44, 0xCA, 0xFF]));
-  m.dbgWrite(P2, Uint8Array.from([...MOV_ID, ...ST(OUT + 4), ...ST(0x50002000), 0x48, 0xCA, 0xFF]));
-  m.dbgWrite(P3, Uint8Array.from([...MOV_ID, ...ST(OUT + 8), ...ST(0x50002000), 0x48, 0xCA, 0xFF]));
-  m.dbgWrite(OUT, new Uint8Array(12).fill(0xEE));
+  m.dbgWrite(P2, Uint8Array.from([...MOV_ID, ...ST(OUT + 4), ...ST(0x50002000), ...LD(0x50002000), ...ST(OUT + 12), 0xCA, 0xF4]));
+  m.dbgWrite(P3, Uint8Array.from([...MOV_ID, ...ST(OUT + 8), ...ST(0x50002000), ...LD(0x50002000), ...ST(OUT + 16), 0xCA, 0xF4]));
+  m.dbgWrite(OUT, new Uint8Array(20).fill(0xEE));
   const regs = m.getRegs(); regs[9] = P0; regs[10] = 0; regs[15] = 0; m.setRegs(regs);
   m.cores.start(P2, 0); m.cores.start(P3, 0, {}, 3);
   m.cores.interleave = true;
   m.cont({ budget: 10000 }); m.halt();
-  const out = m.dbgRead(OUT, 12), u32 = (b, o) => (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) >>> 0;
+  const out = m.dbgRead(OUT, 20), u32 = (b, o) => (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) >>> 0;
   ok(u32(out, 0) === 0 && u32(out, 4) === 2 && u32(out, 8) === 3, `the core numbers: ${u32(out, 0)}, ${u32(out, 4)}, ${u32(out, 8)}`);
   const s2 = m.cores.state(), s3 = m.cores.state(3);
   ok(s2.turns >= 9 && s3.turns >= 9 && s3.insns >= 9000 && s3.insns <= 11000 && !s3.parked, `a turn each per quantum: core 2 ${s2.turns} turns, core 3 ${s3.turns} turns ${s3.insns} instructions`);
-  // each core's local RAM is its own: switch to core 3's page through a turn's view is not possible from here, so the
-  // check reads core 0's flash view (blank) and the stores' count
+  // each core's local RAM is its own: what cores 2 and 3 read back is their own store, and core 0's flash view is blank
+  ok(u32(out, 12) === 2 && u32(out, 16) === 3, `each core's local RAM is its own: core 2 reads back ${u32(out, 12)}, core 3 ${u32(out, 16)}`);
   ok(m.dbgRead(0x50002000, 4).every((b) => b === 0), 'core 0 sees its flash view at 0x50002000');
   // bank 3: a doorbell bit, then IRQ 324's level 2 (+0x510) from core 0's code
   const P0b = 0xA3000200;
@@ -114,31 +118,13 @@ export async function cpu3Session() {
   const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true };
   // the frame's words (a plain array of RGB words) hashed
   const sha = (words) => createHash('sha256').update(Uint32Array.from(words)).digest('hex').slice(0, 16);
-  // S-AFOSD's AF frame, 60 x 60 about the target, left out of the frame at S1: the session with the stand-in TAKE keeps it
-  // to S1's end; with the native TAKE the firmware's AF module uploads its own, 14 x 16, and takes it off about 0.5 s
-  // after S1 (X; docs/hle-gaps/4.4.md 4.4.19)
-  const AF_BOX = [422, 272, 481, 331];
-  // the live scene on the shooting screen, 300 ms, S1 down and 600 ms (the AF frame), S1 up and 600 ms: 300 ms is past
-  // the histogram's first bins of the live scene under control camapp 3 (test_cpu1.mjs shoot)
-  const shoot = (pl) => {
-    const s = pl.session, lab = s.lab;
-    let seq = 1;
-    const input = (inp) => { const q = seq++; pl.apply({ ...inp, t_wall: pl.wall(), seq: q }); return pl.box.pop(q); };
-    const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) { s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); s.frame(); } };
-    const frame = (box = null) => { const [width, , w] = s.frame(), p = Uint32Array.from(w); if (box) for (let y = box[1]; y <= box[3]; y++) p.fill(0, y * width + box[0], y * width + box[2] + 1); return sha(p); };
-    const logs = [];
-    input({ type: 'scene', change: { liveview: true } });
-    idle(300);
-    const f0 = frame();
-    logs.push(...s.camapp.log.filter(([k]) => k === 'dispframe' || k === 'cpu3'));
-    input({ type: 'key', id: 's1', action: 'down' });
-    idle(600);
-    const f1 = frame(AF_BOX);
-    input({ type: 'key', id: 's1', action: 'up' });
-    idle(600);
-    const f2 = frame();
-    logs.push(...s.steps.flatMap((x) => x.camapp ?? []).filter(([k]) => k === 'dispframe' || k === 'cpu3'));
-    return { frames: [f0, f1, f2], s3: logs.length };
+  // the frames of test_cpu1.mjs shoot (the scene at one lab time past the start's date prompt), and the number of the
+  // log's rows of the stand-ins for DISP_FRAME and CPU 3
+  const take = (pl) => {
+    const s = pl.session, logs = [], of = (rows) => rows.filter(([k]) => k === 'dispframe' || k === 'cpu3');
+    const got = shoot(pl, sha, () => logs.push(...of(s.camapp.log)));
+    logs.push(...of(s.steps.flatMap((x) => x.camapp ?? [])));
+    return { ...got, s3: logs.length };
   };
   let ref = null, dfStop = null;
   {
@@ -149,8 +135,8 @@ export async function cpu3Session() {
       const s = pl.session, used = pl.stand_ins_in_use();
       ok(s.lab.sim.m.cores.others.join() === '2' && s.cpu3 === null && pl.opts().cpu3 === 'stand-in' && used.includes('S-DISPFRAME') && used.includes('S-CPU3')
         && !used.includes('H-CPU3TASKS'), `stand-in: no third core (${s.lab.sim.m.cores.others}), S-DISPFRAME and S-CPU3 in use`);
-      ref = shoot(pl);
-      ok(new Set(ref.frames).size === 3, `stand-in: S1 down and up change the frame (${ref.frames})`);
+      ref = take(pl);
+      ok(new Set(ref.frames).size === 3 && ref.af.n > 0, `stand-in: S1 down and up change the frame (${ref.frames}), the AF frame ${JSON.stringify(ref.af)}`);
     } catch (e) { bad.push(`stand-in: ${e.message.slice(0, 600)}`); }
     pl.close_session();
   }
@@ -185,10 +171,12 @@ export async function cpu3Session() {
       const k3 = new NativeKernel(lab, 3), tasks = k3.tasks(), df = 0x300D;
       ok(k3.kcb_addr === KCB3 && tasks.size >= 18 && k3.entry(df) === 0x5100D05A && (k3.state(df) & 0xF) === 4 && k3.state(0x300E) === 0x10 && !c3.posts.some((p) => p.task === '0x300e'),
         `native: CPU 3's kernel has ${tasks.size} tasks, DISP_FRAME waits (${k3.state(df)}), USTART_L3 dormant with no cross-core call (${k3.state(0x300E)})`);
-      const got = shoot(pl), after = c3.status();
+      const got = take(pl), after = c3.status(), [ax0, ay0, ax1, ay1] = got.af.box ?? AF_BOX, [CX, CY] = [0, 1].map((k) => (AF_BOX[k] + AF_BOX[k + 2]) / 2);
       // the turn whose run sent DISPLAY its first message: 2 (S1's) under camapp 1, 1 (the first) under camapp 3
       dfStop = c3.df_turns.filter(([, t]) => t <= (c3.display_msgs[0]?.lab_ns ?? -1)).length;
       ok(ref !== null && JSON.stringify(got.frames) === JSON.stringify(ref.frames), `native: the frames as S-DISPFRAME's (${got.frames} vs ${ref?.frames})`);
+      ok(got.af.n > 0 && ax1 - ax0 < 14 && ay1 - ay0 < 16 && ax0 < CX && ax1 > CX && ay0 < CY && ay1 > CY && got.af.colour === ref?.af.colour,
+        `native: DISP_FRAME draws the firmware's AF frame at S1, 14 x 16 at most, about the target, in the colour of S-DISPFRAME's (${JSON.stringify(got.af)} vs ${JSON.stringify(ref?.af)})`);
       ok(got.s3 === 0 && c3.df_turns.length >= 3 && c3.df_turns.some(([b]) => b === 0x14) && c3.display_msgs.length >= 1 && c3.display_msgs.every((d) => d.cmd === 6 && /^0x3/.test(d.reply)),
         `native: DISP_FRAME's turns on core 3 (${JSON.stringify(c3.df_turns)}), no S-CPU3 drain or S-DISPFRAME turn (${got.s3}), its DISPLAY messages through S-DISPQ3 ${JSON.stringify(c3.display_msgs)}`);
       const dev = c3.run_devices.get('0x300d'), devs = new Set((dev?.first ?? []).map(([, a, , , r]) => `${r} ${a}`));
@@ -205,9 +193,9 @@ export async function cpu3Session() {
     const pl = new Player({ ...args, cpu3: 'native', x_mutant: 'cpu3-no-dispq3' }, env);
     try {
       pl.open_session();
-      const got = shoot(pl), c3 = pl.session.cpu3;
-      ok(ref !== null && got.frames[1] !== ref.frames[1] && c3.display_msgs.length === 0 && dfStop > 0 && c3.df_turns.length === dfStop,
-        `control cpu3-no-dispq3: no AF frame (${got.frames[1]} vs ${ref?.frames[1]}), DISP_FRAME stops after ${c3.df_turns.length} turns (want ${dfStop})`);
+      const got = take(pl), c3 = pl.session.cpu3;
+      ok(ref !== null && got.af.n === 0 && got.frames[1] !== ref.frames[1] && c3.display_msgs.length === 0 && dfStop > 0 && c3.df_turns.length === dfStop,
+        `control cpu3-no-dispq3: no AF frame (${JSON.stringify(got.af)}), its indicator missing too (${got.frames[1]} vs ${ref?.frames[1]}), DISP_FRAME stops after ${c3.df_turns.length} turns (want ${dfStop})`);
     } catch (e) { bad.push(`control cpu3-no-dispq3: ${e.message.slice(0, 600)}`); }
     pl.close_session();
   }

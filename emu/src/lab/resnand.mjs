@@ -39,9 +39,9 @@
 // heads' version 0x0100), and with the area erased res_size(2, 0) = 0xffffffff (test/test_resnand.mjs).
 // E146 and E147 (D, their loaders 0x501ada65 and 0x501b5a59, read by src/fw/facts.mjs resTables): the same reads but
 // for the sound index at 0x4e3e0000 (the flash access guard's window 0x4e3e0000..0x4e420000), the images block's at
-// 0x4e1a0000 and eleven sub-indexes (their byte map has no 0x800a); E147's table pointers elsewhere. X (2026-11-22):
-// 15 reads; E146 res_size(0, 0) = 0xe7000, E147 0x11ae00; res_version(3) on E147 0x10000000 (its images head's
-// version 0x1000); the lens data lookup reads the same 13824-byte record at 0x4709de00.
+// 0x4e1a0000 and eleven sub-indexes (their byte map has no 0x800b, the face dictionary); E147's table pointers
+// elsewhere. X (2026-11-22): 15 reads; E146 res_size(0, 0) = 0xe7000, E147 0x11ae00; res_version(3) on E147 0x10000000
+// (its images head's version 0x1000); the lens data lookup reads the same 13824-byte record at 0x4709de00.
 // E134, E139, E144 and E148 (docs/hle-gaps/4.7.md 4.7.69, D unless tagged): the same reads with eleven sub-indexes, and
 // two more between the images' index and the large data's: one of no bytes (the type 17's, which reads nothing) and
 // 1024 bytes of an area the firmware writes itself (the type 18's, resTables' user). No update carries that area, and

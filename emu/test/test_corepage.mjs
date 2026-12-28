@@ -3,7 +3,8 @@
 //   both cores run code at the same address 0x47000800 with a counter at the same address 0x47000700, core 1's code
 //   written there by core 1 itself, as its firmware does: each sees its own, through many turns; a snapshot taken
 //   between them and restored after core 1 has run other code there gives the same run again; without the option the
-//   page is shared and core 1's own one is 0x50000000, and no other page can be asked for
+//   page is shared and core 1's own one is 0x50000000, and no other page can be asked for; the pages of core 1 watched
+//   while it takes its turns get their fast read entry back once the watch is gone
 //   node emu/test/test_corepage.mjs
 import { fileURLToPath } from 'node:url';
 
@@ -54,6 +55,16 @@ export async function corePageUnits() {
   m.restore(snap);
   const again = run(m);
   ok(JSON.stringify(again) === JSON.stringify(first) && again[0] > a0 && again[1] > a1, `the run from the snapshot, again: ${again.map((x) => x.toString(16))}, first ${first.map((x) => x.toString(16))}`);
+  // a watch on core 1's two pages held over its turns, then cleared on core 0: its fast read entries are back at its next
+  // turn, and off for as long as the watch is set (the control)
+  const pagesOf1 = () => { m.cores.select(1); const r = [0x0000, 0x4700].map((p) => pageState(p).rp >= 0); m.cores.select(0); return r.join(); };
+  const before = pagesOf1();
+  m.setWatchpoints([{ id: 0, lo: 0x8050, hi: 0x8054, kind: 1, stop: false }, { id: 1, lo: WORD + 0x40, hi: WORD + 0x44, kind: 1, stop: false }]);
+  run(m);
+  const during = pagesOf1();
+  m.setWatchpoints([]);
+  const after = pagesOf1();
+  ok(before === 'true,true' && during === 'false,false' && after === 'true,true', `core 1's fast read entries before, during and after a watch: ${before} ${during} ${after}`);
   // the default: page 0x5000 is core 1's own and 0x4700 is shared, so core 1's code there replaces core 0's
   const d = made({ second: 1, quantum: 1000 });
   run(d);

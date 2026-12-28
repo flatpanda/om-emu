@@ -1,10 +1,10 @@
 // Setup pages that stopped or froze a play session (docs/hle-gaps/4.4.md 4.4.18), E143, E146 and E147 (OM_EMU_MODEL):
 //   certSession  the Certification page: MENU, five RIGHTs, six DOWNs and OK draw it with the NAND extract the hosts
-//                keep, the frame the one a session on the whole .BIN draws (openSession nand 'bin'); the page reads
-//                record 603 of the images block (E143 0x4e22b800, 88576 bytes, E147 0x4e1e8a00, 76288 bytes, above the
-//                extract's RECORD_MAX); MENU twice goes back to shooting. Controls: the frame is not the Setup page's,
-//                and with that record refused, as the extract before it kept the images refused it, the page's step fails
-//                in S-RESNAND
+//                keep, the frame the one a session on the whole .BIN draws (openSession nand 'bin', which reads
+//                nothing of the extract); the page reads record 603 of the images block (E143 0x4e22b800, 88576 bytes,
+//                E147 0x4e1e8a00, 76288 bytes, above the extract's RECORD_MAX); MENU twice goes back to shooting.
+//                Controls: the frame is not the Setup page's, and with that record refused, as the extract before it
+//                kept the images refused it, the page's step fails in S-RESNAND
 //   pixmapSession  Pixel Mapping, Yes (S-PIXMAP): the Busy screen comes, the mapping ends by itself and the menu is back
 //                as before, the stand-in is reported; S1 and S2 after it put a picture on the card. The mapping asked the
 //                driver for one exposure and no detection. Control: with the exposure's request unknown, as before, the
@@ -52,7 +52,7 @@ export async function certSession() {
     const x = await page({}, true), b = await page({ nand: 'bin' }, false);
     ok(!x.error && x.gui?.startsWith('SS_MENU') && x.reads.some(([a, n]) => a === rec.address && n === rec.size),
       `the page on the extract: ${x.error ?? x.gui}, its reads ${(x.reads ?? []).map(([a, n]) => `${h8(a)}+${n}`).join(' ')}, want ${h8(rec.address)}+${rec.size}`);
-    ok(!b.error && x.frame && x.frame === b.frame, `its frame ${x.frame}, the whole .BIN's ${b.frame} ${b.error ?? ''}`);
+    ok(!b.error && b.reads?.length === 0 && x.frame && x.frame === b.frame, `its frame ${x.frame}, the whole .BIN's ${b.frame}, drawn with ${b.reads?.length} reads of the extract ${b.error ?? ''}`);
     ok(x.frame !== x.setup && x.setup === b.setup, `the frame is the page's (${x.frame}), not the Setup tab's (${x.setup}, ${b.setup})`);
     ok(x.back?.ok && x.back.gui === SHOOTING, `MENU twice from the page: ${JSON.stringify(x.back?.error ?? x.back?.gui)}`);
     refuse = true;

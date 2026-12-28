@@ -11,7 +11,9 @@
 // CPU 1 (engine.submit), and what the CPU 1 side does next is done here in its order (D: the DSP task's request
 // path): a packet from engine.alloc holds the 17 copied words, the job, the two flag bytes; the slot's word
 // (engine.slots) points at it; the start (engine.start) calls the job's setter, which programs the engine device, and
-// its go starts the job on the port; status, then the finisher when status bit 0 is set, then the stop. The program
+// its go starts the job on the port; status (the engine's end, bit 5: 0 for a job the port refused); at an end the end
+// routine and, when bit 0 of its answer is set, the finisher; then the stop. The status is asked first, since the end
+// routine's write of the control word clears bit 5. The program
 // load the wrapper calls (engine.load) returns at once: the programs are placed at their DRAM addresses when the
 // session opens, as the boot loader would (the lab does not run that step).
 //
@@ -86,7 +88,7 @@ export class DspJobs {
     this.sim.write(this.E.slots + 4 * slot, w);
     lab.call(E.start, { a0: pkt + 8, d0: 0, d1: 1 }, null, null, LIMIT);
     const status = lab.call(E.status, { a0: pkt + 8 }, null, null, SHORT).d0 >>> 0;
-    if (status & 1) lab.call(E.finisher, { a0: pkt + 8, d0: 0 }, null, null, SHORT);
+    if (status & 1 && lab.call(E.end, { a0: pkt + 8 }, null, null, SHORT).d0 & 1) lab.call(E.finisher, { a0: pkt + 8, d0: 0 }, null, null, SHORT);
     lab.call(E.stop, { a0: pkt + 8 }, null, null, SHORT);
     return { job, status, submitted: { job: sub.job, d1: sub.d1, a1: sub.a1 }, jobs: this.engine.jobs.slice(first) };
   }

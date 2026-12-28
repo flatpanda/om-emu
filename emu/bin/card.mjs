@@ -31,6 +31,7 @@ import { cardSectors, SECTOR } from '../src/lab/sdcard.mjs';
 import { openCardFs, cardDevice, fatStamp, FIXED_STAMP, CardFsError } from '../src/lab/cardfs.mjs';
 import { openVolume } from '../refs/volume.mjs';
 import { mbrPartition } from '../refs/fat.mjs';
+import { RefError } from '../refs/errors.mjs';
 import { cameraPhoto } from '../web/photo.mjs';
 
 const PROG = 'card.mjs';
@@ -62,6 +63,8 @@ const volumeOf = (card, file) => {
   if (read(0, 1).every((v) => v === 0)) throw new Refused(`${file}: the card is blank (not formatted): node emu/bin/card.mjs new formats one`);
   try { return openVolume(read); } catch (e) { throw new Refused(`${file}: ${e.message}`); }
 };
+// fn's answer; what a reader refuses (a broken chain, a path with '..') is a refusal with the card's name
+const reading = (file, fn) => { try { return fn(); } catch (e) { if (e instanceof RefError) throw new Refused(`${file}: ${e.message}`); throw e; } };
 const giB = (sectors) => sectors / 2097152;
 const fatDate = (date, time) => `${1980 + (date >> 9)}-${String(date >> 5 & 15).padStart(2, '0')}-${String(date & 31).padStart(2, '0')} ${String(time >> 11).padStart(2, '0')}:${String(time >> 5 & 63).padStart(2, '0')}`;
 // --stamp's value as a FAT stamp; fail: the parsed options' usage error
@@ -165,8 +168,8 @@ async function main(argv) {
   if (!Object.hasOwn(COMMANDS, cmd)) throw new UsageError(`unknown command ${cmd}`, `usage: ${usageAll}`);
   const a = parseArgs(`${PROG} ${cmd}`, rest, COMMANDS[cmd]);
   if (cmd === 'new') return cmdNew(a);
-  if (cmd === 'ls') return cmdLs(a);
-  if (cmd === 'get') return cmdGet(a);
+  if (cmd === 'ls') return reading(a.card, () => cmdLs(a));
+  if (cmd === 'get') return reading(a.card, () => cmdGet(a));
   return cmdWrite(cmd, a);
 }
 

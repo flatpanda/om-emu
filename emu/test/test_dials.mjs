@@ -22,6 +22,8 @@ const SHOOTING = 0x0108, LLPSW = 0x121C, MASK_LENS = 1 << 20;
 const WRITER = 0x5014BAE6, RAW_GET = 0x503EE3BF, TOUCH_MASK = 0x603660B4, LENS_POWER = 0x502C091E;
 const CODES = { main: 0x02031902, sub: 0x02031903 };
 const ALL = ['P', 'S', 'A', 'M', 'iAUTO'];
+// (X: these two dials have no iAUTO; every body's has the other four)
+const NO_IAUTO = ['E139', 'E134'];
 // the Fn lever's position (E125, E118: at the start's the dials change the settings 6 and 9 at P)
 const BODIES = { E144: {}, E148: {}, E139: {}, E134: {}, E137: {}, E142: {}, E133: {}, E122: {}, E125: { lever: 1 },
   E140: {}, E130: {}, E120: {}, E118: { lever: 1 } };
@@ -88,15 +90,18 @@ const CASES = {
     else ok(s.lens === null && s.slens_locked && s.app_touch && used().includes('S-LENS') && !used().includes('S-TOUCHMAP'), `S-LENS locked on the mount, no touch stand-in: ${used().filter((x) => /LENS|TOUCHMAP/.test(x))}`);
     ok(llpsw() === 1 && !(mask() & MASK_LENS), `LLPSW released (its bit 1: ${llpsw()}), the touch inhibit mask ${hx(mask())} without bit 20`);
     ok(dials.length === (MODEL === 'E133' ? 1 : 2), `the dials wired: ${dials}`);
+    const raised = {};                             // the word the writer raises, by dial and sign
     for (const w of dials) {
       const k = slots.slot(CODES[w]), at = slots.words(k), lo = slots.base + slots.stride * k;
       for (const n of [1, -1]) {
         const got = write(w, n), want = at + (n > 0 ? 0 : 2), up = got.filter((x) => x[2] === x[1] + 1 && x[0] === want);
+        raised[`${w}${n}`] = up[0]?.[0];
         ok(up.length === 1 && got.length <= 2 && got.every(([a]) => a >= lo && a < lo + slots.stride), `${w}${n > 0 ? '+' : ''}${n}: the writer adds 1 at ${hx(want)} and at most moves the slot's position besides: ${J(got.map(([a, x, y]) => [hx(a), x, y]))}`);
       }
       ok(lab.sim.u32(at) === 0, `${w}: the counter words ${hx(at)} read by the GUI: ${hx(lab.sim.u32(at))}`);
     }
     for (const name of ALL) {
+      ok(has(name) === !(name === 'iAUTO' && NO_IAUTO.includes(MODEL)), `${name}: ${has(name) ? '' : 'not '}on the mode dial`);
       if (!has(name)) continue;
       const on = mode(name), p0 = plan();
       ok(on, `${name}: the shooting screen: 0x${lab.state().toString(16)}`);
@@ -104,6 +109,7 @@ const CASES = {
         const [id, value] = name === 'P' ? (P_SETS_OF[MODEL] ?? P_SETS)[w] : [], v0 = id && raw(id);
         const a = dial(w, 1), p1 = plan(), v1 = id && raw(id), b = dial(w, -1), p2 = plan();
         ok([a, b].every((r) => same(r.codes, [hx(CODES[w])]) && r.unread === null), `${name}, ${w}+1 -1: ${hx(CODES[w])} posted and its word read each time: ${J([a, b])}`);
+        ok(a.word === raised[`${w}1`] && b.word === raised[`${w}-1`], `${name}, ${w}+1 -1: the lab reads the words the writer raises (${hx(raised[`${w}1`])}, ${hx(raised[`${w}-1`])}): ${hx(a.word)}, ${hx(b.word)}`);
         const moves = (MOVES_OF[MODEL] ?? MOVES)[name]?.[w];                                       // none: iAUTO
         ok(moves ? moves.every((x, i) => (p1[i] !== p0[i]) === !!x) && same(p2, p0) : same(p1, p0) && same(p2, p0), `${name}, ${w}+1 -1: the plan moves ${J(moves ?? 'not')} and comes back: ${J([p0, p1, p2])}`);
         if (id) ok(v1 === v0 + value && raw(id) === v0, `${name}, ${w}+1 -1: setting ${id} by ${value} and back: ${v0}, ${v1}, ${raw(id)}`);

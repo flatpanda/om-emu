@@ -10,24 +10,24 @@
 //     while the camera ran are there by their names on the card, sizes and digests (src/lab/player.mjs card_put);
 //   - of a picture of the user's own put before the lens (S-SCENE, src/lab/scenephoto.mjs) its size and digests, in the
 //     input and once more in the document's pictures, which says that a replay needs it: never the picture.
-// An error's text is left out (it may name a file of the host), and so are environment variables: the lens stand-in and
-// the lens model, which can come from one, are recorded as the options they are.
+// An error's text is left out (it may name a file of the host), and so are environment variables: the lens stand-in, the
+// lens model and the battery, which can come from one, are recorded as the options they are.
 // And what --replay refuses of a log that names its model, options or missing inputs (replay*Refusal; the others are
 // player.mjs's). Pure: no host APIs.
-import { MODEL, MODEL_INFO } from '../fw/model.mjs';
+import { MODEL, MODEL_INFO, LENS_DEFAULT } from '../fw/model.mjs';
 import { MODELS } from '../fw/models.mjs';
 import { show } from '../util/show.mjs';
 
 export const SESSION_FORMAT = 'om-emu session', SESSION_VERSION = 1;
 // the play options a session depends on, with their defaults (host/playcli.mjs ACTIONS; test_sessionlog.mjs compares)
 export const SAVED_ARGS = Object.freeze({ lang: 'en', device: 'tft', a15: 'auto', start: 'shooting', tab: '7,1,1', idle: 'wall', touch: 'gui',
-  us_clock: 'lab', hdmi: 'off', usb: 'cable', audio: 'auto', rotate: 'auto', sleep: 'off', take: 'auto', cpu2: 'auto', irq: 'any', cpu3: 'auto', cpu1: 'auto', mvr: 'stand-in', wifi: 'stand-in', c3d: 'stand-in', loader: 'stand-in', lv_frames: 'off', time: 'machine',
+  us_clock: 'lab', hdmi: 'off', usb: 'cable', audio: 'auto', rotate: 'auto', sleep: 'off', take: 'auto', cpu2: 'auto', irq: 'any', cpu3: 'auto', cpu1: 'auto', mvr: 'stand-in', wifi: 'stand-in', c3d: 'stand-in', dsp: 'stand-in', loader: 'stand-in', lv_frames: 'auto', jpeg: 'full', speaker_drc: 'off', af: 'stand-in', time: 'machine',
   insn_ns: null, camapp: 'auto', play_native: 'auto', creative_dial: null, held: Object.freeze([]), no_bgdraw: false, compose: 'boundary', debug_api: false,
   x_mutant: null });
 const PAGE_FIELDS = ['client', 'cseq', 't_client'];
 // session_doc's fields that go into the file as they are
-const AS_IS = ['model', 'firmware', 'stand_ins', 'assumptions_in_use', 'lens_model', 'patch_audit', 'nvram', 'carried', 'card_out', 'card_locked', 'card', 'card2', 'inputs_dropped', 'cpu_faults'];
-const NOT_COMPARED = ['idle', 'time', 'camapp', 'debug_api'];     // a replay's own (idle), player.mjs's refusals, one-sided
+const AS_IS = ['model', 'firmware', 'stand_ins', 'assumptions_in_use', 'lens_model', 'battery', 'patch_audit', 'nvram', 'carried', 'card_out', 'card_locked', 'card', 'card2', 'inputs_dropped', 'cpu_faults'];
+const NOT_COMPARED = ['idle', 'time', 'camapp', 'lv_frames', 'debug_api', 'jpeg'];     // a replay's own (idle), player.mjs's refusals, one-sided, replayJpegRefusal
 
 // --c3d native is an option of another om-emu (xulfr's fork: the OpenVG library replaced in software), under the same
 // name in its logs' args: the reason to refuse such a log under either --c3d of this one, or null
@@ -61,7 +61,7 @@ export function patchNames(patch) {
 function replayCommand(doc) {
   const words = Object.entries(doc.args).flatMap(([k, v]) => (k === 'idle' ? [] : optionWords(k, v)));
   return [...(doc.lens ? [`OM_EMU_LENS=${doc.lens}`] : []), 'node emu/bin/play.mjs --model', doc.model, ...words, ...(doc.lens_model ? ['--lens', doc.lens_model] : []),
-    '--replay FILE'].join(' ') + (doc.patch ? ` (and the session's --patch or --main file: ${doc.patch.files.join(', ')})` : '');
+    ...(doc.battery !== undefined ? ['--battery', doc.battery] : []), '--replay FILE'].join(' ') + (doc.patch ? ` (and the session's --patch or --main file: ${doc.patch.files.join(', ')})` : '');
 }
 // a slot's card at the first session's start ({sectors, blank}: Storage.card_start) as the log keeps it
 export const cardDoc = (c) => (c.blank ? c : { ...c, note: 'the card was not blank: its files are not in this document, and a replay starts with a blank card of its capacity' });
@@ -78,9 +78,10 @@ export function scenePhotos(inputs) {
 const PICTURES_NOTE = 'the scene was a picture of the user\'s own: it is not in this document, only its size and digests; a replay shows a grey card with a cross in its place unless play.mjs --scene-photo gives it the file';
 
 // base: Player.session_doc()'s document; end: {phase, entry (the log's last entry, at the moment of the save: --replay
-// runs on to it; null with no session), lens ('stand-in' when S-LENS took the native lens's place, else null)}
+// runs on to it; null with no session), lens (the lens option where it was not the body's default,
+// src/fw/model.mjs LENS_DEFAULT: 'stand-in', or 'native' where the native lens is an option; else null)}
 export function sessionFile(base, end) {
-  const doc = { format: SESSION_FORMAT, version: SESSION_VERSION, replay: null, phase: end.phase, args: savedArgs(base.args) };
+  const doc = { format: SESSION_FORMAT, version: SESSION_VERSION, replay: null, phase: end.phase, args: savedArgs({ jpeg: 'blocks', lv_frames: 'off', ...base.args }) };   // (a Player without those options writes blocks, and ran with off)
   for (const k of AS_IS) if (base[k] !== undefined) doc[k] = base[k];
   if (base.patch) doc.patch = patchNames(base.patch);
   if (end.lens) doc.lens = end.lens;
@@ -122,8 +123,40 @@ export function replayFileRefusal(file, text, a, lens) {
   const other = Object.keys(SAVED_ARGS).filter((k) => !NOT_COMPARED.includes(k) && !same(args[k], run[k]));
   if (args.debug_api && !run.debug_api) other.push('debug_api');
   const why = other.map((k) => { const w = optionWords(k, args[k]); return w.length ? w.join(' ') : `no --${k.replaceAll('_', '-')}`; });
-  if ((doc.lens === 'stand-in') !== (lens === 'stand-in') && MODEL_INFO.lens_native) why.push(doc.lens === 'stand-in' ? 'OM_EMU_LENS=stand-in' : 'no OM_EMU_LENS=stand-in');
+  if (MODEL_INFO.lens_native && (doc.lens ?? LENS_DEFAULT) !== lens) why.push(doc.lens ? `OM_EMU_LENS=${doc.lens}` : `no OM_EMU_LENS=${lens}`);
   return why.length ? `--replay ${file}: the session ran with ${why.join(', ')}: refused with other options (give them as its replay field does)` : null;
+}
+// A --replay document's battery (S-BATTERY, src/lab/battery.mjs) against this run's (battery: --battery's text, null: not
+// given): the reason to refuse the replay, or null. A document made before the field was (2026-12-27) does not say what
+// its session had, so one without it is not said to have run with none: where its session ran the periodic check
+// (H-PWRCHECK) without the charger it had a percent, and this run needs one, whatever its value was; else (none, silent,
+// empty, or a percent with the charger, which has the check by itself) it runs without the option, and the refusal of
+// one says how to name it. A session.jsonl is not checked
+export function replayBatteryRefusal(file, text, battery) {
+  const doc = documentOf(file, text);
+  if (doc === null) return null;
+  const logged = doc.battery ?? null;
+  if (logged === null && Array.isArray(doc.stand_ins) && doc.stand_ins.includes('H-PWRCHECK') && doc.args?.usb !== 'charger') {
+    return battery === null ? `--replay ${file}: the session ran with a --battery that the file does not name: refused with none (give the session's own)` : null;
+  }
+  if (logged === battery) return null;
+  if (logged === null) {
+    return `--replay ${file}: the file names no --battery: refused with --battery ${battery} (leave it out; if the file is from before 2026-12-27, which did not name it, and the session had it, add "battery": ${JSON.stringify(battery)} to the file)`;
+  }
+  return `--replay ${file}: the session ran with --battery ${show(logged)}: refused with ${battery === null ? 'none' : `--battery ${battery}`} (give --battery ${show(logged)})`;
+}
+// The --jpeg a --replay file's session ran with: play.mjs replays under it where its user names none, whatever its
+// own default (bin/session.mjs has another, and a log from before the option ran with blocks). null: a session.jsonl, which
+// names no option
+export function replayJpeg(file, text) {
+  const doc = documentOf(file, text);
+  return doc === null ? null : (isDict(doc.args) ? doc.args.jpeg : null) ?? 'blocks';
+}
+// A --replay document's --jpeg against this run's (absent is 'blocks', a Player's default): the reason to refuse the
+// replay, or null. PLAY shows the pictures taken, so their files' detail is on the screen of the session too
+export function replayJpegRefusal(file, text, jpeg) {
+  const logged = replayJpeg(file, text), run = jpeg ?? 'blocks';
+  return logged === null || logged === run ? null : `--replay ${file}: the session ran with --jpeg ${logged}: refused with --jpeg ${run} (give --jpeg ${logged}, or no --jpeg)`;
 }
 // The user's pictures a --replay file's log needs (scenePhotos), of a document or a session.jsonl; [] for a file that
 // is neither, which the Player refuses with its reason

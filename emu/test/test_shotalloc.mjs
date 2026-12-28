@@ -164,6 +164,8 @@ export async function shotAllocSession(shots = SHOTS) {
     const used = pl.stand_ins_in_use(), has = (names, on) => names.every((n) => used.includes(n) === on);
     ok(has(['H-SHOTALLOC'], true) && has(['S-RAWFRAME', 'A-RAWFRAME-1'], !!G) && has(wbNames, !!W),
       `after the pictures the list has H-SHOTALLOC, S-RAWFRAME ${G ? '' : 'not '}and H-RECWB ${W ? '' : 'not '}in it: ${used.filter((n) => /SHOTALLOC|RAW|RECWB/.test(n)).join(' ')}`);
+    // (camapp 1's start does not run the image library's init: H-RECIMGPRO's, at the first picture)
+    ok(rec.imgpro_by_rec() && rec.imgpro_init && has(['H-RECIMGPRO'], true) && has(['H-IMGPROINIT'], false), `H-RECIMGPRO ran (${rec.imgpro_init}) and is listed, H-IMGPROINIT not: ${used.filter((n) => /IMGPRO/.test(n)).join(' ')}`);
     const logged = lab.kernel.errors.slice(e0).map(([c]) => c >>> 0);
     ok(!logged.includes(NO_BUFFER) && !logged.includes(NO_HANDLE),
       `over ${shots} pictures no lookup of a missing buffer is logged (TAKE's ${h8(NO_BUFFER)}: ${logged.filter((c) => c === NO_BUFFER).length}, MM's ${h8(NO_HANDLE)}: ${logged.filter((c) => c === NO_HANDLE).length})`);

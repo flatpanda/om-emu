@@ -1,11 +1,15 @@
 // An Origin Private File System in memory, for the node tests of web/opfs.mjs (test_web.mjs, and test/workershim.mjs
 // when its env names one): directories and files with the calls web/opfs.mjs makes (getDirectoryHandle,
-// getFileHandle, removeEntry, keys, createSyncAccessHandle, getFile), a missing entry a NotFoundError as a browser's.
+// getFileHandle, removeEntry, keys, createSyncAccessHandle, getFile), a missing entry a NotFoundError as a browser's,
+// and a directory with entries removed only with recursive (InvalidModificationError without it, as the File System
+// standard has it).
 // installFakeOpfs(root) puts navigator.storage.getDirectory, navigator.locks (request, exclusive, with a signal: a
 // FakeLocks, so two installs share one when it is passed) and FileSystemFileHandle on globalThis and returns a
 // function that puts back what was there; root null: an OPFS that does not open, getDirectory rejecting as in a private
 // window of Firefox (X, Firefox 158).
 class NotFound extends Error { get name() { return 'NotFoundError'; } }
+
+class NotEmpty extends Error { get name() { return 'InvalidModificationError'; } }
 
 class Refused extends Error { get name() { return 'SecurityError'; } }
 
@@ -35,7 +39,12 @@ export class FakeDir {
   }
   async getDirectoryHandle(name, { create = false } = {}) { return this._get(name, create, FakeDir); }
   async getFileHandle(name, { create = false } = {}) { return this._get(name, create, FakeFile); }
-  async removeEntry(name) { if (!this.entries.delete(name)) throw new NotFound(`${name}: not found`); }
+  async removeEntry(name, { recursive = false } = {}) {
+    const e = this.entries.get(name);
+    if (e === undefined) throw new NotFound(`${name}: not found`);
+    if (e instanceof FakeDir && e.entries.size && !recursive) throw new NotEmpty(`${name}: a directory with entries, removed without recursive`);
+    this.entries.delete(name);
+  }
   async *keys() { yield* [...this.entries.keys()]; }
   // test helpers: {'dir/file': text} in, and the same out
   seed(files) {

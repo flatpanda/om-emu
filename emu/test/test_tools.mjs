@@ -2,11 +2,12 @@
 //   toolsUnits    (firmware-free) the tokens trace:PC:stack=N and dump:ADDR:LEN:FILE and their refusals; the live
 //                 route's probe stack (its checks, the words read at the hit from sp up, a word that cannot be read
 //                 ending them, none for a hit the log drops); the machine's CPU context (cpuContext keeps the PSW
-//                 hazard a mov to psw leaves, which setRegs clears; setCpuContext puts it back); bin/session.mjs's
+//                 hazard a mov to psw leaves, which setRegs clears; setCpuContext puts it back); step at the stop of
+//                 a watchpoint hit by the harness's single step runs its instructions; bin/session.mjs's
 //                 usage errors for --a15, --device, --osd-errors and the new tokens
 //   toolsSession  (the process's model, through bin/session.mjs end to end) E143: a flow untraced and traced with a
 //                 16-word stack capture at the settings getter, every step's lab time and frame equal (control: the
-//                 comparison tells a flow 100 ms shorter apart), each hit's 16 words those a read: of its sp at a
+//                 lab times tell a flow 100 ms shorter apart), each hit's 16 words those a read: of its sp at a
 //                 breakpoint on the same arrival gives; dump: across READ_MAX (the file's bytes, length and digest,
 //                 a read: of a slice equal), at a stop, and with --loaded on across a gap (the record's unloaded range,
 //                 the fill there); a breakpoint at the S-HEAP malloc hook's pc stops before the hook answers (the
@@ -16,7 +17,7 @@
 //                 without the call (controls, by hand: with the harness stack not put back the resumed step faults;
 //                 the CPU context's part is the unit's); a call at a stop that reaches another hook answers
 //                 CallHooked and the run ends there; a call at a watchpoint's stop, in a continue and in the
-//                 harness's single step of a pass-through observer (a pending stop), answers as between ticks and the
+//                 harness's single step of a pass-through observer, answers as between ticks and the
 //                 run after it (every step, the harness stack and 64 MiB of DRAM) is the run without it; --a15 off publishes
 //                 no frame where on publishes one; --device evf and the eye sensor's switch: shot: takes the EVF's
 //                 frame, the same frame after the round trip under camapp 1 (--camapp 1); under control camapp 3,
@@ -61,6 +62,9 @@ const sha = (b) => createHash('sha256').update(b).digest('hex');
 // the steps of a run as [token, lab_ns, frame], the steps given left out: the flow two runs share
 const shape = (r, skip = /^(trace|break|dump|call|read):/) => r.steps.filter((x) => !skip.test(x.token)).map((x) => [x.token, x.lab_ns, x.frame]);
 const same = (a, b, skip) => JSON.stringify(shape(a, skip)) === JSON.stringify(shape(b, skip));
+// the lab times alone, for a control whose flow has another token (the frames are the pictures' digests: a wait 100 ms
+// shorter on a still screen has the same ones)
+const times = (r) => JSON.stringify(shape(r).map((x) => x[1]));
 
 // ---- firmware-free ---------------------------------------------------------------------------------------------
 export async function toolsUnits() {
@@ -127,6 +131,28 @@ export async function toolsUnits() {
   ok(haz !== 0 && ctx.R[HAZ] === haz && cleared === 0 && R[HAZ] === haz && m.getRegs()[9] === A + 2, `the hazard after mov d0,psw ${haz}, setRegs ${cleared}, setCpuContext ${R[HAZ]}`);
   dbg.close();
 
+  // step at the stop of a watchpoint that the harness's own single step hit (sim.mjs 's'): each step runs an instruction
+  const sd = Debugger.create({ rom: new Uint8Array(0x1000), createHash }), S1 = new LiveDebug({ q: { canBlock: false }, session: null, phase: 'off' }, {});
+  sd.write(A, Uint8Array.from([0x60, 0xcb, 0xcb, 0xcb, 0xcb, 0xcb, 0xcb]));       // mov d0,(a0); nops
+  sd.watch([{ lo: 0xa2100000, len: 4, kind: 'w', action: 'stop' }]);
+  sd.reset({ pc: A, a0: 0xa2100000 });
+  S1.dbg = sd;
+  S1.sim = sd.sim;
+  let at = null;
+  sd.sim.debug = { pcs: new Set(), stopped(stop) {
+    S1.at = stop;
+    const one = () => sd.m.getRegs()[15], n0 = one(), pc0 = stop.pc;
+    S1._step({ n: 1 });
+    const n1 = one(), pc1 = sd.m.getRegs()[9] >>> 0;
+    S1._step({ n: 3 });
+    at = [stop.kind, stop.during, stop.watch?.addr, pc0 - A, n1 - n0, pc1 - A, one() - n1];
+    S1.at = null;
+  } };
+  sd.sim.packet('s');
+  ok(JSON.stringify(at) === JSON.stringify(['watch', 'step', 0xa2100000, 1, 1, 2, 3]), `step 1 and step 3 at a single step's watch stop: ${JSON.stringify(at)}`);
+  sd.sim.debug = null;
+  sd.close();
+
   // bin/session.mjs's usage errors (exit 2 before any lab)
   for (const [args, re] of [[['--a15', 'x'], /--a15/], [['--device', 'lcd'], /--device/], [['--osd-errors', 'x'], /--osd-errors/], [['--frame-errors', 'x'], /--frame-errors/], [['dump:0x10:0:a.bin'], /the length "0"/], [['break:0x10:stack=2'], /stack=N is trace's/]]) {
     const r = spawnSync(process.execPath, [BIN, ...args], { encoding: 'utf8' });
@@ -160,7 +186,7 @@ async function e143({ ok }, { T, step }) {
   // the stack capture: the run unchanged, each hit's words those at its sp
   const base = cli(['--model', 'E143', ...FLOW]), tr = cli(['--model', 'E143', `trace:${GET}:stack=16`, ...FLOW]), short = cli(['--model', 'E143', 'wait:1400', ...FLOW.slice(1)]);
   ok(base.rc === 0 && tr.rc === 0 && same(base, tr) && new Set(shape(base).map((x) => x[2])).size > 2, `E143 untraced and traced with stack=16 equal step for step: rc ${base.rc} ${tr.rc}\n${JSON.stringify(shape(base))}\n${JSON.stringify(shape(tr))}`);
-  ok(short.rc === 0 && !same(base, short), 'E143 control: the comparison tells a flow 100 ms shorter apart');
+  ok(short.rc === 0 && shape(short).length === shape(base).length && times(base) !== times(short), `E143 control: the lab times tell a flow 100 ms shorter apart:\n${JSON.stringify(shape(short))}`);
   const hits = tr.steps.flatMap((x) => x.hits ?? []);
   ok(hits.length > 100 && hits.every((x) => x.stack?.length === 16 && x.stack.every((w) => /^0x[0-9a-f]{8}$/.test(w))) && step(tr, `trace:${GET}:stack=16`).armed?.trace?.stack?.[GET] === 16,
     `E143 every hit carries 16 words: ${hits.length} hits, ${JSON.stringify(hits[0]?.stack)}`);
@@ -201,17 +227,20 @@ async function e143({ ok }, { T, step }) {
   // a call at a breakpoint's stop: the getter's answer, and the run after it the run without it
   const HS = 'dump:0x62180000:0x80004:hs.bin', RAM = 'dump:0x60000000:0x4000000:ram.bin', TAIL = ['resume', ...FLOW.slice(1), RAM];
   const ca = cli(['--model', 'E143', '--out', T('ca'), `break:${GET}`, 'wait:1500', 'break:off', HS, ...TAIL]);
-  const cb = cli(['--model', 'E143', '--out', T('cb'), `break:${GET}`, 'wait:1500', 'break:off', `call:${GET}:d0=24`, HS, ...TAIL]);
+  const cb = cli(['--model', 'E143', '--out', T('cb'), `break:${GET}`, 'wait:1500', 'break:off', `call:${GET}:d0=24`, `call:${GET}:d0=24,stop=${GET}`, HS, ...TAIL]);
   const cc = step(cb, `call:${GET}:d0=24`);
   ok(ca.rc === 0 && cb.rc === 0 && cc.ok && Number(cc.d0) === 3 && cc.phase === 'debug' && JSON.stringify(cc.stubs) === '[["prop_get",1]]', `E143 a call at the stop: rc ${ca.rc} ${cb.rc} ${JSON.stringify(cc).slice(0, 300)} | ${cb.last}`);
+  // this stop is in a call of the lab task's (psw 0x0f00); the call at it starts with psw 0, so no request is taken in it
+  const cp = step(cb, `call:${GET}:d0=24,stop=${GET}`);
+  ok(cp.ok && Number(step(cb, 'wait:1500').stopped?.regs?.psw) === 0x0f00 && Number(cp.regs?.psw) === 0, `E143 psw in a call at the stop: ${cp.regs?.psw}, the stop's ${step(cb, 'wait:1500').stopped?.regs?.psw}`);
   ok(same(ca, cb) && step(ca, HS).sha256 === step(cb, HS).sha256 && step(ca, RAM).sha256 && step(ca, RAM).sha256 === step(cb, RAM).sha256 && step(cb, 'resume').lab_ns === b0.lab_ns,
     `E143 the run after a call at the stop is the run without it: ${JSON.stringify([step(ca, HS).sha256, step(cb, HS).sha256, step(ca, RAM).sha256, step(cb, RAM).sha256])}\n${JSON.stringify(shape(ca))}\n${JSON.stringify(shape(cb))}`);
   const ch = cli(['--model', 'E143', `break:${GET}`, 'wait:1500', `call:${MALLOC}:d0=16`, 'resume']);
   ok(ch.rc === 1 && /FAILED at step 3 \(call:0x50002fdc:d0=16\): call: CallHooked: .*reached the lab's hook S-HEAP malloc at 0x50002fdc.*; ended at the debug stop of step 2/.test(ch.last), `E143 a call at a stop that reaches another hook: rc ${ch.rc} ${ch.last}`);
   // a call at a watchpoint's stop: in a continue (the stop after the accessing instruction) and in the harness's single
-  // step of a pass-through observer (obs-vt4, whose movm pushes: the step leaves a debug stop pending, which the call's
-  // own continue would take at once; control, by hand: without the drop the call ends at the trampoline, FirmwareError
-  // 'stopped at 0xa2100000'); each answers as between ticks and the run after it is the run without it
+  // step of a pass-through observer (obs-vt4, whose movm pushes: the step leaves a debug stop pending, which sim.mjs drops
+  // before the hold; control, by hand: without the drop the call ends at the trampoline, FirmwareError 'stopped at
+  // 0xa2100000'); each answers as between ticks and the run after it is the run without it
   const lw = cli(['--model', 'E143', 'trace:mem:0x62454280:64:w', 'wait:300']), first = step(lw, 'wait:300').hits?.find((x) => x.kind === 'mem');
   const CW = first ? [`break:mem:${first.addr}:${first.size}:w`, 'wait:300', 'break:off'] : [], CTAIL = ['resume', ...FLOW, RAM];
   const cwa = cli(['--model', 'E143', '--out', T('cwa'), ...CW, ...CTAIL]), cwb = cli(['--model', 'E143', '--out', T('cwb'), ...CW, `call:${GET}:d0=24`, ...CTAIL]);

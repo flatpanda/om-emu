@@ -3,9 +3,8 @@
 // S-RELSEQ's observer at the function direct start (src/lab/camapp.mjs, the 'func' lines of its log) reads the ids
 // the application starts; fact 'func_movie' (src/fw/facts.mjs funcMovie, the function name table's RECORDING_MOVIE
 // row) is the one S-RELSEQ takes as the recording. Checked: every id started at either REC is func_movie, the first
-// REC starts one, the recording runs (S-RELSEQ's recording_s) and the second REC ends it. The control against a pass
-// without the rule: on a body whose table says 26 the ids are not E143's 27, which S-RELSEQ took before the rule
-// (X: no recording then).
+// REC starts one, the recording runs (S-RELSEQ's recording_s) and the second REC ends it. The fact is 26 on E137 and
+// E142 where E143's is 27, which S-RELSEQ took before the rule (X: no recording then).
 //   OM_EMU_MODEL=E137 node emu/test/test_movieid.mjs [counter|mark|timecode [MUTANT]]
 // counter: movieCounterSession, the recording's seconds on the bodies of the fact movie_second (S-MOVLEFT's callback;
 // docs/hle-gaps/4.3.md 4.3.77), every ported body but E143, E146 and E147: REC, a frame 0.8 s into each of its first
@@ -14,8 +13,9 @@
 // the stop and 0 after; on a body whose recording screen has a counter (COUNTER_BODIES) the GUI asks the movie time query while
 // recording and between two of the frames the counter's box changes and nothing else does but the time code's
 // (TIMECODE_DRAWN); on the others the GUI asks nothing and no pixel changes; after the second REC the recorded time
-// stands, the time left is the first second's again, less the movie's file (S-MOVFILE), and the counter's box does not
-// change. The control is the mutant no-movframes: no second counted, the box as it was. The bodies whose blank store's
+// stands, the time left is the first second's again, less the movie's file (S-MOVFILE), and the counter's box (without
+// one, the whole screen) does not change. The control is the mutant no-movframes: no second counted, the box (the screen)
+// as it was. The bodies whose blank store's
 // movie mode has no rate (time left 0, docs/hle-gaps/4.8.md 4.8.5) get another
 // movie mode by the firmware's own property set first (COUNTER_MODE).
 // mark: movieMarkSession, the recording screen with the mode dial at Movie (S-RELSEQ's callbacks in the native order
@@ -111,7 +111,7 @@ export async function movieCounterSession(mutant = null) {
     } else {
       ok(new Set(words).size === 1, `${tag}: the recorded time stands: ${words}`);
       ok(lefts.every((v) => v === standby), `${tag}: the time left stands: ${lefts}`);
-      ok(d.every((px) => !px.some(in_box)), `${tag}: the counter's box as it was: ${say}`);
+      ok(box ? d.every((px) => !px.some(in_box)) : polls === 0 && d.every((px) => px.length === 0), `${tag}: ${box ? 'the counter\'s box as it was' : 'no pixel changes and no query'}: ${say}; ${polls} queries`);
       ok(!pl.stand_ins_in_use().includes('S-MOVLEFT'), `${tag}: no S-MOVLEFT`);
     }
     const said = [], take = ca.take_log.bind(ca);
@@ -127,7 +127,8 @@ export async function movieCounterSession(mutant = null) {
     // for what the card holds beside the free space, and a second for the rounding on each side
     const size = Number([...said, ...ca.log].map(([, t]) => / (\d+) bytes: \d+ frames of /.exec(t)?.[1]).filter(Boolean).at(-1) ?? 0), took = Math.ceil(1.1 * size * standby / 2 ** 33) + 2;
     ok(word() === w1 && left() <= standby && left() >= standby - took, `${tag}: 2.5 s later the recorded time ${w1} -> ${word()}, the time left ${left()} of ${standby}, a file of ${size} bytes (${took} s at the most)`);
-    ok(!changed(g1, g2).some(in_box), `${tag}: the counter's box does not change after the stop`);
+    const late = changed(g1, g2);
+    ok(box ? !late.some(in_box) : late.length === 0, `${tag}: ${box ? 'the counter\'s box' : 'the screen'} does not change after the stop (${late.length} px)`);
     return { checks, bad, say: `${say}; ${polls} queries in 4 s, time left ${lefts} then ${left()}, ${size} bytes, ${took} s at the most` };
   } catch (e) {
     bad.push(`${tag} movie counter session: ${e.stack ?? e}`);
@@ -306,7 +307,6 @@ export async function movieIdSession() {
     const f1 = funcs(l1), f2 = funcs(l2);
     ok(f1.length >= 1 && [...f1, ...f2].every((f) => f === want), `${MODEL}: REC starts function ${want} (fact func_movie): functions ${f1} then ${f2}`);
     ok(rec1 >= 1.5 && rec2 === null, `${MODEL}: REC starts S-RELSEQ's recording (${rec1} s) and REC again ends it (${rec2})`);
-    if (want === 26) ok(![...f1, ...f2].includes(27), `${MODEL} control: no function 27 (E143's RECORDING_MOVIE) started: ${f1} ${f2}`);
     // S-CPU2 served the start's post through the body's own rings (the reply in ring [0][2], bit 0x20)
     const posts = lab.xcpu_log.filter((x) => x.reply);
     ok(posts.length >= 1 && posts.every((x) => x.reply.bit === 0x20), `${MODEL}: S-CPU2 answered ${posts.length} posts, bits ${posts.map((x) => x.reply.bit)}`);

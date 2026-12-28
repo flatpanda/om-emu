@@ -103,8 +103,11 @@ export function placer({ a, b, baseA, baseB, map, entries, dramSize, scratch = n
 
   const voted = (v) => { const d = dataBest(map.data, v); return d && d.votes * 2 > d.total ? d.to >>> 0 : null; };
   // Data the map has no vote for moves with its section: the delta of the nearest voted addresses on both sides
-  // (within 64 KB) when they agree, or of one within 4 KB.
-  const votedKeys = [...map.data.keys()].filter((k) => voted(k) !== null && inDram(k)).sort((x, y) => x - y);
+  // (within 64 KB) when they agree, or of one within 4 KB. The keys are the addresses as a's code loads them, so an
+  // uncached variable's neighbours are looked for in its own view (0xa...); a vote that takes a key to the other view
+  // gives no section's delta.
+  const uncached = (v) => v >= 0xa0000000;
+  const votedKeys = [...map.data.keys()].filter((k) => { const t = voted(k); return t !== null && inDram(k) && uncached(t) === uncached(k); }).sort((x, y) => x - y);
   function nearDelta(v) {
     let lo = 0, hi = votedKeys.length;
     while (lo < hi) { const m = (lo + hi) >> 1; if (votedKeys[m] < v) lo = m + 1; else hi = m; }
@@ -330,8 +333,12 @@ export function placer({ a, b, baseA, baseB, map, entries, dramSize, scratch = n
       d = voted(alias(v));
       if (d !== null) return { to: alias(d), how: 'alias' };
       if (inCopy(v)) { const c = contentPlace(v); if (c !== null) return { to: c, how: 'content' }; }
-      const n = nearDelta(cached(v));
-      if (n !== null) return { to: (v + n.delta) >>> 0, how: n.how };
+      // an uncached variable moves only where both sides agree and a's code names it and b's the answer (E143's 0xa32daba8
+      // on E147, 4 bytes from a vote on either side: 0xa32d9d0c, the load at 0x50157175 for E143's at 0x5014c0de, D). The
+      // sides alone are not enough: a variable b lacks lies between two that moved together (E143's 0xa32df1fc, stored at
+      // 0x50024ef0: both sides agree on eight bodies, whose code names none of the answers, X)
+      const n = nearDelta(v), to = n && (v + n.delta) >>> 0;
+      if (n !== null && (!uncached(v) || (n.how === 'near' && wordAt(a, v).length > 0 && wordAt(b, to).length > 0))) return { to, how: n.how };
       // a's own address is the model's only where nothing moved it: never in a's image copy, which is another
       // build's layout even at a's base (E139, E134, E137, E125 and E145 hold unrelated bytes at E143's menu tables,
       // X), so an address there that nothing places is unplaced

@@ -7,7 +7,7 @@
 //               the transfer raises the command-complete word into the ring, IRQ 223 high until its 4 bytes are taken.
 //               Refused, a bus error counted: a transfer whose TRB the core does not own, one on an endpoint without a
 //               resource, another transfer's index, the stall, update and device commands, a FIFO size, a test mode,
-//               more bytes taken than pending, an unknown reset word, a halfword, a debugger access. The start-row rule
+//               more bytes taken than pending, an unknown reset word or word at +0x30, a halfword, a debugger access. The start-row rule
 //               on a composed image: ids, inits and children; a name twice, a second row or another call are refused
 //   usbStartSession()  (the body of OM_EMU_MODEL: E143, E146 or E147) --usb host: after the start the USB tasks wait, the
 //               two I2C writes made and the controller stopped; OK on Storage: command 1 goes to TPC_CONTROL, whose
@@ -83,7 +83,7 @@ export async function usbDevUnits() {
   const n0 = dev.errors.length;
   const refused = { 'another index': c(0xc80c, 0xd08 | (index + 1) << 16), stall: c(0xc80c, 0x404), update: c(0xc80c, 0x407 | index << 16),
     'a second transfer': c(0xc80c, 0x406), 'no resource': c(0xc80c + 32, 0x406), 'device command': c(0xc714, 0x402), 'FIFO size': c(0xc37c, 1), 'test mode': c(0xc704, 0x80000002),
-    'too many bytes': c(0xc40c, 4), 'reset word': g(0, 0x50000), halfword: c(0xc704, 0, 2), debugger: c(0xc704, undefined, 4, true) };
+    'too many bytes': c(0xc40c, 4), 'reset word': g(0, 0x50000), 'another +0x30': g(0x30, 0xcd033332), 'a zero +0x30': g(0x30, 0), halfword: c(0xc704, 0, 2), debugger: c(0xc704, undefined, 4, true) };
   ok(Object.values(refused).every((x) => x === 'BUS') && dev.errors.length === n0 + Object.keys(refused).length - 1 && dev.info().setup !== null && dev.running, `refused: ${JSON.stringify(refused)}, ${dev.errors.length - n0} counted`);
   ok(cmd(3, 0, 0, 0, 0x405)[3] === 'ok' && cmd(2, 0, 0, 0, 0xc05)[3] === 'ok' && dev.info().events === 0, 'the end of a stall that is not set (the unplug\'s UAM_OFF): taken, no event');
   const end = cmd(0, 0, 0, 0, 0xd08 | index << 16), event = word(RING);
@@ -220,8 +220,11 @@ export async function usbCableSession() {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const which = process.argv.slice(2);
+  const parts = [['units', usbDevUnits], ['start', usbStartSession], ['nohost', usbNoHostSession], ['cable', usbCableSession]];
+  const { partNamed } = await import('./testrun.mjs');
+  partNamed(which, parts.map(([name]) => name));
   let checks = 0, bad = [];
-  for (const [name, fn] of [['units', usbDevUnits], ['start', usbStartSession], ['nohost', usbNoHostSession], ['cable', usbCableSession]]) {
+  for (const [name, fn] of parts) {
     if (which.length && !which.includes(name)) continue;
     const r = await fn();
     console.log(`${name}: ${r.checks - r.bad.length}/${r.checks}`);

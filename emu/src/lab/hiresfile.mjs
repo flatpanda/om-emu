@@ -5,23 +5,25 @@
 // along whichever way the green round the site changes less; red and blue by their difference from green, the mean of
 // the nearest sites' of their colour; for a file smaller than the frame the mean over the area of each of its pixels;
 // full-range BT.601, one Cb and Cr for two pixels.
-import { unpackRow, RAW_MAX, WB_ONE } from '../dev/imgraw.mjs';
+import { WB_ONE } from '../dev/imgraw.mjs';
+import { packing } from '../dev/ciccodec.mjs';
 import { shown } from './rawscene.mjs';
 import { jpegOfRows } from './jpeg.mjs';
 
 const ONE = 16;                                  // the steps in a level of 0..255 that the rows are kept in
 const byte = (v) => (v < 0 ? 0 : v > 255 ? 255 : (v + 0.5) | 0);
 
-// The developed part of the composed frame G ({stride, width, height, crop}) as rows of R, G and B, one after another:
-// next() gives the next row's three planes, good until the next call. line(y): the packed row y of the frame
+// The developed part of the composed frame G ({stride, width, height, crop, bits}; the levels in its own values) as
+// rows of R, G and B, one after another: next() gives the next row's three planes, good until the next call. line(y): the
+// packed row y of the frame
 export function developed(line, G, [w, h], { black, white, wb }) {
   const [cw, ch] = G.crop, pw = 2 * Math.floor(Math.min(cw, ch * w / h) / 2), ph = 2 * Math.floor(Math.min(ch, cw * h / w) / 2);
   const x0 = (G.width - pw) >> 2 << 1, y0 = (G.height - ph) >> 2 << 1;
-  const curve = wb.map((g) => Int16Array.from({ length: RAW_MAX + 1 }, (_, v) => Math.round(ONE * shown((v - black) * g / WB_ONE / (white - black)))));
+  const curve = wb.map((g) => Int16Array.from({ length: 1 << G.bits }, (_, v) => Math.round(ONE * shown((v - black) * g / WB_ONE / (white - black)))));
   const kept = (n, make) => { const rows = Array.from({ length: n }, () => ({ y: -1, v: new Int16Array(G.width) })); return (y) => { const r = rows[y % n]; if (r.y !== y) { r.y = y; make(y, r.v); } return r.v; }; };
-  const raw = new Uint16Array(G.stride);
+  const raw = new Uint16Array(G.stride), { unpack } = packing(G.bits);
   const site = kept(5, (y, v) => {
-    unpackRow(line(y), raw);
+    unpack(line(y), raw);
     const a = curve[2 * (y & 1)], b = curve[2 * (y & 1) + 1];
     for (let x = 0; x < G.width; x += 2) { v[x] = a[raw[x]]; v[x + 1] = b[raw[x + 1]]; }
   });

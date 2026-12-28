@@ -27,9 +27,10 @@
 //                  the ART and SCN selections of E140, E130 and E125). How the scaler mixes pixels with an alpha is ?,
 //                  so a scaled plane is taken while every pixel the steps reach has alpha 0, which shows nothing under
 //                  any mixing (PLANE_CLEAR), and refused at the first other one (RSZ_UNMODELLED), as kind 1's
-//                  A-IMGARGB-1. Another format than 0 and 3 is refused (FMT_UNMODELLED; I for the split of the control
-//                  word), and so is a level other than 0 (not drawn, PLANC_ZERO) and 0x100 (PLANC_UNOBSERVED, as
-//                  kind 1's PLANC: Color Creator writes 0x100, X; what the chip does with another level is ?)
+//                  A-IMGARGB-1; with the opt-in A-IMGARGB-2 it is scaled and drawn as kind 1's. Another format than 0
+//                  and 3 is refused (FMT_UNMODELLED; I for the split of the control word), and so is a level other than
+//                  0 (not drawn, PLANC_ZERO) and 0x100 (PLANC_UNOBSERVED, as kind 1's PLANC: Color Creator writes 0x100,
+//                  X; what the chip does with another level is ?)
 //   IMG plane p in format 0 (the live view; X: the words E144's own TH API, its place of E143's 0x501c3f4d, writes for
 //                  1620 x 1080 of a 1920 x 1080 element onto 720 x 480: DMA9 the start, DMA21 0x33, RSZ1 0x11, RSZ2
 //                  0x2407, RSZ4 0x23f8, over the open's DMA15 0x3c, DMA27 0 and IMGPLANE1 0x100). Two bytes a pixel
@@ -43,6 +44,18 @@
 //                  (SPOS_UNMODELLED: whether the chip adds the two is ?) and a control word with bits beside format and
 //                  level (FMT_UNMODELLED). Kind 3 takes the same path without the burst words, which its attach
 //                  (S-K3IMG) does not write
+//   IMG3 in format 2 (kind 2; A-AFPLANE-2, opt-in, CH_ASSUME bit 2; docs/hle-gaps/4.2.md 4.2.26; D unless tagged, E144's
+//                  addresses) the AF frame's plane, which DISP_FRAME draws over the live view: rows of 8-bit indices into
+//                  the eight words at +0x2e00, Cr << 16 | Cb << 8 | Y, which the channel's set-up converts from
+//                  DISP_FRAME's colour table (0x50183940..0x501839c9, the writer 0x5002372d) after it has set the plane
+//                  up. X, on the bodies that start DISP_FRAME:
+//                  control 0x201100, 448-byte rows, 360 x 240 of them on the TFT and 320 x 240 on the EVF, scaled by
+//                  the words format 0's scaler has (RSZ2 0x7fd and RSZ4 0x7f8; 0x4fd and 0x4fc). Read as kind 1's A19
+//                  reads its plane: index 0 shows the pixel below (the erased plane, all 0, stays on over the whole live
+//                  view, X), 1..7 replace it (I). An index is not mixed with its neighbour: the pixel is taken as the
+//                  OSD planes' are (A6, I). An index of 8 or more or a word never written is counted (PAL_FIELD,
+//                  PAL_UNWRITTEN); another level than 0x100, steps that shrink and what format 0 refuses of the row are
+//                  refused
 //   palette q      128 words at +0x800 + 0x800 q, the second bank +0x200 when bit 4 of OSD14 / OSD16 / OSD18 is set
 //                  (the writer 0x50023685 fills the other bank, the commit 0x50187eda flips the bit, D); a word is
 //                  tra << 24 | Cr << 16 | Cb << 8 | Y with tra 0..31 as on E143 (X); a word with
@@ -141,7 +154,7 @@
 //                  unit: its peaking is drawn into the picture by the image engine (E122 0x504793bc)
 import { BOARD } from '../fw/board.mjs';
 import { E, NOTE, D, CH, OUTPUT_SIZE, STORE_BASE, chanDbg } from './vscdefs.mjs';
-import { A_PEAK_BIT, OSD, PEAK_LINES, argbRow, blinkOn, drawOsdPlane, evfLevelWord, imgRows, optIns, osdClass, osdCol, peakFilter, peakPlane, signed } from './vsccompose.mjs';
+import { A_IMGSCALE_BIT, A_PEAK_BIT, HIST2_ALWAYS, HIST2_FIELDS, HIST_BIN_COUNTS, HIST_WHY, OSD, PEAK_LINES, argbRow, argbRows, blinkOn, drawOsdPlane, evfLevelWord, histBins, histCounts, imgRows, lastTap, optIns, osdClass, osdCol, peakFilter, peakPlane, signed } from './vsccompose.mjs';
 
 const R = { DMA7: 0x030, DMA9: 0x038, DMA12: 0x044, DMA15: 0x050, DMA18: 0x05C, DMA21: 0x068, DMAPOS: 0x080, AREA1: 0x0A4, AREA10: 0x0C8,
   AREA22: 0x0F8, AREA23: 0x0FC, AREA24: 0x100,
@@ -151,8 +164,10 @@ const PEAK = [null, 0x32C, 0x338, 0x33C, 0x340, 0x344, 0x3C8, 0x3CC, 0x3D0, 0x3D
 const PEAK_REGS = [PEAK_AREA, PEAK_AREA + 4, PEAK_AREA + 8, ...PEAK.slice(1)];
 const HDR = { CHANNEL: 0, WIDTH: 1, HEIGHT: 2, FRAME: 3, ERRORS: 4, PAL_UNWRITTEN: 5, SKIPPED: 6, DRAWN: 7, OX: 8, OY: 9,
   MIX_FLAGS: 10, T_LO: 11, T_HI: 12, STATUS: 13, ASSUMED: 14, VIEW: 15 };
-const PLANES = 6, P_IMG1 = 0, P_OSD1 = 3;
-const A_EVFLEVEL_BIT = 32, A_HILIGHT_BIT = 128, HILIGHT_MODES = 0x330;
+const PLANES = 6, P_IMG1 = 0, P_IMG3 = 2, P_OSD1 = 3;
+const A_FRAME_BIT = 4, A_EVFLEVEL_BIT = 32, A_HILIGHT_BIT = 128, HILIGHT_MODES = 0x330;
+// A-AFPLANE-2: IMG3's control word, its eight colours' place in the channel and in its storage
+const FRAME_CTL = 0x201100, FRAME_WORDS = 0x2E00, FRAME_FIRST = (FRAME_WORDS - STORE_BASE) / 4, FRAME_COLOURS = 8;
 const PLANE_CLEAR = 0x101;   // a plane record's word for one that shows nothing: its level 0, or scaled and transparent
 // The OSD order codes: code k's three OSD planes (0 OSD1, 1 OSD2, 2 OSD3) from the top. The table is the GUI's
 // (GPISetOsdOrder's six {code, plane, plane, plane} records, the same 24 bytes in E143, E144, E122, E118, E120 and
@@ -199,19 +214,61 @@ function peakForm2(v, c) {
   return { above: P(2), below: signed(P(3), 21), upColour: P(4), downColour: P(5), ...peakFilter(P), offset: signed(P(9), 9) };
 }
 
-// IMG1 as channel c shows it from its latched bank (kinds 2 and 3), as vsccompose.mjs's imgPlane gives it: a plane in
-// format 0 inside the view at the full level. on: whether DMA7 must have it on (kind 3's own GUI redraws take it off
-// and the lab puts it back at the next composite, src/lab/play.mjs scene_frame)
-export function imgPlane2(v, c, on = true) {
+// IMG1 (p 0; IMG2 1, IMG3 2) as channel c shows it from its latched bank (kinds 2 and 3), as vsccompose.mjs's imgPlane
+// gives it: a plane in format 0 inside the view at the full level. on: whether DMA7 must have it on (kind 3's own GUI
+// redraws take it off and the lab puts it back at the next composite, src/lab/play.mjs scene_frame)
+export function imgPlane2(v, c, on = true, p = P_IMG1) {
   const m = v.ch[c].m, mf = v.mFlags(c), mw = (off) => v.dbg[mf + off / 4], at = (off) => m[off / 4];
-  const [a1, rsz] = [R.AREA1, R.RSZ[0]];
-  if (!v.ch[c].latched || ![R.AREA22, R.AREA23, R.AREA24, R.DMA7, R.DMA9, R.DMA15, a1, a1 + 4, a1 + 8, R.IMGCTL].every(mw)) return null;
-  const ctl = at(R.IMGCTL), k = mw(rsz) ? at(rsz) : 0;
-  if ((on && !(at(R.DMA7) & 0x20)) || ctl & ~0x1FF || (LEVELS && ctl !== FULL_LEVEL)) return null;
-  const vw = at(R.AREA22) & 0xFFFF, vh = at(R.AREA24) & 0xFFFF, w = at(a1) & 0xFFFF, held = peakOn2(v, c) ? PEAK_LINES : 0, h = (at(a1 + 8) & 0xFFFF) - held;
+  const [a1, rsz, dma, ld, ctlOff] = [R.AREA1 + 12 * p, R.RSZ[p], R.DMA9 + 4 * p, R.DMA15 + 4 * p, R.IMGCTL + 4 * p];
+  if (!v.ch[c].latched || ![R.AREA22, R.AREA23, R.AREA24, R.DMA7, dma, ld, a1, a1 + 4, a1 + 8, ctlOff].every(mw)) return null;
+  const ctl = at(ctlOff), k = mw(rsz) ? at(rsz) : 0;
+  if ((on && !(at(R.DMA7) & (0x20 >>> p))) || ctl & ~0x1FF || (LEVELS && ctl !== FULL_LEVEL)) return null;
+  const vw = at(R.AREA22) & 0xFFFF, vh = at(R.AREA24) & 0xFFFF, w = at(a1) & 0xFFFF, held = p === P_IMG1 && peakOn2(v, c) ? PEAK_LINES : 0, h = (at(a1 + 8) & 0xFFFF) - held;
   const x0 = (at(a1) >>> 16) - (at(R.AREA22) >>> 16), y0 = (at(a1 + 4) >>> 16) - (at(R.AREA23) >>> 16) + held;
   if (x0 < 0 || y0 < 0 || !w || h <= 0 || x0 + w > vw || y0 + h > vh) return null;
-  return { vw, vh, x0, y0, w, h, base: at(R.DMA9), stride: at(R.DMA15) * 64, sh: k & 1 ? at(rsz + 4) : 4096, sv: k & 0x10 ? at(rsz + 12) : 4096, uv: 4096 };
+  return { vw, vh, x0, y0, w, h, base: at(dma), stride: at(ld) * 64, sh: k & 1 ? at(rsz + 4) : 4096, sv: k & 0x10 ? at(rsz + 12) : 4096, uv: 4096 };
+}
+
+// Kind 2's histogram unit: the bins of the frame channel c shows from its latched bank, as vsccompose.mjs's histMeasure
+// gives kind 1's (A-VSCHIST-4; its answers and reasons). The driver is kind 1's with other offsets (E144's addresses,
+// D): the set-up 0x50186d5c writes HIST2 (+0x248: bit 20 always, bit 12 in a two-field scan, the bin count's code
+// [1:0], the clip and scale enables bits 4 and 8, the source plane [17:16], found by its DMA address; the component
+// [25:24], 0x5018719e), HIST3 (+0x24c: the clip [31:16], twice the scale [15:0]) and the area in the video area's
+// three-word form (HISTAREA1 +0x0ec x << 16 | width, HISTAREA2 +0x0f0 y << 16 | y, HISTAREA3 +0x0f4 the height), the
+// start writes HIST1 (+0x244) = 1 (0x501871c2). A two-field scan is not modelled on kind 2. The six registers are not
+// looked at by compose2, as A-VSCHIST-3 has it on kind 1: the unit reads the picture and changes nothing of it (I).
+// A-VSCHIST-7: of an area that lies partly outside its plane the plane's pixels are counted alone (I). Under control
+// camapp 3 the firmware's live-view runs in the movie mode measure 16:9, 720 x 404 at (0, 38) of the TFT, while the
+// lab's plane stays the 4:3 one, 640 x 480 at (40, 0) (X: E144, E139, E137, E134, E125); an area with none of the plane
+// in it stays unknown
+export const HIST_REGS2 = { HIST1: 0x244, HIST2: 0x248, HIST3: 0x24C, HISTAREA1: 0x0EC, HISTAREA2: 0x0F0, HISTAREA3: 0x0F4 };
+export function histMeasure2(v, c) {
+  const H = HIST_REGS2, m = (off) => v.ch[c].m[off / 4], mw = (off) => v.dbg[v.mFlags(c) + off / 4];
+  const unknown = (why, a0 = 0, a1 = 0) => ({ kind: 'unknown', why, a0: a0 >>> 0, a1: a1 >>> 0 });
+  const h2 = m(H.HIST2), src = (h2 >>> 16) & 3;
+  if (src === 3) return unknown(HIST_WHY.FORM, H.HIST2, h2);
+  if (!(m(R.DMA7) & (0x20 >>> src))) return { kind: 'none' };
+  const scaled = !!(h2 & 0x100), clipped = !!(h2 & 0x10);
+  const lost = [H.HIST2, H.HISTAREA1, H.HISTAREA2, H.HISTAREA3, R.AREA22, R.AREA23, R.AREA24, ...(scaled || clipped ? [H.HIST3] : [])].find((off) => !mw(off));
+  if (lost !== undefined) return unknown(HIST_WHY.UNWRITTEN, lost);
+  if (((h2 & ~HIST2_FIELDS) >>> 0) === (HIST2_ALWAYS | 0x1000)) return unknown(HIST_WHY.FIELD_MODE, H.HIST2, h2);
+  if (((h2 & ~HIST2_FIELDS) >>> 0) !== HIST2_ALWAYS || (h2 & 3) === 3) return unknown(HIST_WHY.FORM, H.HIST2, h2);
+  if (!(m(R.AREA22) & 0xFFFF) || !(m(R.AREA24) & 0xFFFF)) return unknown(HIST_WHY.WINDOW, m(R.AREA22), m(R.AREA24));
+  if ((m(R.IMGCTL + 4 * src) >>> 20) & 0xF) return unknown(HIST_WHY.PLANE_KIND, src, m(R.IMGCTL + 4 * src));
+  const pl = imgPlane2(v, c, true, src);
+  if (pl === null) return unknown(HIST_WHY.PLANE, src);
+  // (the rows the area reads, on the bus's memory: the plane's own, two taps a pixel)
+  const cols = 4 * ((Math.ceil((pl.w - 1) * pl.sh / 4096) >>> 1) + 1), rows = Math.ceil((pl.h - 1) * pl.sv / 4096);
+  if (pl.stride < cols || !v.bus.span(pl.base, rows * pl.stride + cols)) return unknown(HIST_WHY.PLANE, src, E.DMA_RANGE);
+  const a1 = m(H.HISTAREA1), a2 = m(H.HISTAREA2), aw = a1 & 0xFFFF, ah = m(H.HISTAREA3);
+  if ((a2 & 0xFFFF) !== a2 >>> 16) return unknown(HIST_WHY.FORM, H.HISTAREA2, a2);
+  const ax = (a1 >>> 16) - (m(R.AREA22) >>> 16) - pl.x0, ay = (a2 >>> 16) - (m(R.AREA23) >>> 16) - pl.y0;
+  const x0 = Math.max(ax, 0), y0 = Math.max(ay, 0), w = Math.min(ax + aw, pl.w) - x0, h = Math.min(ay + ah, pl.h) - y0;
+  if (w <= 0 || h <= 0) return unknown(HIST_WHY.AREA, a1, a2);
+  const n = HIST_BIN_COUNTS[h2 & 3], comp = (h2 >>> 24) & 3, h3 = m(H.HIST3);
+  const bins = histBins(histCounts(v.bus, pl, [x0, y0, w, h], comp, n), scaled ? h3 & 0xFFFF : null, clipped ? h3 >>> 16 : null);
+  const over = bins.findIndex((x) => x > 0xFFFF);
+  return over >= 0 ? unknown(HIST_WHY.OVERFLOW, over, bins[over]) : { kind: 'bins', n, bins, comp, part: w < aw || h < ah };
 }
 
 // A-HILIGHT-3: the latched unit's modes where one is on, else 0 (a word never written is off)
@@ -306,6 +363,21 @@ export function compose2(v, c) {
       v.dset(D.PEAKING, v.dget(D.PEAKING) + 1);
     }
     out.fill(bg, 0, vw * vh);
+    // A-AFPLANE-2: IMG3's 8-bit indices through the eight words at +0x2e00, 0 the pixel below
+    const drawFrames = (pl) => {
+      const words = new Uint32Array(256), cls = new Uint8Array(256).fill(OSD.OUTSIDE), pf = v.palFlags(c) + FRAME_FIRST;
+      cls[0] = OSD.CLEAR;
+      for (let i = 1; i < FRAME_COLOURS; i++) {
+        words[i] = ch.store?.[FRAME_FIRST + i] ?? 0;
+        cls[i] = !v.dbg[pf + i] ? OSD.UNWRITTEN : words[i] >>> 24 ? OSD.FIELD : OSD.SOLID;
+      }
+      const { count, first } = drawOsdPlane(v.bus, out, vw, pl, words, cls);
+      if (count[OSD.UNWRITTEN]) { cerror(E.PAL_UNWRITTEN, FRAME_WORDS, count[OSD.UNWRITTEN], P_IMG3, first[OSD.UNWRITTEN], 0); palUnwritten = (palUnwritten + count[OSD.UNWRITTEN]) >>> 0; }
+      for (const k of [OSD.FIELD, OSD.OUTSIDE]) if (count[k]) cerror(E.PAL_FIELD, FRAME_WORDS, count[k], P_IMG3, first[k], 0);
+      hdr[HDR.ASSUMED] |= A_FRAME_BIT;
+      v.noteRecord(NOTE.ASSUMED, c, FRAME_WORDS, FRAME_CTL);
+      v.dset(D.FRAME_PLANE, v.dget(D.FRAME_PLANE) + 1);
+    };
     // IMG plane p (kinds 2 and 3) in format 3 at 1:1 (the head's 'IMG plane p'); a code other than 0 skips the plane
     const drawImg2 = (p, info) => {
       let base, ld, w1, w2, w3, ctl, rsz;
@@ -318,7 +390,8 @@ export function compose2(v, c) {
       const yc = fmt === 0 && !(ctl & ~0x1FF);
       // (the unit's layer in another format than YC: what it compares there is ?)
       if (p === P_IMG1 && (hi || peak) && !yc) { cerror(E.FEATURE_UNOBSERVED, ctlOff, ctl, p, 0, 0); return E.FEATURE_UNOBSERVED; }
-      if (fmt !== 3 && !yc) { cerror(E.FMT_UNMODELLED, ctlOff, ctl, p, 0, 0); return E.FMT_UNMODELLED; }
+      const frames = BOARD.vsc.kind === 2 && p === P_IMG3 && ctl === FRAME_CTL && (v.dbg[chanDbg(c, CH.ASSUME)] & A_FRAME_BIT) !== 0;   // A-AFPLANE-2
+      if (fmt !== 3 && !yc && !frames) { cerror(E.FMT_UNMODELLED, ctlOff, ctl, p, 0, 0); return E.FMT_UNMODELLED; }
       const level = LEVELS ? (ctl & 0x1FF) : FULL_LEVEL;
       if (!level) { v.noteRecord(NOTE.PLANC_ZERO, c, ctlOff, p); return PLANE_CLEAR; }
       if (level !== FULL_LEVEL) { cerror(E.PLANC_UNOBSERVED, ctlOff, ctl, p, 0, 0); return E.PLANC_UNOBSERVED; }
@@ -339,9 +412,11 @@ export function compose2(v, c) {
         if ((rsz & 1 && (sh = need(R.RSZ[p] + 4)) === null) || (rsz & 0x10 && (sv = need(R.RSZ[p] + 12)) === null)) return E.UNWRITTEN;
         if (!sh || !sv || ((sh | sv) >>> 16)) { cerror(E.RSZ_UNMODELLED, R.RSZ[p], sh, sv, p, 0); return E.RSZ_UNMODELLED; }
       }
-      if (yc) {
-        const needBytes = 4 * ((Math.ceil((pw - 1) * sh / 4096) >>> 1) + 1);     // (the second tap's column included)
-        const lastRow = Math.ceil((ph - 1) * sv / 4096);                // the second tap's row included
+      if (frames && (sh > 4096 || sv > 4096)) { cerror(E.RSZ_UNMODELLED, R.RSZ[p], sh, sv, p, 0); return E.RSZ_UNMODELLED; }
+      if (yc || frames) {
+        // (of YC the second taps' column and row included)
+        const needBytes = frames ? osdCol(pw - 1, sh) + 1 : 4 * ((Math.ceil((pw - 1) * sh / 4096) >>> 1) + 1);
+        const lastRow = frames ? Math.floor((ph - 1) * sv / 4096) : Math.ceil((ph - 1) * sv / 4096);
         if (K.burst) {
           const pos = need(R.DMAPOS), bursts = need(R.DMA21 + 4 * p);
           if (pos === null || bursts === null) return E.UNWRITTEN;
@@ -353,6 +428,7 @@ export function compose2(v, c) {
         }
         v.dset(info, 0x100);
         [x0, y0, pw, ph, base, stride, 0].forEach((x, i) => v.dset(info + 4 + 4 * i, x));
+        if (frames) { drawFrames({ w: pw, h: ph, x0, y0, base, stride, sh, sv, uv: 4096 }); return 0; }
         const marks = p === P_IMG1 && hi !== null, luma = p === P_IMG1 && peak ? new Uint8Array(pw * ph) : null;
         imgRows(v.bus, { base, stride, w: pw, sh, sv, uv: 4096 }, 0, ph, (j, row) => {
           const y = y0 + j, at = y * vw + x0;
@@ -365,9 +441,20 @@ export function compose2(v, c) {
       }
       const perPixel = (ctl & 0x1000) !== 0;
       // the source columns and rows the steps reach, a second tap's included (all of them at 1:1)
-      const cols = Math.ceil((pw - 1) * sh / 4096) + 1, rows = Math.ceil((ph - 1) * sv / 4096) + 1;
+      const scale = (sh !== 4096 || sv !== 4096) && perPixel && (optIns(v, c) & A_IMGSCALE_BIT) !== 0;     // A-IMGARGB-2
+      const cols = (scale ? lastTap(pw, sh, 4096) : Math.ceil((pw - 1) * sh / 4096)) + 1;
+      const rows = (scale ? lastTap(ph, sv, 4096) : Math.ceil((ph - 1) * sv / 4096)) + 1;
       if (!stride || stride < 4 * cols || !v.bus.span(base, (rows - 1) * stride + 4 * cols)) {
         cerror(E.DMA_RANGE, R.DMA9 + 4 * p, base, stride, p, 0); return E.DMA_RANGE;
+      }
+      if (scale) {
+        const pl = { base, stride, w: pw, h: ph, sh, sv, uv: 4096 };
+        if (!argbRows(v.bus, pl, (j, mix) => argbRow(mix, pw, true, out, (y0 + j) * vw + x0))) return PLANE_CLEAR;
+        hdr[HDR.ASSUMED] |= A_IMGSCALE_BIT;
+        v.dset(D.ARGB_SCALED, v.dget(D.ARGB_SCALED) + 1);
+        v.dset(info, 0x100);
+        [x0, y0, pw, ph, base, stride, 0].forEach((x, i) => v.dset(info + 4 + 4 * i, x));
+        return 0;
       }
       if (sh !== 4096 || sv !== 4096) {
         if (!perPixel) { cerror(E.RSZ_UNMODELLED, R.RSZ[p], rsz, p, 0, 0); return E.RSZ_UNMODELLED; }

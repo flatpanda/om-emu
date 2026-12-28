@@ -514,6 +514,38 @@ export function livePeaking(img) {
   return { ids, arg, colour: img[to + 2] | img[to + 3] << 8, get: pick(gets[0].get), set: pick(set), send: pick(send) };
 }
 
+// Where the live view's command gets the peaking's flag (S-LVPEAKING, used on E118, E120 and E122; other bodies have
+// the form too; D, the addresses E122's): the sender 0x5078084f stores the halfword without flags, `movhu d0,(38,sp);
+// mov (28,sp),a0; call COLOUR; cmp 0,d0; beq; mov (28,sp),a0; mov 240,d0; call TYPE; cmp 0,d0; bne` (0x50780886), and
+// where the capability has a colour and none of those types, `movhu (38,sp),d0; or 0x4000,d0; movhu d0,(38,sp)` (the
+// `or` 0x507808a5). {none, on} or undefined
+const THROUGH_FLAG = [0xf8, 0x93, 0x26, 0x5c, null, 0xcd, null, null, 0x00, 0x00, 0xa0, 0x00, 0xc8, null, 0x5c, null, 0x2c, 0xf0, 0x00, 0xcd, null, null, 0x00, 0x00, 0xa0, 0x00, 0xc9, null,
+  0xf8, 0xbc, 0x26, 0xfa, 0xe4, 0x00, 0x40, 0xf8, 0x93, 0x26];
+export function throughFlag(img) {
+  const at = findBytes(img, THROUGH_FLAG);
+  if (at.length > 1) throw new Error(`throughFlag: ${at.length} senders, want one`);
+  return at.length ? { none: 0x50000000 + at[0], on: 0x50000000 + at[0] + 31 } : undefined;
+}
+
+// The peaking the image engine draws on the kind-3 VSC (S-ENGPEAK, src/lab/engpeak.mjs; docs/hle-gaps/4.2.md 4.2.26; D,
+// the addresses E122's): job 14's setter (0x504793bc; E118 0x5046070a) looks the threshold up by the Sv, `mov
+// LIMITS,a0; mov (4,sp),a1; setlb; movhu (a0),d0; cmp d0,a1; blt; inc d1; add 2,a0; cmp 11,d1; llt` (0x5047944e), then
+// loads the offset from OFFSETS + 4 colour + 2 highlight, the threshold from THRESHOLDS + 24 level + 2 step and the
+// colour from COLOURS + 4 colour, and stores them in the program's window at +0xa8 and +0xac.
+// {limits, thresholds, colours, offsets: run-time addresses, steps, row}; undefined where the image has no such setter
+const ENGINE_PEAKING = [0xfc, 0xdc, null, null, null, null, 0x5d, 0x04, 0xdb, 0xf0, 0x60, 0xf1, 0xa1, 0xc0, 0x08, 0x44, 0x20, 0x02, 0xa5, null, 0xd0, 0x57, 0xf1, 0xec,
+  0xfc, 0xd0, null, null, null, null, 0xea, 0xf4, 0x88, 0xf1, 0xda, 0xf9, 0x02, null, 0xfc, 0xc2, null, null, null, null, 0xe5, 0xf1, 0xe8, 0xf4, 0x94, 0xf8, 0xc0, 0x10, 0xf2, 0x14,
+  0xfc, 0x81, 0xa8, 0x00, 0x00, 0x9d, 0xfc, 0xdc, null, null, null, null, 0xf3, 0x0c, 0xfc, 0x81, 0xac, 0x00, 0x00, 0x9d];
+export function enginePeaking(img) {
+  const at = findBytes(img, ENGINE_PEAKING);
+  if (!at.length) return undefined;
+  if (at.length !== 1) throw new Error(`enginePeaking: ${at.length} setters, want one`);
+  const [p] = at, out = { limits: u32(img, p + 2) >>> 0, thresholds: u32(img, p + 40) >>> 0, colours: u32(img, p + 62) >>> 0, offsets: u32(img, p + 26) >>> 0, steps: img[p + 19], row: img[p + 37] };
+  // (the four tables follow one another: a limit fewer than each row has thresholds, three rows, four colours)
+  if (out.row !== 2 * (out.steps + 1) || out.thresholds !== out.limits + out.row || out.colours !== out.thresholds + 3 * out.row || out.offsets !== out.colours + 16) throw new Error(`enginePeaking: the tables do not follow one another: ${JSON.stringify(out)}`);
+  return out;
+}
+
 // The other calls of the boot's stage 0_3..0_l, next to the queue bind tables' init (H-STAGE0, src/lab/display.mjs
 // boot_time; docs/hle-gaps/4.6.md 4.6.22). The stage is a row of marks, `mov MARK,a0; call LOG` with MARK the run-time
 // address of a string of its own ("0_3", "0_5", "0_7", "0_9", "0_c", "0_j", "0_k", "QIS", "QIE", "0_l"), each followed
@@ -752,8 +784,9 @@ export function iseqFrames(img, main, proc) {
 // and E147): dispatch, `movbu (KIND,a0),d0; mov TABLE,a1; asl2 d0; mov (d0,a1),a1; calls (a1); exthu d0; ret [],4`, which
 // calls the handler of the request's kind (a0 the request, KIND 16; E143 0x5046d814), and go, `mov (8,a0),a1; mov
 // (4,a1),d0; btst 0xb00000,d0; beq`, which starts the program the set-up wrote (0x504814d2). Returns {dispatch, kind_at,
-// go}; undefined where neither is there; throws on one alone, or on two places of either.
-const LIB_DISPATCH = [0xf8, 0x40, null, 0xfc, 0xdd, null, null, null, null, 0x54, 0xf3, 0x91, 0xf0, 0xf1, 0x1c, 0xdf, 0x00, 0x04];
+// go}; undefined where there is no go and at most one dispatch (E118, E120 and E122 have neither, the other 13 bodies
+// the dispatch alone; X, a byte scan); throws on a go without its dispatch, or on two places of either.
+export const LIB_DISPATCH = [0xf8, 0x40, null, 0xfc, 0xdd, null, null, null, null, 0x54, 0xf3, 0x91, 0xf0, 0xf1, 0x1c, 0xdf, 0x00, 0x04];
 const LIB_GO = [0xf8, 0x24, 0x08, 0xf8, 0x01, 0x04, 0xfc, 0xec, 0x00, 0x00, 0xb0, 0x00, 0xc8];
 export function imageLibrary(img) {
   const rule = 'imageLibrary', D = (o) => h8(0x50000000 + o);
@@ -850,17 +883,6 @@ export function handMerge(img) {
   return H;
 }
 
-// The image library's function for a request of kind 18, by which REC runs one more pass over a composed frame on E146 and
-// E147 (src/lab/hirescomp.mjs; docs/hle-gaps/4.3.md 4.3.97; D, the same bytes on both, E146's at 0x482c95 of the block, E147's
-// at 0x49158b): `add -328,sp; mov a0,a2; clr d3; mov sp,a3; add 32,a3; mov a3,a0; clr d0; mov 296,d1; call; mov 18,d0;
-// movbu d0,(48,sp)`, a0 REC's record of the pass. Returns its address; undefined where there is none (E143); throws on two
-const COMPOSED_PASS = [0xfa, 0xfe, 0xb8, 0xfe, 0x92, 0x0c, 0x3f, 0x23, 0x20, 0x9c, 0x00, 0x2d, 0x28, 0x01, null, null, null, null, null, null, null, 0x80, 0x12, 0xf8, 0x92, 0x30];
-export function composedPass(img) {
-  const r = [];
-  for (let p = img.indexOf(0xfa); p >= 0; p = img.indexOf(0xfa, p + 1)) if (img[p + 1] === 0xfe && bytesAt(img, p, COMPOSED_PASS)) r.push(p);
-  if (r.length > 1) throw new Error(`composedPass: ${r.length} places (${r.map((o) => h8(0x50000000 + o)).join(', ')}), want one`);
-  return r.length ? 0x50000000 + r[0] : undefined;
-}
 // How the body IS moves the sensor for the eight frames of a High Res Shot on a tripod (src/lab/hirescomp.mjs;
 // docs/hle-gaps/4.3.md 4.3.102; D, the same bytes on E143, E146, E147 and ten other bodies). After each frame
 // HsContTake sends BC_EXEC command 2, whose handler (E143 0x5014009f) asks, in the stage mode 4, for the record of the
@@ -868,7 +890,7 @@ export function composedPass(img) {
 // mov 1,d3; movhu d0,(4,a0); movhu (a1),d0; movhu d0,(a0); movhu (2,a1),d0; movhu d0,(2,a0)` (0x50149fa0), a row of
 // three halfwords a frame. The controller's command 0x23 ("super-resolution drive" by its own debug text, amount_x and
 // amount_y) gets the first and the third (0x50149e52); the second is the first again. Returns the rows' [x, y], signed,
-// from the first frame's to the eighth's, in the command's own unit; undefined where there is no such function; throws
+// from the first frame's to the eighth's, in thirds of a um; undefined where there is no such function; throws
 // on two, and on a table that is not of this form or does not start at the centre
 const STAGE_ROW = [0xaa, 0x08, 0xc8, 0x20, 0x1c, 0xf9, 0x14, 0x06, 0xf1, 0xe1, 0xfc, 0xd1, null, null, null, null, 0xf8, 0x61, 0x04, 0x8f, 0x01, 0xf8, 0x70, 0x04,
   0xf0, 0x61, 0xf0, 0x70, 0xf8, 0x61, 0x02, 0xf8, 0x70, 0x02];
@@ -883,6 +905,25 @@ export function stageShifts(img) {
   const rows = Array.from({ length: STAGE_FRAMES }, (_, k) => [0, 2, 4].map((o) => half(at + 6 * k + o)));
   if (rows.some(([x, again]) => x !== again) || rows[0].some(Boolean)) throw new Error(`stageShifts: the table of ${h8(0x50000000 + r[0])} is not eight rows of x, x and y from the centre on`);
   return rows.map(([x, , y]) => [x, y]);
+}
+// How the body IS moves the sensor between the frames of a handheld High Res Shot (src/lab/ismcu.mjs A-ISMCU-2;
+// docs/hle-gaps/4.7.md 4.7.73; D). After each frame but the last the correction's end goes out as the controller's
+// command 0x27 ("handheld super-resolution drive" by the driver's own text) with the row of the frame's number from 0,
+// two signed bytes x and y in thirds of a um, relative steps: `exthu d0; inc d0; cmp FRAMES,d0; bcc` and, 85 bytes
+// behind it, `exthu d0; add d0,d0; mov TABLE,a2; movbu (d0,a2),d0; movbu d0,(operand); call NUMBER; exthu d0; add
+// d0,d0; add d0,a2; movbu (1,a2),d0` (E143 0x50147045 and 0x5014709a). Returns the rows [x, y], one fewer than the
+// frames: 11 on E143, E146 and E147, 15 on E134, E139, E144 and E148, which take sixteen frames; undefined where there
+// is no such code (the other bodies of the 19); throws on two, and on a table outside the block
+const HAND_COUNT = [0x1c, 0x40, 0xa0, null, 0xc6], HAND_BACK = 85;
+const HAND_ROW = [0x1c, 0xe0, 0xfc, 0xde, null, null, null, null, 0xf4, 0x02, 0xfc, 0x82, null, null, null, null, 0xcd, null, null, null, null, 0x1c, 0xe0, 0xf1, 0x62, 0xf8, 0x42, 0x01];
+export function handShifts(img) {
+  const r = [];
+  for (let p = img.indexOf(0x1c); p >= 0; p = img.indexOf(0x1c, p + 1)) if (img[p + 1] === 0xe0 && bytesAt(img, p, HAND_ROW) && bytesAt(img, p - HAND_BACK, HAND_COUNT)) r.push(p);
+  if (r.length > 1) throw new Error(`handShifts: ${r.length} places (${r.map((o) => h8(0x50000000 + o)).join(', ')}), want one`);
+  if (!r.length) return undefined;
+  const at = u32(img, r[0] + 4) - imageBase(img).base, n = img[r[0] - HAND_BACK + 3] - 1, s8 = (o) => img[o] << 24 >> 24;
+  if (n < 1 || at < 0 || at + 2 * n > img.length) throw new Error(`handShifts: the table of ${h8(0x50000000 + r[0])} lies outside the block`);
+  return Array.from({ length: n }, (_, k) => [s8(at + 2 * k), s8(at + 2 * k + 1)]);
 }
 // The returns of the data-cache flush in the two functions that move the CPU's bus window for REC, to a buffer outside the
 // DRAM and back (src/dev/bus.mjs; docs/hle-gaps/4.3.md 4.3.97; D, the same bytes on E143, 0x4e871 and 0x4edf3 of the block,
@@ -1462,10 +1503,11 @@ export function mediaHls(img, storage = fileSystem(img)) {
 // error the fnode's cancel (0x5054af1d: 0x36) instead, and the unlock (0x5054a860). The open's, the entry's and the
 // registration's builders each send their code by `mov CODE,d1; call` (85 CODE, then the call, on E144 and E148
 // after an `exth d0`, 18) once within REC_BUILD bytes (E143 0x5054a947, 0x5054ae40, 0x5054aebc; E144's registration
-// 0x50400745). One such recorder on E143, E146, E147, E144 and E148, none on the other 13
-// images (X, a byte scan), whose recording modules build the same requests in their own functions (not read).
-// Returns {time: the clock read's entry}, the one the lab calls for a picture's time stamp, or null where no recorder
-// is found; throws for two, or for one whose builders do not send STORAGE_LIB's codes.
+// 0x50400745). One such recorder on E143, E146, E147, E144 and E148, none on the other 14
+// images (X, a byte scan of this form alone: eleven of them hold the recorder with a block of 96 bytes where this has
+// 100, the E118 family has neither; docs/model-survey.md finding 122), whose recording modules build the same requests
+// in their own functions (not read). Returns {time: the clock read's entry}, the one the lab calls for a picture's time
+// stamp, or null where no recorder is found; throws for two, or for one whose builders do not send STORAGE_LIB's codes.
 // The DCF database's picture counts (fact 'dcf.counts', src/lab/camapp.mjs S-CARD): a table of 52 bytes a slot, +0
 // the total and +4 + 4 * type the count of each type 1..8 (+40 type 255, +44 type 9, +48 type 33), which the
 // database's count update adds to (E143 0x50874b48, from the registration 0x50879bc7) and the media API's image count

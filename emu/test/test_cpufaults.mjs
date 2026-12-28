@@ -90,6 +90,31 @@ const CASES = [
   { id: 'A-UDF-F2I', what: 'udf14 128 of -2^32',
     code: [0xfb, 0xe0, 0x80, 0x00, 0xcb], at: 0, fault: 1, regs: { d0: f32(-4294967296) }, end: 4, check: (s) => want(s.d[0], 0x7fffffff) },
 ];
+// DIV and DIVU against their definition on 64-bit integers: every pair of the edge values and random ones, with MDR the
+// dividend's sign extension or 0 (the compiler's pairs, which step() divides as 32-bit numbers) and others, two registers
+// and one (dst = src). -> the first few differences; the number of cases in each form is checked by the caller
+function divideCases(m) {
+  const bad = [], n = { ext: 0, zero: 0, other: 0, over: 0 }, edge = [0, 1, 2, 3, 7, 10, 0x7fff, 0x10000, 0x7ffffffe, 0x7fffffff, -0x80000000, -0x7fffffff, -10, -7, -3, -2, -1];
+  let x = 0x2545f491;
+  const rnd = () => { x ^= x << 13; x ^= x >>> 17; x ^= x << 5; return x | 0; };
+  const one = (signed, same, a, b, mdr) => {
+    if (same) b = a;
+    const big = signed ? BigInt : (v) => BigInt(v >>> 0), num = (big(mdr) << 32n) | BigInt(a >>> 0), den = big(b);
+    const q = den === 0n ? null : num / den, over = q === null || (signed ? q < -(1n << 31n) || q >= 1n << 31n : q >= 1n << 32n);
+    const wantD = over ? a : Number(BigInt.asIntN(32, q)), wantM = over ? mdr : Number(BigInt.asIntN(32, num % den));
+    const undef = over ? Z | N | C : !signed && q > 0x7fffffffn ? C | V : C, flags = over ? V : (wantD === 0 ? Z : 0) | (wantD < 0 ? N : 0);
+    setup(m, { regs: { d0: b, d1: a, mdr, psw: 0 } });
+    R[PC] = CODE + (signed ? 0 : 4) + (same ? 2 : 0);
+    step();
+    n[over ? 'over' : signed && mdr === a >> 31 ? 'ext' : mdr === 0 ? 'zero' : 'other']++;
+    if (R[1] !== wantD || R[MDR] !== wantM || (R[PSW] & 15 & ~undef) !== (flags & ~undef) || R[UNDEF] !== undef || R[FAULT] !== 0) bad.push(`${signed ? 'div' : 'divu'}${same ? ' d1,d1' : ''} ${hex(mdr)}:${hex(a)} / ${hex(b)}: ${hex(R[1])} rem ${hex(R[MDR])} psw ${hex(R[PSW])} undef ${hex(R[UNDEF])}, want ${hex(wantD)} rem ${hex(wantM)} psw ${hex(flags)} undef ${hex(undef)}`);
+  };
+  const each = (a, b) => { for (const signed of [true, false]) for (const same of [false, true]) for (const mdr of [a >> 31, 0, -1, 1, rnd() >> 24]) one(signed, same, a, b, mdr); };
+  m.dbgWrite(CODE, Uint8Array.from([0xf2, 0x61, 0xf2, 0x65, 0xf2, 0x71, 0xf2, 0x75]));   // div d0,d1; div d1,d1; divu d0,d1; divu d1,d1
+  for (const a of edge) for (const b of edge) each(a, b);
+  for (let i = 0; i < 2000; i++) each(rnd(), rnd() >> (rnd() & 31));
+  return { bad, n };
+}
 function want(got, w) { return (got >>> 0) !== (w >>> 0) ? `got ${hex(got)}, want ${hex(w)}` : null; }
 // a lenient divide: V = 1 defined, Dn and MDR kept, N Z C undefined with their values kept
 function divCheck(s, dn, mdr, flags0) {
@@ -100,7 +125,7 @@ function divCheck(s, dn, mdr, flags0) {
 }
 
 function setup(m, c) {
-  m.dbgWrite(CODE, Uint8Array.from(c.code));
+  if (c.code) m.dbgWrite(CODE, Uint8Array.from(c.code));
   if (c.regs.stack) m.dbgWrite(STACK, Uint8Array.from(c.regs.stack));
   R.fill(0);
   ['d0', 'd1', 'd2', 'd3'].forEach((k, i) => { if (c.regs[k] !== undefined) R[i] = c.regs[k] | 0; });
@@ -213,6 +238,8 @@ export function cpuFaultUnits() {
     ok(notes.includes(a.id), `${a.id} not documented in emu/FIDELITY-NOTES.md`);
     ok(CASES.some((c) => c.id === a.id) || MEM_IDS.includes(a.id), `${a.id} has no test case`);
   }
+  const div = divideCases(createMachine({ rom: new Uint8Array(0), cpuFaults: 'lenient' }));
+  ok(div.bad.length === 0 && Object.values(div.n).every((v) => v > 500), `DIV and DIVU against 64-bit integers (${JSON.stringify(div.n)}): ${div.bad.length} differ: ${div.bad.slice(0, 3).join('; ')}`);
   // the cases
   for (const mode of ['strict', 'lenient']) {
     const m = createMachine({ rom: new Uint8Array(0), cpuFaults: mode });
@@ -317,9 +344,10 @@ export async function lenientSession() {
   if ('cpu_faults' in st.sum) bad.push('strict: the summary has cpu_faults');
   const hitsBefore = le.recs.filter((r) => r.cpu_faults);
   if (hitsBefore.length) bad.push(`lenient: assumption hits before the control: ${JSON.stringify(hitsBefore)}`);
-  if (!st.ctl || st.ctl.ok || !/fault|6/.test(st.ctl.error ?? '')) bad.push(`control strict: ${JSON.stringify(st.ctl && { ok: st.ctl.ok, error: st.ctl.error })}, want a failed step with fault 6`);
+  // strict stops at the divide lenient completes: the lenient session's own place
+  const sh = le.sum.cpu_faults?.hits ?? {}, at = sh['A-CPU-DIV0']?.first_pc;
+  if (!st.ctl || st.ctl.ok || !at || !(st.ctl.error ?? '').includes(`: fault 6 at pc ${at}`)) bad.push(`control strict: ${JSON.stringify(st.ctl && { ok: st.ctl.ok, error: st.ctl.error })}, want a failed step with fault 6 at pc ${at}`);
   if (!le.ctl?.ok || JSON.stringify(le.ctl.cpu_faults) !== '{"A-CPU-DIV0":1}') bad.push(`control lenient: ${JSON.stringify(le.ctl && { ok: le.ctl.ok, error: le.ctl.error, cpu_faults: le.ctl.cpu_faults })}, want ok with {A-CPU-DIV0: 1}`);
-  const sh = le.sum.cpu_faults?.hits ?? {};
   if (le.sum.cpu_faults?.mode !== 'lenient' || Object.keys(sh).join() !== 'A-CPU-DIV0' || sh['A-CPU-DIV0'].count !== 1) bad.push(`lenient summary cpu_faults ${JSON.stringify(le.sum.cpu_faults)}, want A-CPU-DIV0 once`);
   return { checks: 8, bad, note: `${le.recs.length} steps each; lenient hits before the control: ${hitsBefore.length}; control ${le.ctl?.cpu_faults ? JSON.stringify(le.ctl.cpu_faults) : 'none'} at ${sh['A-CPU-DIV0']?.first_pc ?? '-'}` };
 }
@@ -418,6 +446,7 @@ export async function pageSession() {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
+  (await import('./testrun.mjs')).partNamed(process.argv.slice(2), ['--session', '--movie-rate', '--page']);
   const r = cpuFaultUnits(), held = heldFaultUnits();
   r.checks += held.checks; r.bad.push(...held.bad);
   console.log(`cpu strictness faults (src/core/cpufaults.mjs): ${r.checks - r.bad.length}/${r.checks}`);

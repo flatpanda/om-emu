@@ -45,7 +45,8 @@ async function open(mutant) {
   const s = pl.session, lab = s.lab, asked = [];
   // the charge request: the function right after the charge module's init, which ends `ret [],4` (df 00 04)
   const { init } = fact('strobe_charge', null), at = init - 0x50000000;
-  let r = at; while (!(rom[r] === 0xdf && rom[r + 1] === 0 && rom[r + 2] === 4)) r++;
+  let r = at; while (r < at + 0x400 && !(rom[r] === 0xdf && rom[r + 1] === 0 && rom[r + 2] === 4)) r++;
+  if (!(r < at + 0x400)) throw new Error(`no ret [],4 within 1 KiB of the charge module's init 0x${init?.toString(16)}`);
   lab.observe(0x50000000 + r + 3, (l, x) => { asked.push(x.d0 & 0xFFFF); }, 'test (charge request)');
   const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
   const frame = () => createHash('sha256').update(Buffer.from(Uint32Array.from(s.frame()[2]).buffer)).digest('hex').slice(0, 16);

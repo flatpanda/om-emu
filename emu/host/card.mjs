@@ -8,6 +8,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { threadId } from 'node:worker_threads';
 import { writeFileAtomic, linkTarget, TMP_NAME } from './atomic.mjs';
 import { readCardFile, fileStamp } from './cardfile.mjs';
 import { keptCard } from '../src/lab/cardkeep.mjs';
@@ -123,16 +124,52 @@ export function openKeptCard(file, { sectors = null, note = () => {} } = {}) {
 
 // A kept file's lock is beside the file itself, whatever symbolic link names it: two names of one card share it
 const lockOf = (file) => `${linkTarget(file)}.lock`;
+// A lock file as it is now: {pid, made (when), mark (which lock it is: another player's at the same path has another; not
+// the inode, which some file systems give anew at a rename)}, or null
+function readLock(lock) {
+  try {
+    const { mtimeMs } = fs.statSync(lock), text = fs.readFileSync(lock, 'utf8');
+    return { pid: Number(text), made: mtimeMs, mark: `${mtimeMs} ${text}` };
+  } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+}
 // Who holds a kept file's lock (the card's or the settings'): null (free, or left by a process that is gone), {own:
-// true} (the process own), or {pid, lock} of another player that runs
-export function cardHolder(file, own = process.pid) {
-  const lock = lockOf(file);
-  let pid = 0, old = false;
-  try { pid = Number(fs.readFileSync(lock, 'utf8')); old = fs.statSync(lock).mtimeMs < Date.now() - os.uptime() * 1000; } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+// true} (the process own), or {pid, lock} of another player that runs. at: the lock, read already
+export function cardHolder(file, own = process.pid, at = readLock(lockOf(file))) {
+  if (at === null) return null;
+  const lock = lockOf(file), { pid } = at, old = at.made < Date.now() - os.uptime() * 1000;
   if (pid === own) return { own: true };
   if (old || !Number.isInteger(pid) || pid <= 0) return null;
   try { process.kill(pid, 0); } catch (e) { if (e.code !== 'EPERM') return null; }
   return { pid, lock };
+}
+
+// The lock made, with this process's id in it from its first moment: written beside it, then linked to its name, which
+// fails where there is one. false: there is one. A file system without hard links (exFAT) takes it written in place
+const NO_LINKS = ['ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EPERM'];
+const privateName = (lock, what) => `${lock}.${process.pid}-${threadId}.${what}`;
+function makeLock(lock) {
+  const tmp = privateName(lock, 'new');
+  try {
+    try { fs.writeFileSync(tmp, String(process.pid)); } catch (e) { if (readLock(lock) !== null) return false; throw e; }      // (a directory not writable here, and held)
+    try { fs.linkSync(tmp, lock); } catch (e) {
+      if (!NO_LINKS.includes(e.code)) throw e;
+      fs.writeFileSync(lock, String(process.pid), { flag: 'wx' });
+    }
+    return true;
+  } catch (e) { if (e.code === 'EEXIST') return false; throw e; } finally { fs.rmSync(tmp, { force: true }); }
+}
+// The lock judged left behind (seen, readLock's) taken away. Another player may have done so since and made its own:
+// the file is moved aside before it goes, and put back where it is not the one judged
+function dropLock(lock, seen) {
+  const aside = privateName(lock, 'old');
+  try { fs.renameSync(lock, aside); } catch (e) { if (e.code === 'ENOENT') return; throw e; }
+  if (readLock(aside)?.mark !== seen.mark) {
+    try { fs.linkSync(aside, lock); } catch (e) {
+      if (NO_LINKS.includes(e.code)) { fs.renameSync(aside, lock); return; }
+      if (e.code !== 'EEXIST') throw e;
+    }
+  }
+  fs.rmSync(aside, { force: true });
 }
 
 // One player to a kept card, and to a kept settings file (host/nvram.mjs): two that start from the same file would each
@@ -144,11 +181,11 @@ export function holdCard(file) {
   const lock = lockOf(file), release = () => { try { if (fs.readFileSync(lock, 'utf8') === String(process.pid)) fs.rmSync(lock); } catch { /* gone */ } };
   fs.mkdirSync(path.dirname(file), { recursive: true });
   for (;;) {
-    try { fs.writeFileSync(lock, String(process.pid), { flag: 'wx' }); return { release, lock }; } catch (e) { if (e.code !== 'EEXIST') throw e; }
-    const by = cardHolder(file);
+    if (makeLock(lock)) return { release, lock };
+    const seen = readLock(lock), by = cardHolder(file, process.pid, seen);
     if (by?.own) return { release, lock };
     if (by) return by;
-    fs.rmSync(lock, { force: true });
+    if (seen !== null) dropLock(lock, seen);
   }
 }
 

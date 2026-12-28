@@ -12,6 +12,7 @@
 //     while the stopping watchpoint is armed and answered once it is cleared, answered once the session runs;
 //     test_call.mjs has its own tests).
 //   node emu/test/test_live.mjs [--units | --session | --host]
+import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -19,6 +20,7 @@ import { Debugger } from '../src/debug/debugger.mjs';
 import { Protocol } from '../src/debug/protocol.mjs';
 import { PlayApi } from '../src/lab/playapi.mjs';
 import { Driver, IDLE_WAIT_MS } from '../web/driver.mjs';
+import { notRun, partNamed } from './testrun.mjs';
 
 const EMU = path.resolve(new URL('..', import.meta.url).pathname);
 // the watch units' program at 0xa3000000: mov d0,(a0); nop; movbu (a1),d1; nop; mov d0,(a0); nop; bra . (a loop)
@@ -67,6 +69,12 @@ export async function liveUnits() {
     bad({ op: 'watch', list: '0xa2100000' }, /list: a list/, 'watch list as a string');
     bad({ op: 'watch', list: [5] }, /list\[0\]: an object/, 'watch entry that is a number');
     bad({ op: 'watch', list: [{ addr: '0xa2100000', len: 0 }] }, /len: 0 is not a positive integer/, 'watch len 0');
+    good({ op: 'watch', list: [{ addr: '0xa2100000', len: 4, action: 'log' }] }, 'a watch before the refused ones');
+    for (const [w, what] of [[{ addr: '0x62000000', hi: '0x62000000' }, 'hi at lo'], [{ addr: '0x62000000', hi: '0x61000000' }, 'hi below lo'], [{ addr: '0xffffffff', len: 2 }, 'past 32 bits']]) {
+      bad({ op: 'watch', list: [w] }, /list\[0\]: .*empty or runs past 32 bits/, `watch ${what}`);
+    }
+    good({ op: 'watch', list: [{ addr: '0xffffffff', len: 1, action: 'log' }] }, 'watch the last byte');
+    good({ op: 'watch', list: [] }, 'the watch off');
     bad({ op: 'step', n: 1.5 }, /a number/, 'step n 1.5');
     bad({ op: 'cont', budget: 0 }, /budget: 0 is not a positive integer/, 'cont budget 0');
     bad({ op: 'cont', maxMs: -1 }, /maxMs/, 'cont maxMs -1');
@@ -117,6 +125,21 @@ export async function liveUnits() {
     // instruction moves it by A-INSNTIME's 2 ns, so the two hits are 2 ns per instruction apart (on lab time both 0)
     ok(log.length === 2 && log.every((e, i) => e.n === i + 1) && log[0].lab_ns > 0 && log[1].lab_ns - log[0].lab_ns === 2 * (log[1].insns - log[0].insns),
       `lab watch log: n 1.. and lab_ns 2 ns per instruction apart: ${JSON.stringify(log.slice(0, 2))}`);
+    // a list the machine refuses (through the module API) leaves the watchpoints as they were, and refused probes the
+    // probes: a later probe is taken
+    const armed = JSON.stringify(lab.getWatchpoints()), none = { lo: 0xa2100010, hi: 0xa2100010, kind: 'w', action: 'log' };
+    const refused = (f) => { try { f(); return null; } catch (e) { return e; } };
+    const e1 = refused(() => lab.watch([none])), after1 = JSON.stringify(lab.getWatchpoints());
+    const e2 = refused(() => lab.probes({ pcs: [0xa3000000], mem: [none] }, () => {}));
+    ok(e1 instanceof RangeError && after1 === armed && e2 instanceof RangeError && !lab.lab.probeHook && lab.probeSink === null && lab.probed.length === 0,
+      `a refused watch and probe leave the old ones: ${e1} ${after1} ${e2} ${lab.probed.length}`);
+    const seen = [];
+    const e3 = refused(() => lab.probes({ mem: [{ lo: 0xa2100000, len: 4, kind: 'w' }] }, (h) => seen.push(h)));
+    fresh();
+    d.cont({ budget: 40 });
+    d.halt();
+    ok(e3 === null && seen.length === 2, `the next probe is taken: ${e3} ${seen.length} hits`);
+    lab.probes();
     lab.watch([]);
     const AP = new Protocol({ env: {} }, { attached: lab });
     for (const q of [{ op: 'load' }, { op: 'reset' }, { op: 'snapshot' }, { op: 'cpuStore', addr: 0, value: 0 }, { op: 'lab', advance: 1 }, { op: 'quit' }]) {
@@ -316,8 +339,12 @@ export async function liveHost() {
     ok(r.ok && r.stop === 'watch' && r.at === 'run', `cont from the halt: a watch stop: ${JSON.stringify(r).slice(0, 200)}`);
     r = await dbg({ op: 'step', n: 3 });
     ok(r.ok && r.stop === 'break', `step 3: ${JSON.stringify(r).slice(0, 120)}`);
-    r = await dbg({ op: 'disasm', addr: r.regs.pc, n: 8 });
-    ok(r.ok ? r.lines.length >= 1 : /not found/.test(r.error.message), `disasm (tools/mn10300-objdump when present): ${JSON.stringify(r).slice(0, 160)}`);
+    if (!fs.existsSync(process.env.OM_OBJDUMP || path.join(EMU, '../tools/mn10300-objdump'))) notRun("the live route's disassembly", 'no tools/mn10300-objdump (BLOBS.md)');
+    else {
+      const pc = r.regs.pc;
+      r = await dbg({ op: 'disasm', addr: pc, n: 8 });
+      ok(r.ok && r.lines.length >= 1 && parseInt(r.lines[0], 16) === Number(pc), `disasm at ${pc}: ${JSON.stringify(r).slice(0, 300)}`);
+    }
     // the JSON-lines client on the same session
     const cli = spawn(process.execPath, [path.join(EMU, 'bin/debug.mjs'), '--attach', `${pl.base}/?t=${pl.token}`], { stdio: ['pipe', 'pipe', 'pipe'] });
     let out = '';
@@ -328,7 +355,7 @@ export async function liveHost() {
     const call = JSON.stringify({ op: 'call', fn: `0x${GETTER.toString(16)}`, regs: { d0: 24 } });
     cli.stdin.end(`{"id": "a", "op": "state"}\nnot json\n{"id": "b", "op": "stack", "words": 2}\n${call.replace('{', '{"id": "d", ')}\n{"id": "w", "op": "watch", "list": []}\n` +
       `${call.replace('{', '{"id": "f", ')}\n{"id": "c", "op": "detach"}\n${call.replace('{', '{"id": "e", ')}\n`);
-    const rc = await new Promise((res) => cli.on('exit', res));
+    const rc = await new Promise((res) => cli.on('close', res));
     const lines = out.trim().split('\n').map((l) => JSON.parse(l));
     ok(rc === 0 && lines.length === 8 && lines[0].id === 'a' && lines[0].state === 'stopped' && lines[1].error?.type === 'BadRequest' && lines[2].stack?.length === 2 && lines[6].state === 'running',
       `--attach: rc ${rc}, ${out.slice(0, 400)}`);
@@ -346,6 +373,7 @@ export async function liveHost() {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const which = process.argv[2];
+  partNamed(which, ['--units', '--session', '--host']);
   for (const [name, f] of [['--units', liveUnits], ['--session', liveSession], ['--host', liveHost]]) {
     if (which && which !== name) continue;
     const r = await f();

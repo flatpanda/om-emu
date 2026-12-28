@@ -34,10 +34,10 @@ function press(pl, inputs, after = () => {}) {
     for (const action of type === 'key' ? ['down', 'up'] : [null]) {
       const seq = pl.submit(type === 'key' ? { type, id: x, action } : { type, token: x });
       pl.tick();
-      const r = pl.pop_result(seq);
-      out.push([type === 'key' ? `${x} ${action}` : x, r?.error ?? null]);
+      const r = pl.pop_result(seq), error = r ? r.error ?? null : 'no result after its tick';
+      out.push([type === 'key' ? `${x} ${action}` : x, error]);
       after(out.at(-1));
-      if (r?.error) return out;
+      if (error) return out;
     }
   }
   return out;

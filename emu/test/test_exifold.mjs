@@ -1,23 +1,27 @@
 // The Exif of a picture's file on the bodies before the OM-1, tag by tag against the shot's record by the body's own
-// tag lists (test_exiftie.mjs exifLists and compare), and TAKE's own fills on the E118 family (E118, E120, E122;
-// src/fw/facts-takeold.mjs, src/lab/rec.mjs take_fills_old; docs/model-survey.md finding 211).
+// tag lists (test_exiftie.mjs exifLists and compare), and TAKE's own fills there: on the E118 family (E118, E120, E122;
+// src/fw/facts-takeold.mjs, docs/model-survey.md finding 211) and on the 13 after it (src/fw/facts-takemid.mjs, finding
+// 221); src/lab/rec.mjs take_fills_old.
 //   foldUnits      (the unpacked blocks) the lists of the 16 older bodies: their places in the block and entry counts;
-//                  the rules' places on E118, E120 and E122, {skip} on the other 13; controls: a block without the
-//                  shot-record fill, without the last of the three last fills, with a lookup of another form, and
-//                  without the preset table's builder; IMG_PRECON's init by its form also on E143, where it is known
+//                  each of the two rules' places on its bodies, {skip} on the other's; controls: a block without the
+//                  shot-record fill, without the last fill, with a lookup of another form, without the preset table's
+//                  builder, without the widest aperture's derivation; IMG_PRECON's init by its form also on E143,
+//                  where it is known
 //   recordOf(lab)  the record the serializer was given last, seen at its entry
 //   foldFile       one picture's block: every value in it is the record's (PrintIM apart on the E118 family, whose
-//                  entries the module makes in the block after the copy, E122 0x5052ea44..0x5052eb8d, X); on that
-//                  family the tags of FILLED are what TAKE's fills give for S-LENS's lens and the default settings, and
-//                  no divide by 0 was met but the record time's (IMG_PRECON's table is there); on the others the tags
-//                  are the template's, still (finding 211, Open); the control: a record made with the fills taken away
-//                  has none of them; and a record made for a bulb shot keeps its measured time
+//                  entries the module makes in the block after the copy, E122 0x5052ea44..0x5052eb8d, X); the tags of
+//                  FILLED are what TAKE's fills give for S-LENS's lens and the default settings, and no divide by 0 was
+//                  met but the record time's (IMG_PRECON's table is there); those of NOT_FILLED are still the template's,
+//                  as H-TAKEFILLS's text says (its words: test_standins.mjs); the control: a record made with the fills
+//                  taken away has none of them; and a record made for a bulb shot keeps its measured time
 //   foldSession    (the process's model) one picture and foldFile; test_storage.mjs calls foldFile in its own session
 //                  of the other bodies, so that only E139 and E140 need one here
-//   foldPoints     (E118, E120 or E122) a picture after the focus point was moved: the record holds the selected point's
-//                  place; then every value of every setting the session can set, the fills run at each: none logs.
-//                  The control: with the AF module's table of points empty, as it was before 2026-12-27's rework, the
-//                  fill logs 0x0f814001 at the moved point
+//   foldPoints     (one of the 16) on E118, E120 and E122 a picture after the focus point was moved: the record holds the
+//                  selected point's place; then on each body pictures at the three metering modes, and every value of
+//                  every setting the session can set, the fills run at each: none logs, and the exposure program and the
+//                  white balance follow. The controls: on the family with the AF module's table of points empty, as it was
+//                  before 2026-12-27's rework, the fill logs 0x0f814001 at the moved point; on those with the AE module's
+//                  marks (E144, E148, E139, E142, E140) the fill without the mark logs
 //   node emu/test/test_exifold.mjs [--units] [--session] [--points]            (OM_EMU_MODEL: any body)
 import fs from 'node:fs';
 import path from 'node:path';
@@ -25,9 +29,10 @@ import { fileURLToPath } from 'node:url';
 import { openVolume } from '../refs/volume.mjs';
 import { imageBase } from '../src/fw/facts-scan.mjs';
 import { takeFillsOld, lensWidest, preconInit, pointsInit } from '../src/fw/facts-takeold.mjs';
+import { takeFillsMid } from '../src/fw/facts-takemid.mjs';
 import { fact } from '../src/fw/model.mjs';
 import { div0Sites } from '../src/core/cpufaults.mjs';
-import { exifLists, compare, NAMES } from './test_exiftie.mjs';
+import { exifLists, entriesOf, compare, NAMES } from './test_exiftie.mjs';
 import { notRun } from './testrun.mjs';
 
 const BASE = 0x50000000, h8 = (v) => (v >>> 0).toString(16).padStart(8, '0'), J = JSON.stringify;
@@ -65,6 +70,51 @@ const FILLS = {
   E122: { context: 0x61868d18, packet: 0x61868d10, build: 0x5022f24b, ring: [0x5023200b, 0x50237625, 0x50232074], strobe: 0x5022fb68, record: 0x502324ec, lookup: 0x50228c02,
     take: [0x5023322c, 0x50231d76, 0x50232db3], pic: [0x50233645, 0x50233aae, 0x50233f96], set: 0x5052b51e, fired: 0x6188f260, precon: 0x501a8328, points: 0x504654b7, widest: [0x50139b66, 0x50139b94, 0x50139b1b] },
 };
+// the rule's answers on the 13 after them (E144's as read in its code by hand, D; the others' by the rule): modes {build,
+// bytes, copy, record, standby}, ring {get, fill, free}, take {capture, key, count, after}, exposed {table, index}
+const FILLS_MID = {
+  E144: { context: 0x620d0528, packet: 0x620d0520, modes: [0x502aced7, 0x620d1ccc, 0x502aeb03, 0x620d1ce0, 0x5029c5fb], build: 0x502a3872, ring: [0x502a6a41, 0x502aaad1, 0x502a6aae], flags: 0x40000000,
+    strobe: 0x502a424a, record: 0x502a72c1, take: [0x502a81d8, 0x502a6632, 0x620d0b9c, 0x502a7c7c], pic: [0x502a8412, 0x502a875c, 0x502a8814], set: 0x5030b3cc,
+    fired: null, exposed: [0x62127df4, 0x62127df1], widest: 0x501f3e96, precon: 0x501ed0e2, preset: null, pools: null },
+  E148: { context: 0x620d1590, packet: 0x620d1588, modes: [0x502acda2, 0x620d2d94, 0x502ae9f3, 0x620d2daa, 0x5029c1ca], build: 0x502a3587, ring: [0x502a6874, 0x502aa91b, 0x502a68e1], flags: 0x40000000,
+    strobe: 0x502a3f90, record: 0x502a7119, take: [0x502a8034, 0x502a63d8, 0x620d1c04, 0x502a7ad4], pic: [0x502a826e, 0x502a85a6, 0x502a865e], set: 0x5030f834,
+    fired: null, exposed: [0x6212b9c0, 0x6212b9bd], widest: 0x501f6996, precon: 0x501efbca, preset: null, pools: null },
+  E139: { context: 0x6210ff1c, packet: 0x6210ff14, modes: [0x502a76c8, 0x62111e3c, 0x502a9259, 0x62111e52, 0x50297032], build: 0x5029e2fd, ring: [0x502a1293, 0x502a52c9, 0x502a1300], flags: 0x40000000,
+    strobe: 0x5029eb36, record: 0x502a1b14, take: [0x502a2a16, 0x502a0eb7, 0x62110590, 0x502a24ca], pic: [0x502a2c44, 0x502a2f6d, 0x502a3018], set: 0x50308864,
+    fired: null, exposed: [0x621660e8, 0x621660e5], widest: 0x501f5262, precon: 0x501ee79b, preset: null, pools: null },
+  E134: { context: 0x62326e4c, packet: 0x62326e44, modes: [0x502c2447, 0x62328e5c, 0x502c3ff2, 0x62328e70, 0x502b028c], build: 0x502b7dc0, ring: [0x502baf78, 0x502bfff3, 0x502bafe5], flags: 0x00010000,
+    strobe: 0x502b861b, record: 0x502bb734, take: [0x502bc657, 0x502bab81, 0x623274c0, 0x502bc0cb], pic: [0x502bcb43, 0x502bcf0e, 0x502bcfd4], set: 0x50323e84,
+    fired: null, exposed: null, widest: 0x501eaac3, precon: 0x501e3f38, preset: null, pools: null },
+  E137: { context: 0x6210fb74, packet: 0x6210fb6c, modes: [0x502a207c, 0x62111b44, 0x502a3c9b, 0x62111b52, 0x502911d7], build: 0x50297e2a, ring: [0x5029acf6, 0x5029fc90, 0x5029ad63], flags: 0x40000000,
+    strobe: 0x5029880d, record: 0x5029b5f9, take: [0x5029c415, 0x5029a9a0, 0x621101e8, 0x5029bf64], pic: [0x5029c83c, 0x5029cbf7, 0x5029ccbd], set: 0x502fa6ea,
+    fired: null, exposed: null, widest: 0x501e2865, precon: 0x501dbd7d, preset: null, pools: null },
+  E142: { context: 0x6223d41c, packet: 0x6223d414, modes: [0x5028f4a7, 0x6223eca0, 0x5028f5c0, 0x6223ecb0, 0x5027c6a3], build: 0x502846fd, ring: [0x50287536, 0x5028b5c4, 0x502875a3], flags: 0x00010000,
+    strobe: 0x502850e9, record: 0x50287e80, take: [0x50288d9d, 0x502871bb, 0x6223da98, 0x50288857], pic: [0x502891ce, 0x50289594, 0x50289627], set: 0x502e0048,
+    fired: null, exposed: [0x62293d44, 0x62293d41], widest: 0x501ce092, precon: 0x501c7725, preset: null, pools: null },
+  E140: { context: 0x6223d2dc, packet: 0x6223d2d4, modes: [0x5029f490, 0x6223eb5c, 0x5029f5a9, 0x6223eb6c, 0x5028b6b6], build: 0x50293744, ring: [0x502965e2, 0x5029b5a3, 0x5029664f], flags: 0x00010000,
+    strobe: 0x5029413a, record: 0x50296f2c, take: [0x50297da1, 0x50296267, 0x6223d958, 0x50297904], pic: [0x502981c8, 0x5029858e, 0x50298621], set: 0x502ee484,
+    fired: null, exposed: [0x62292710, 0x6229270d], widest: 0x501cdd3e, precon: 0x501c73d1, preset: null, pools: null },
+  E125: { context: 0x6224aee8, packet: 0x6224aee0, modes: [0x502b772d, 0x6224cea8, 0x502b92e4, 0x6224ceb8, 0x502a6bec], build: 0x502ad88b, ring: [0x502b053e, 0x502b5357, 0x502b05ab], flags: 0x40000000,
+    strobe: 0x502ae136, record: 0x502b0dac, take: [0x502b1bd5, 0x502b01e8, 0x6224b568, 0x502b172d], pic: [0x502b1ffc, 0x502b23b7, 0x502b247d], set: 0x50316769,
+    fired: null, exposed: null, widest: 0x50205851, precon: 0x501fb898, preset: null, pools: null },
+  E130: { context: 0x62654c60, packet: 0x62654c58, modes: [null, null, null, null, 0x50299ef9], build: 0x502a0a38, ring: [0x502a3873, 0x502a8443, 0x502a38dc], flags: 0x00010000,
+    strobe: 0x502a13e0, record: 0x502a3f5e, take: [0x502a4d59, 0x502a350b, 0x62655360, 0x502a48c9], pic: [0x502a516f, 0x502a552a, 0x502a55bc], set: 0x5030363e,
+    fired: null, exposed: null, widest: 0x501e0ee5, precon: 0x501d83af, preset: null, pools: null },
+  E133: { context: 0x6261d1b8, packet: 0x6261d1b0, modes: [null, null, null, null, 0x502881f5], build: 0x5028fe3a, ring: [0x50292d16, 0x50297bd4, 0x50292d7f], flags: 0x00010000,
+    strobe: 0x5029082c, record: 0x5029360c, take: [0x5029446a, 0x502929ae, 0x6261d828, 0x50293fcd], pic: [0x50294886, 0x50294c49, 0x50294cdc], set: 0x502f53e4,
+    fired: null, exposed: null, widest: 0x501d2a50, precon: 0x501ca034, preset: null, pools: null },
+  E129: { context: 0x62622994, packet: 0x6262298c, modes: [null, null, null, null, 0x5026aefc], build: 0x5027145a, ring: [0x50273f26, 0x502791b3, 0x50273f8f], flags: 0x00000100,
+    strobe: 0x50271d7b, record: 0x50274552, take: [0x50275380, 0x50273baf, 0x62623088, 0x50274ed3], pic: [0x502756d2, 0x50275aa5, 0x50275b1e], set: 0x502d6b6c,
+    fired: null, exposed: null, widest: null, precon: null, preset: 0x50259b4c, pools: 0x500fb2d9 },
+  E132: { context: 0x62624ad0, packet: 0x62624ac8, modes: [null, null, null, null, 0x5026b04f], build: 0x50271589, ring: [0x50274057, 0x5027959b, 0x502740c0], flags: 0x00000100,
+    strobe: 0x50271eac, record: 0x50274683, take: [0x502754f7, 0x50273ce0, 0x626251c4, 0x50275046], pic: [0x50275849, 0x50275c1c, 0x50275c95], set: 0x502d8cb1,
+    fired: null, exposed: null, widest: null, precon: null, preset: 0x50259b4c, pools: 0x500fb295 },
+  E145: { context: 0x61cdd950, packet: 0x61cdd948, modes: [null, null, null, null, 0x5027bfef], build: 0x502825a1, ring: [0x50285099, 0x5028a484, 0x50285106], flags: 0x00000100,
+    strobe: 0x50282eb8, record: 0x502856c9, take: [0x5028652a, 0x50284cf4, 0x61cddfc4, 0x5028608c], pic: [0x50286deb, 0x50286989, 0x50286d72, 0x50286e44], set: 0x502eae07,
+    fired: null, exposed: null, widest: null, precon: null, preset: 0x5026a814, pools: 0x5010e2aa },
+};
+const flatMid = (f) => { const M = f.modes, X = f.exposed; return { context: f.context, packet: f.packet, modes: [M.build, M.bytes, M.copy, M.record, M.standby], build: f.build, ring: [f.ring.get, f.ring.fill, f.ring.free], flags: f.ring.flags,
+  strobe: f.strobe, record: f.record, take: [f.take.capture, f.take.key, f.take.count, f.take.after], pic: f.pic, set: f.set, fired: f.fired, exposed: X && [X.table, X.index], widest: f.widest, precon: f.precon, preset: f.preset, pools: f.pools }; };
 const flat = (f, widest) => ({ context: f.context, packet: f.packet, build: f.build, ring: [f.ring.get, f.ring.fill, f.ring.free], strobe: f.strobe, record: f.record, lookup: f.lookup.fn,
   take: [f.take.capture, f.take.key, f.take.after], pic: f.pic, set: f.set, fired: f.fired, precon: f.precon, points: f.points, widest });
 
@@ -83,11 +133,22 @@ export async function foldUnits({ list = false } = {}) {
     if (list) console.log(`  ${m}: ${J(got)},`);
     ok(J(got) === J(LISTS[m]), `${m}: the serializer's lists ${J(got)}, pinned ${J(LISTS[m])}`);
     const rule = (b) => takeFillsOld(b, { base, copy });
-    if (!FILLS[m]) { const r = rule(img); ok(typeof r.skip === 'string', `${m}: a body of another form is skipped: ${J(r)}`); continue; }
+    const mid = (b) => takeFillsMid(b, { base, copy }), with_ = (edit) => { const b = img.slice(); edit(b); return b; }, o = (a) => a - BASE;
+    if (!FILLS[m]) {
+      const r = rule(img), f = mid(img);
+      ok(typeof r.skip === 'string', `${m}: a body of another form is skipped: ${J(r)}`);
+      ok(J(flatMid(f)) === J(FILLS_MID[m]) && f.kind.at === 52 && f.kind.value === 11, `${m}: TAKE's fills ${J(flatMid(f), (k, v) => (typeof v === 'number' ? h8(v) : v))}`);
+      ok(typeof mid(with_((b) => { b[o(f.record)] = 0xff; })).skip === 'string', `${m}: control: without the shot-record fill the rule skips`);
+      ok(/does not call the EXIF set/.test(thrown(() => mid(with_((b) => { b.fill(0, o(f.pic.at(-1)), o(f.pic.at(-1)) + 0x600); })))), `${m}: control: without the third fill's code`);
+      ok(/0 frees of the ring's slots/.test(thrown(() => mid(with_((b) => { b[o(f.ring.free)] = 0xff; })))), `${m}: control: without the ring's free`);
+      if (f.widest) ok(mid(with_((b) => { b[o(f.widest)] = 0xff; })).widest === null, `${m}: control: without the derivation of the widest apertures`);
+      if (f.preset) ok(/0 functions that only build/.test(thrown(() => mid(with_((b) => { b[o(f.preset)] = 0xff; })))), `${m}: control: without the preset table's function`);
+      continue;
+    }
+    ok(typeof mid(img).skip === 'string', `${m}: the later bodies' rule skips it`);
     const at = (a) => PORTS[m][a], f = rule(img), wide = lensWidest(img, at(0x50129A3E), at(0x501299A2));
     ok(J(flat(f, wide)) === J(FILLS[m]), `${m}: TAKE's fills ${J(flat(f, wide), (k, v) => (typeof v === 'number' ? h8(v) : v))}`);
     ok(f.lookup.entry === 20 && f.lookup.flag === 4 && f.lookup.at === 12 && f.kind.at === 52 && f.kind.value === 11 && f.ring.flags === 256, `${m}: the lookup, the packet's kind and the ring slot's flags ${J([f.lookup, f.kind, f.ring.flags])}`);
-    const with_ = (edit) => { const b = img.slice(); edit(b); return b; }, o = (a) => a - BASE;
     ok(typeof rule(with_((b) => { b[o(f.record)] = 0xff; })).skip === 'string', `${m}: control: without the shot-record fill the rule skips`);
     ok(/0 rows of three fills/.test(thrown(() => rule(with_((b) => { b[o(f.pic[2])] = 0; })))), `${m}: control: without the last fill`);
     ok(/not the family's form/.test(thrown(() => rule(with_((b) => { b[o(f.lookup.fn)] = 0; })))), `${m}: control: a lookup of another form`);
@@ -108,22 +169,32 @@ const SHOT_TV = 41002, TV_BULB = -32768;           // the shot's Tv setting, and
 const u16 = (b, o) => b[o] | b[o + 1] << 8, u32 = (b, o) => (u16(b, o) | u16(b, o + 2) << 16) >>> 0;
 const text = (b) => String.fromCharCode(...b).replace(/\0[^]*$/, '');
 const VALUE = { 2: text, 3: (b) => Array.from({ length: b.length / 2 }, (_, k) => u16(b, 2 * k)).join(' '), 5: (b) => Array.from({ length: b.length / 8 }, (_, k) => `${u32(b, 8 * k)}/${u32(b, 8 * k + 4)}`).join(' ') };
-// what TAKE's fills give for S-LENS's 12-40mm F2.8 PRO (X, E118, E120 and E122), and the template's value, which the
-// file had before and the other bodies' still has: [list, tag, filled, template's]
+// what TAKE's fills give for S-LENS's 12-40mm F2.8 PRO (X, the 13 bodies with a mount), and the template's value, which
+// the file had before: [list, tag, filled, template's]
 export const FILLED = [
   ['ifd0', 0x011a, '350/1', '0/0'], ['exif', 0x9205, '761/256', '300/100'], ['exif', 0x9207, '5', '0'], ['exif', 0xa432, '12/1 40/1 28/10 28/10', '0/0 0/0 0/0 0/0'],
   ['exif', 0xa434, '12-40mm F2.8 PRO', ''], ['equip', 0x0203, '12-40mm F2.8 PRO', ''], ['equip', 0x0207, '12', '0'], ['equip', 0x0208, '40', '0'], ['cam', 0x0202, '5', '0'],
 ];
+// on the three without a mount no lens tag, the built-in lens's widest aperture as S-EXIFPRM's, the resolution by the
+// picture's size (E132 stops at its clock setting, whose picture is smaller, finding 175), and the field sensors' pressure
+const COMPACT = (dpi) => [['ifd0', 0x011a, `${dpi}/1`, '0/0'], ['exif', 0x9207, '5', '0'], ['exif', 0xa405, '25', '0'], ['exif', 0x9402, '1013/1', '0/4294967295'], ['cam', 0x0202, '5', '0'], ['cam', 0x0900, '1013', '0']];
+const FILLED_ON = { E129: COMPACT(314), E145: COMPACT(314), E132: COMPACT(160) };
+// what no fill the lab runs gives on the 16 (H-TAKEFILLS's text names them; finding 221): the strobe sequence's Flash,
+// flash mode and the focus information's 1200, 0 where a camera writes 8, 16 or 24 as Flash without a flash, and
+// REC_PREPRO's white balance gains
+const NOT_FILLED = [['exif', 0x9209, '0'], ['cam', 0x0400, '0'], ['foc', 0x1200, '0'], ['img', 0x0100, '256 256 256 256']];
 export const PRINTIM = 'ifd0 c4a5';
 export function foldFile(ok, { model, lab, rec, block, seen }) {
-  const { L } = seen, c = compare(block, seen.record, L, lab.image), family = !!FILLS[model];
+  const { L } = seen, c = compare(block, seen.record, L, lab.image), family = !!FILLS[model], filled = FILLED_ON[model] ?? FILLED;
   const wrong = c.wrong.filter((x, k) => !(family && c.at[k] === PRINTIM));
   ok(seen.runs === 1 && wrong.length === 0 && NAMES.every((n) => c.tags[n]?.length), `the file's Exif against the shot's record by the body's tag lists (${seen.runs} runs of the serializer): ${wrong.length} wrong: ${wrong.slice(0, 5).join('; ')}`);
-  const read = (record) => FILLED.flatMap(([n, tag]) => { const e = c.tags[n]?.find((x) => x.tag === tag); return e ? [`${n} ${tag.toString(16)} ${VALUE[e.type](record.subarray(e.off, e.off + e.bytes))}`] : []; });
-  const want = (k) => FILLED.flatMap((f) => (c.tags[f[0]]?.some((x) => x.tag === f[1]) ? [`${f[0]} ${f[1].toString(16)} ${f[k]}`] : []));
+  const read = (record) => filled.flatMap(([n, tag]) => { const e = c.tags[n]?.find((x) => x.tag === tag); return e ? [`${n} ${tag.toString(16)} ${VALUE[e.type](record.subarray(e.off, e.off + e.bytes))}`] : []; });
+  const want = (k) => filled.flatMap((f) => (c.tags[f[0]]?.some((x) => x.tag === f[1]) ? [`${f[0]} ${f[1].toString(16)} ${f[k]}`] : []));
   const got = read(seen.record);
-  if (family) {
-    ok(J(got) === J(want(2)) && got.length === FILLED.length, `TAKE's fills in the file: ${J(got)}, want ${J(want(2))}`);
+  if (!['E143', 'E146', 'E147'].includes(model)) {
+    ok(J(got) === J(want(2)) && got.length === filled.length, `TAKE's fills in the file: ${J(got)}, want ${J(want(2))}`);
+    const left = NOT_FILLED.map(([n, tag]) => [n, tag, ...(c.tags[n] ?? []).filter((x) => x.tag === tag).map((e) => VALUE[e.type](seen.record.subarray(e.off, e.off + e.bytes)))]);
+    ok(J(left) === J(NOT_FILLED), `the flash and the white balance gains, which H-TAKEFILLS's text says are not a camera's: ${J(left)}, want ${J(NOT_FILLED)} (a fill that gives them now: change the text too)`);
     const rate = fact('card.movie_rate', null)?.div, zeros = div0Sites().map(([pc]) => pc - imageBase(lab.image).base + BASE).filter((pc) => pc !== rate);
     ok(!zeros.length, `the fills divide by 0 at ${zeros.map(h8)}`);
     const O = rec.fills_old;
@@ -135,7 +206,7 @@ export function foldFile(ok, { model, lab, rec, block, seen }) {
     L0.call = function (fn, regs, ...a) { return fn === E.settings && regs?.d0 === SHOT_TV ? { d0: TV_BULB } : call.call(this, fn, regs, ...a); };
     p.camapp.held_ms = 2500;
     try { const x = rec.exif_param().x, time = VALUE[5](lab.sim.read(x + E.tv.at, 8)); ok(time === '250/100' && rec.exif_shot.tv === TV_BULB, `a bulb shot of 2500 ms has the time ${time}`); } finally { delete L0.call; p.camapp.held_ms = held; }
-  } else if (!['E143', 'E146', 'E147'].includes(model)) ok(got.every((x, k) => x === want(3)[k] || x.startsWith('exif 9205')), `the tags TAKE's fills would give are still the template's here (finding 211, Open): ${J(got)}`);
+  }
   return c;
 }
 
@@ -158,10 +229,14 @@ export async function foldSession() {
 // the focus point's number as its place in the picture, in the maker notes' 320 x 240: nine columns and nine rows (X)
 const pointAt = (n) => [Math.round(159 + 28.5 * (n % 9 - 4)), Math.round(119 + 18.5 * (Math.floor(n / 9) - 4))];
 const POINT = 34994, POINT_MIDDLE = 40, DESCRIPTORS_E143 = 0x60615de4;
+// the tags that must follow the settings: MeteringMode, ExposureProgram, ExposureMode, WhiteBalance, the maker note's
+const FOLLOW = [['exif', 0x9207], ['exif', 0x8822], ['exif', 0xa402], ['exif', 0xa403], ['cam', 0x0200], ['cam', 0x0202], ['cam', 0x0500], ['cam', 0x0520]];
+// the metering object's values (test_expose.mjs), the Exif MeteringMode and the maker note's low byte of it
+const METERED = [[0, 2, 2], [1, 3, 3], [2, 5, 5]], PROPERTY_SET = 0x5004188B, METERING = 0x80a1;
 export async function foldPoints() {
   const t = tester(), { ok } = t;
   const { openSession } = await import('../host/session.mjs');
-  const { MODEL } = await import('../src/fw/model.mjs');
+  const { MODEL, A } = await import('../src/fw/model.mjs');
   const { PORTS } = await import('../src/fw/ports.mjs');
   t.model = MODEL;
   const s = await openSession({ settle: 400 });
@@ -169,16 +244,30 @@ export async function foldPoints() {
     const step = (x) => { const r = s.step(x); if (!r.ok) throw new Error(`${x}: ${r.error}`); return r; };
     for (const x of ['s2', 'wait:1500']) step(x);
     const p = s.player.session, lab = p.lab, { sim } = lab, rec = p.storage.rec, seen = recordOf(lab, rec.R.exif.size);
-    const point = () => lab.call(fact('exif_shot').settings, { d0: POINT, d1: 0, a0: 0 }, null, null, 2000000).d0;
-    const places = (b, [x, y]) => Array.from({ length: b.length / 2 - 1 }, (_, k) => 2 * k).filter((o) => u16(b, o) === x && u16(b, o + 2) === y);
-    const middle = places(sim.read(rec.exif_param().x, rec.R.exif.size), pointAt(POINT_MIDDLE));
-    ok(point() === POINT_MIDDLE && middle.length === 1, `the middle point ${point()} at ${J(pointAt(POINT_MIDDLE))}: ${middle.length} places in the record`);
-    // (E122's first LEFT brings the point's frame up alone)
-    for (const x of ['left', 'left', 's2', 'wait:1500']) step(x);
-    const moved = point(), got = [u16(seen.record, middle[0]), u16(seen.record, middle[0] + 2)], files = p.camapp.images.filter((i) => i.file).length;
-    ok(files === 2 && moved !== POINT_MIDDLE && J(got) === J(pointAt(moved)), `a picture with the point ${moved}: ${files} files, the record's place ${J(got)}, want ${J(pointAt(moved))}`);
+    const family = !!FILLS[MODEL];
+    if (family) {
+      const point = () => lab.call(fact('exif_shot').settings, { d0: POINT, d1: 0, a0: 0 }, null, null, 2000000).d0;
+      const places = (b, [x, y]) => Array.from({ length: b.length / 2 - 1 }, (_, k) => 2 * k).filter((o) => u16(b, o) === x && u16(b, o + 2) === y);
+      const middle = places(sim.read(rec.exif_param().x, rec.R.exif.size), pointAt(POINT_MIDDLE));
+      ok(point() === POINT_MIDDLE && middle.length === 1, `the middle point ${point()} at ${J(pointAt(POINT_MIDDLE))}: ${middle.length} places in the record`);
+      // (E122's first LEFT brings the point's frame up alone)
+      for (const x of ['left', 'left', 's2', 'wait:1500']) step(x);
+      const moved = point(), got = [u16(seen.record, middle[0]), u16(seen.record, middle[0] + 2)], files = p.camapp.images.filter((i) => i.file).length;
+      ok(files === 2 && moved !== POINT_MIDDLE && J(got) === J(pointAt(moved)), `a picture with the point ${moved}: ${files} files, the record's place ${J(got)}, want ${J(pointAt(moved))}`);
+    }
+    const offOf = (n, tag) => seen.L.lists[n].forms.flatMap((f) => entriesOf(lab.image, f)).find((e) => e.tag === tag).off;
+    // MeteringMode, whose setting is none of the sweep's: a picture at each of its three values, ESP last; before the
+    // sweep, for a picture after every setting was changed can stop (E134: the kernel's break -109 at S2, X)
+    const metered = [];
+    for (const [value] of METERED) {
+      lab.call(A(PROPERTY_SET), { d0: METERING, d1: 0, a0: 0, a1: value }, null, null, 2000000);
+      for (const x of ['s2', 'wait:1500']) step(x);
+      metered.push([value, u16(seen.record, offOf('exif', 0x9207)), u16(seen.record, offOf('cam', 0x0202)) & 0xFF]);
+    }
+    ok(J(metered) === J(METERED), `pictures at the metering modes centre-weighted, spot and ESP have ${J(metered)}, want ${J(METERED)}`);
     // every setting of the descriptor DB (setnames.mjs descriptorLists) at its values, of a long list some 16
     const rd16 = (a) => u16(sim.read(a, 2), 0), rd32 = (a) => sim.u32(a) >>> 0, { base } = imageBase(lab.image), inImage = (a) => a >= base && a - base < lab.image.length;
+    const follow = FOLLOW.map(([n, tag]) => [`${n} ${tag.toString(16)}`, offOf(n, tag), new Set()]);
     const stops = [], had = new Set(), S = p.constructor, hooks = S.SET_HOOKS;
     S.SET_HOOKS = 1000000;
     let runs = 0;
@@ -188,16 +277,29 @@ export async function foldPoints() {
       if (had.has(id) || !n) continue;
       had.add(id);
       const all = Array.from({ length: n }, (_, k) => (values ? rd32(values + 4 * k) : size === 1 ? sim.read(allowed + k, 1)[0] : rd16(allowed + 2 * k))), was = lab.get(id);
-      const set = (v) => { try { p.step(`SET:${id}=${v}`); return true; } catch { return false; } };        // (one the lab's setter does not take)
+      const set = (v) => { try { p.step(`SET:${id}=${v}`); if (!family) p.settle('the setting'); return true; } catch { return false; } };        // (one the lab's setter does not take)
       for (const v of new Set(all.filter((_, k) => n <= 48 || k === n - 1 || k % Math.ceil(n / 16) === 0))) {
         if (!set(v)) continue;
         runs += 1;
-        try { rec.exif_param(); } catch (e) { stops.push(`setting ${id} at ${v}: ${e.message}`); }
+        try { const { x } = rec.exif_param(); for (const [, off, had_] of follow) had_.add(rd16(x + off)); } catch (e) { stops.push(`setting ${id} at ${v}: ${e.message}`); }
       }
       set(was);
     }
     S.SET_HOOKS = hooks;
-    ok(runs > 3000 && !stops.length, `the fills at every value of ${had.size} settings: ${runs} runs, ${stops.length} stop: ${stops.slice(0, 3).join('; ')}`);
+    ok(['exif 8822', 'cam 500'].every((n) => follow.find(([k]) => k === n)[2].size > 1), `ExposureProgram and the maker note's white balance follow the settings: ${J(follow.map(([k, , v]) => [k, [...v]]))}`);
+    if (process.env.OM_FOLD_ALL) console.log(`${MODEL} ${J(follow.map(([k, , v]) => [k, [...v].sort((a, b) => a - b).join(' ')]))}`);
+    ok(runs > 3000 && !stops.length, `the fills at every value of ${had.size} settings: ${runs} runs, ${stops.length} stop: ${stops.slice(0, process.env.OM_FOLD_ALL ? 200 : 3).join('; ')}`);
+    if (!family) {
+      // (the AE module's mark, which the lab holds for the last fills: without it the AF maker-note fill logs)
+      const F = rec.fills_old, X = F.exposed;
+      if (X) {
+        F.exposed = null;
+        let why = 'nothing';
+        try { rec.exif_param(); } catch (e) { why = e.message; } finally { F.exposed = X; }
+        ok(/H-TAKEFILLS: the shot's last fills, 1 of 3, .* logged 0x0e00(3403|00ff)/.test(why), `the control: without the AE module's mark: ${why}`);
+      }
+      return t;
+    }
     // the first table, by the init's code: `mov TABLE,a0; clr d0; mov 162,d1`
     const code = sim.read(pointsInit(lab.image), 0x60), at = code.findIndex((_, k) => J([...code.subarray(k + 6, k + 10)]) === J([0x00, 0x2d, 0xa2, 0x00])), table = u32(code, at + 2), kept = sim.read(table, 162).slice();
     sim.write(table, new Uint8Array(162));

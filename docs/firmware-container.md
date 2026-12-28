@@ -32,6 +32,7 @@ The current bodies' files:
 | OM-1 Mark II v1.3 | E146 | `OLY_E_146_1300_0000_0000.BIN` | 240,517,120 |
 | OM-3 v1.1 | E147 | `OLY_E_147_1100_0000_0000.BIN` | 240,517,120 |
 | OM-5 v1.2 | E144 | `OLY_E_144_1200_0000_0000.BIN` | 92,274,688 |
+| OM-5 Mark II v1.1 | E148 | `OLY_E_148_1100_0000_0000.BIN` | 90,832,896 |
 
 ### From a web page
 
@@ -72,7 +73,9 @@ The encoding is the long-known Olympus `oly_fw_manip` scheme (community tool wit
   `0x0103` the camera's sounds, in the TG-7's update only (E145, load `0x471a0000`: an index of 16-byte entries
   `{address, size, 0, 0}` after the head, then RIFF WAVE files, PCM, 2 channels, 48 kHz, 16 bits, 512-aligned, X;
   the OM-1 line's sound area at `0x4e420000` is in no update, `docs/hle-gaps/4.5.md` 4.5); `0x0106` large data; `0x0107`
-  the SCPU's image at `0x08000000` (`docs/om1-scpu-spec.md`); `0x010e` miscellaneous.
+  the SCPU's image at `0x08000000` (`docs/om1-scpu-spec.md`); `0x010e` miscellaneous. Older bodies have
+  more (X, the heads): `0x0104` (E100, E101, E106-E108, E110-E112), `0x0109` and `0x010a` (E106, E107, E110), what
+  they hold is ?; `0x010f` and `0x0111` (E134), its subject detection's (I, `docs/om1-subject-spec.md` 3.5, U8).
 - In the camera's NAND each block sits at its head's load address as head + descrambled body + tail, the form the
   resource loader `0x501a8ca0` reads its indexes in (D, X on E143; `emu/src/fw/nand.mjs`).
 - Descrambling (flags != 0): per aligned 16 bytes `decoded[k] = encoded[PERM[k]] ^ 0xFF` with
@@ -92,8 +95,10 @@ use the same container and scramble as the old E-series. Block `blk02000000` is 
 
 Readers: `emu/src/fw/olyfw.mjs` (the JS unpacker the emulator uses; `emu/test/test_unpack.mjs` checks the blocks it
 walks against the files in `unpacked/E143`) and `tools/olyfw.py <BIN> [--dump]` (walks the blocks, descrambles, verifies
-the checksums and with `--dump` writes each block to the current directory). A block that overruns the file is named and
-the exit status is 1. `olyfw.py` also has the inverse `scramble()`; all six OM-1 v1.9 blocks round-trip byte for byte.
+the checksums and with `--dump` writes each block to the current directory). A block that overruns the file, a checksum
+that is not 0, a head and tail that differ, bytes after the last block that are neither a block head nor padding of 0x00
+or 0xff, and a file without a block are named, and the exit status is 1; `--dump` does not write a damaged block.
+`olyfw.py` also has the inverse `scramble()`; all six OM-1 v1.9 blocks round-trip byte for byte.
 
 The descrambled main code is full of readable text: `OM-1`, `OM SYSTEM CAMERA`, lens names,
 `- uITRON Error Code -` (the RTOS is uITRON) and debug symbols such as `[GUI App] Class::method()`, about 97,000
@@ -104,11 +109,12 @@ of the time, while the ARM always-condition rate is 2.5% against about 80% for r
 
 Probing `hard_code=OLY<code>000000000` over E100-E199 (`node emu/bin/fw-survey.mjs probe`, 2026-10-19) finds 32
 bodies: E100-E101, E106-E113, E115, E117, E118, E120-E122, E125, E126, E129, E130, E132-E134, E137, E139, E140 and
-E142-E147. `docs/model-survey.md` lists them with model names and releases. E148-E199 return nothing; the OM System
-PEN announced on 2026-09-09 (shipped 2026-10-14, TruePic IX) was not yet on the server at the last probe.
+E142-E147. `docs/model-survey.md` lists them with model names and releases. E148-E199 returned nothing then; E148, the
+OM-5 Mark II, has been served since 2026-10-28 (v1.1, survey finding 65), which makes 33. The OM System PEN
+announced on 2026-09-09 (shipped 2026-10-14, TruePic IX) was not yet on the server at the last probe.
 
-All 32 use the same OE container and scramble (every block checksums) and the same AM33 reset head, back to the 2012
-E-PL5. Outside the OM-1 line (E143, E146, E147) all 29 use E144's MMIO bases (ISC `0x8fe00000`, VSC `0x9c000000`);
+All 33 use the same OE container and scramble (every block checksums) and the same AM33 reset head, back to the 2012
+E-PL5. Outside the OM-1 line (E143, E146, E147) all 30 use E144's MMIO bases (ISC `0x8fe00000`, VSC `0x9c000000`);
 `docs/model-survey.md` has the run-time bases, resource forms and how far each body ports.
 
 ## Repacking, patching and flashing (community knowledge)

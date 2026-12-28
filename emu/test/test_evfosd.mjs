@@ -73,7 +73,7 @@ const nextFrame = (s) => { s.to_boundary(); s.idle_slice(s.lab.lab_time() + 1e6)
 export async function evfOsdSession() {
   const t = tester(), { ok } = t;
   const { MODEL } = await import('../src/fw/model.mjs');
-  if (!BODIES.has(MODEL)) return t;
+  if (!BODIES.has(MODEL)) { ok(false, `${MODEL}: not a body of this test (${[...BODIES].join(', ')})`); return t; }
   const show = (x) => JSON.stringify(x);
   // control: item 56's symptom, OSD1's address alternating with 0 and its enable with it, fails the check
   const good = { en: 7, pixels: MIN_PIXELS, hash: 'h' };

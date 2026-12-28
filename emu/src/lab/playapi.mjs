@@ -42,8 +42,8 @@
 //   ({id, ok, ...}) once it ran, or after ?timeout=S (default 300) {ok: false, error: {type: 'Timeout'}}; an input the
 //   Player refused before the route (no session) answers {ok: false, error: {type: 'Refused', message}}.
 // - GET /api/session: what the session was started with that the page cannot change: the host's opt-ins
-//   (opts.session: {host, lens (the lens option: 'native', the default, or 'stand-in'), lens_model and lens_name (the
-//   lens asked for, src/lab/lenses.mjs: its key and name, or null), nvram (where S-NVRAM keeps the
+//   (opts.session: {host, lens (the lens option: 'native', 'stand-in', or 'option': player.mjs lensShown), lens_model
+//   and lens_name (the lens asked for, src/lab/lenses.mjs: its key and name, or null), nvram (where S-NVRAM keeps the
 //   camera's state: a file, the browser's OPFS or a --replay's log; or null), card (where the card is kept between
 //   sessions, or null: in memory), card_size (a new
 //   card's capacity in GiB, or null: the default 8 GiB SDHC card; above 32 an SDXC card, src/lab/sdcard.mjs), and
@@ -110,12 +110,10 @@ import { audioDoc } from './audio.mjs';
 
 // /api/screens' stand_ins, the page's Stand-ins tab: a row for every label a session can report in use
 // (player.mjs stand_ins_in_use; test/test_standins.mjs checks it): playui.mjs STAND_INS, the camera application's
-// rows (camapp.mjs CAMAPP_STAND_INS; a label in both keeps STAND_INS's text, the one the page showed) and the model's
-// own stand-ins by name (modelStandInRows). STAND_INS's rows come first, in its order: the rows the page showed stay
-// where they were, and the others follow them.
+// rows (camapp.mjs CAMAPP_STAND_INS; no label is in both) and the model's own stand-ins by name (modelStandInRows).
+// STAND_INS's rows come first, in its order: the rows the page showed stay where they were, and the others follow them.
 export function standInRows(info = MODEL_INFO) {
-  const camapp = Object.fromEntries(Object.entries(CAMAPP_STAND_INS).filter(([k]) => !(k in STAND_INS)));
-  return { ...STAND_INS, ...camapp, ...modelStandInRows(info) };
+  return { ...STAND_INS, ...CAMAPP_STAND_INS, ...modelStandInRows(info) };
 }
 // A MODELS entry's own stand-ins as rows (src/fw/models.mjs return_stubs: [function, d0, name, why]; call_skips: [call
 // site or fact path, name, why]; src/lab/play.mjs installs them): the entry's own reason, with what the lab does there
@@ -283,10 +281,12 @@ export class PlayApi {
   sessionDoc() {
     const a = this.player.a;
     return { host: null, lens: 'native', lens_model: null, lens_name: null, nvram: null, card: null, card_size: null, ...(this.opts.session ?? {}), hdmi: a.hdmi ?? 'off', ...((a.usb ?? 'cable') !== 'cable' ? { usb: a.usb } : {}), audio: a.audio ?? 'auto', rotate: rotateOn(a.rotate) ? 'on' : 'off', ...(a.sleep === 'on' ? { sleep: 'on' } : {}), debug_api: !!a.debug_api,
+      ...Object.fromEntries(Object.entries({ lv_frames: 'off', wifi: 'stand-in', loader: 'stand-in', c3d: 'stand-in' }).filter(([k, off]) => (a[k] ?? off) !== off).map(([k]) => [k, a[k]])),
       ...((a.creative_dial ?? null) !== null ? { creative_dial: a.creative_dial } : {}), card_image: !!this.opts.cardImage };
   }
   // /api/controls' live rows as the model's UI_IN tables wire them (plus per-body control labels/names from BODY_CONTROLS):
-  // E143's rows are CONTROL_ROWS (playui.mjs); ported models update uiin, status and reason for every UI_IN control.
+  // E143's rows are CONTROL_ROWS (playui.mjs); ported models update uiin, status and reason for every UI_IN control,
+  // and a dial's slot (play.mjs apply_dial_rows).
   // The battery grip's keys are not wired where the IO expanders' tasks run (play.mjs noHolderRows).
   liveRows() {
     const image = this.tables?.image, body = BODY_CONTROLS[MODEL] ?? {};
@@ -298,7 +298,7 @@ export class PlayApi {
       if (c.posswitch) {
         rows.push([c.id, { uiin: c.uiin, positions: c.positions, labels: c.labels, status: c.status, reason: c.reason, ...over }]);
       } else if (c.bodykey || (!ON_LAB_MODEL && c.uiin !== undefined) || over) {
-        rows.push([c.id, { uiin: c.uiin, status: c.status, reason: c.reason, ...over }]);
+        rows.push([c.id, { uiin: c.uiin, ...(c.dial ? { dial: c.dial } : {}), status: c.status, reason: c.reason, ...over }]);
       }
     }
     return Object.fromEntries(rows);

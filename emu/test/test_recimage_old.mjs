@@ -9,7 +9,7 @@
 //               follows and PLAY steps through the last three; REC_FILE's replies are one a shot, on E129, E132, E130,
 //               E133 and the E118 family one a frame (Dst 0). Controls: the frame count forced to 1 under a bracket
 //               stops the session (S-RECREQ's check); the shot record's Sv left out gives another ISO; with the task's
-//               facts taken away S-RECIMAGE makes one file of the bracketed shot, as before the rule. No picture
+//               facts taken away S-RECIMAGE makes one file, and either bracket stops by name. No picture
 //               divides by 0 (A-CPU-DIV0; E118's record time aside): ImageParam makes the effective area from the shot
 //               record's crop area, on the bodies where it reads one. Control: without that rule's area it divides by 0
 //               twice
@@ -27,7 +27,7 @@ const EACH = ['E129', 'E132', 'E130', 'E133', 'E118', 'E120', 'E122'];   // REC_
 
 // {iso: the Exif ISO, wb: the maker note's CameraSettings WhiteBalanceBracket (0x0502, two signed halfwords)} of a
 // JPEG; the notes' own header is 'OM SYSTEM' (16 bytes) or 'OLYMPUS' (12), their offsets from it
-function tags(jpeg) {
+export function tags(jpeg) {
   const x = readExif(jpeg), mn = x?.exif?.get(0x927C), iso = x?.exif?.get(0x8827);
   const head = !mn ? null : { 'OM SYSTEM': 16, 'OLYMPUS\0I': 12 }[String.fromCharCode(...mn.subarray(0, 9))] ?? null;
   if (head === null) return null;
@@ -108,7 +108,11 @@ export async function recImageOldSession() {
     let refused = null;
     try { cam.release_refused(); } catch (e) { refused = e.message; }
     ok(/MODE_BRACKET_ISO \(setting \d+\) at 1: its pictures are not modelled/.test(refused ?? ''), `${MODEL}: (control) the ISO bracket without the task: ${refused ?? 'not refused'}`);
-    group(ISO, [1, 0]);
+    group(ISO, [1, 0]); group(WB, [1, 3, 4]);
+    refused = null;
+    try { cam.release_refused(); } catch (e) { refused = e.message; }
+    ok(/MODE_BRACKET_WB \(setting \d+\) at 2: its pictures are not modelled/.test(refused ?? ''), `${MODEL}: (control) the white-balance bracket without the task: ${refused ?? 'not refused'}`);
+    group(WB, [0, 1, 0]);
     const one = shoot();
     ok(one.length === 1 && pl.stand_ins_in_use().includes('S-RECIMAGE'), `${MODEL}: (control) S-RECIMAGE in the task's place: ${one.length} file(s)`);
     // (the Sv written to the ISO step's field, which a shot without the bracket does not read)

@@ -6,9 +6,10 @@
 //                      with the indexes 1 to 4, LEFT shows the movie before it and LEFT again the first still. That
 //                      one protected and put into the share order (where the fact picture_edit has the calls), then the
 //                      newest erased (by the dialog where Delete opens one, else by S-PLAYSEQ's erase called here): on
-//                      the card, read by the independent reader (refs/volume.mjs), the first still is read-only, the
-//                      newest is gone, the two movies are as they were and the second one's view is shown. That movie
-//                      erased: the first still; that unprotected and erased: the first movie; that erased: No Picture
+//                      the card, read by the independent reader (refs/volume.mjs), the first still is read-only and
+//                      the share order's one file, the newest is gone, the two movies are as they were and the second
+//                      one's view is shown. That movie erased: the first still; that unprotected and erased: the
+//                      first movie; that erased: No Picture
 //   playForeignSession (E144, E118, E142; E143 with control camapp 1) a card that comes with a .MOV, a .ORF alone, a
 //                      .MOV, a JPEG with a .ORF of its number and a JPEG: the five are listed, the .ORF's view and that
 //                      of a .MOV which is no movie file are empty with the reason in the status, and the pair's erase
@@ -28,7 +29,8 @@ const SINGLE = 'SS_PLAY_SINGLE/ID_ST_DISP_SIMPLE', NONE = 'SS_PLAY_SINGLE/ID_ST_
 const tester = () => { const bad = []; let checks = 0; return { bad, get checks() { return checks; }, ok: (c, what) => { checks++; if (!c) bad.push(what); } }; };
 const J = JSON.stringify;
 
-export async function openMixed(files, extra = {}) {
+// extra: the player's arguments; host: the host's own parts (onAudio)
+export async function openMixed(files, extra = {}, host = {}) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
@@ -38,7 +40,7 @@ export async function openMixed(files, extra = {}) {
   const { MODEL } = await import('../src/fw/model.mjs');
   const { card } = await formatCard(), dir = `DCIM/${[...OMSYS, 'E143'].includes(MODEL) ? '100OMSYS' : '100OLYMP'}`;
   if (files) cardPut(card, files.map(([name, bytes]) => ({ path: `${dir}/${name}`, bytes })));
-  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, card: { open: () => card, save() {} } };
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, card: { open: () => card, save() {} }, ...host };
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, ...extra }, env);
   pl.open_session();
   const s = pl.session, lab = s.lab, ca = s.camapp;
@@ -51,6 +53,11 @@ export async function openMixed(files, extra = {}) {
     const v = openVolume((lba, n) => card.read(lba, n)), dcim = v.find('DCIM'), d = dcim && v.list(dcim).find((e) => e.dir && /^100/.test(e.name));
     return new Map((d ? v.list(d) : []).filter((e) => !e.dir).map((e) => [e.name, [e.size, e.attr]]));
   };
+  // the share order's files on the card, IMGSHARE/RESERVE's rows by number and kind (a movie's too), null without it
+  const shared = () => {
+    const v = openVolume((lba, n) => card.read(lba, n)), r = v.find('IMGSHARE/RESERVE');
+    return r ? [...Buffer.from(v.data(r)).toString('latin1').matchAll(/[A-Z0-9_]{4}(\d{4})(JPG|MOV)/g)].map((m) => m[1] + m[2]).join() : null;
+  };
   const list = () => ca.play_list.map((p) => `${p.path.split('/').at(-1)} ${p.index}`).join(), at = () => ca.shown()?.number ?? null, status = () => ca.status();
   // the erase of the picture shown: the dialog where the body has one (test_erase.mjs), else as its request has it called
   const erase = () => {
@@ -59,7 +66,7 @@ export async function openMixed(files, extra = {}) {
   };
   idle(1500);
   for (const k of START_PROMPT[MODEL] ?? []) press(k, 600);
-  return { MODEL, pl, s, ca, idle, press, still, onCard, list, at, status, erase, gui };
+  return { MODEL, pl, s, ca, idle, press, still, onCard, shared, list, at, status, erase, gui };
 }
 const session = async (t, tag, args, f) => {
   let x = null;
@@ -90,6 +97,7 @@ export async function playMixedSession() {
     if (edits) for (const edit of ['protect', 'share']) x.ca.play_edit_apply({ edit, pic: x.ca.play_list[1], on: true });
     const locks = () => [...x.onCard()].filter(([, [, attr]]) => attr & READ_ONLY).map(([n]) => n).join();
     ok(locks() === (edits ? 'P1010002.JPG' : ''), `${tag}: protected on the card: ${locks()}`);
+    ok(x.shared() === (edits ? '0002JPG' : null), `${tag}: the share order on the card: ${x.shared()}`);
     x.press('right'); x.press('right');
     g = x.erase();
     ok(g === MOVIE && x.at() === 3 && names(x) === 'P1010001.MOV,P1010002.JPG,P1010003.MOV' && [...x.onCard().keys()].every((n) => size(n) === before.get(n)[0]), `${tag}: the newest still erased: ${g}, ${x.at()} shown, ${names(x)}`);

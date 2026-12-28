@@ -23,9 +23,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { childEnv } from '../checks/lib/refenv.mjs';
 import { parseArgs, UsageError } from '../checks/lib/args.mjs';
+import { mainUrl } from '../host/ismain.mjs';
 
 const REPO = path.resolve(fileURLToPath(new URL('../../', import.meta.url)));
 const J = path.join(REPO, 'emu');
@@ -216,7 +217,7 @@ async function main(argv) {
   return bad ? 1 : 0;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+if (import.meta.url === mainUrl()) {
   main(process.argv.slice(2)).then((rc) => { process.exitCode = rc; }, (e) => {
     if (!(e instanceof Refusal || e instanceof UsageError)) throw e;
     console.error(`checks.mjs: ${e.message}${e.usage ? `\n${e.usage}` : ''}`);

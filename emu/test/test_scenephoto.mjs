@@ -31,6 +31,7 @@ import * as F from '../src/lab/sessionfile.mjs';
 import { jpegOfFrame } from '../src/lab/jpeg.mjs';
 import { bytesBase64 } from '../src/util/bytes.mjs';
 import { notRun } from './testrun.mjs';
+import { testCards } from '../checks/lib/cardenv.mjs';
 
 const EMU = path.resolve(new URL('..', import.meta.url).pathname);
 const J = JSON.stringify;
@@ -148,6 +149,10 @@ export async function scenePhotoUnits() {
   ok(gone.layers[0].photo.missing === true && patchError(render(gone)) > 40, 'a picture the process does not have: the grey card');
   const card = near(render(gone), 0.5, 0.25);
   ok(worst(card, [150, 150, 150]) < 4, `the card's grey: ${card}`);
+  // (one after another at one width: each has the card of its own shape)
+  const land = { sha256: 'a'.repeat(64), w: 1600, h: 1200 }, port = { sha256: 'b'.repeat(64), w: 1200, h: 1600 }, seen = (...list) => { let f; for (const photo of list) f = SC.renderFrame(scene({ ...(photo && { photo, focus_m: 3 }) }), 640, 480, 0, 1, 2); return createHash('sha256').update(Buffer.concat(f[2])).digest('hex'); };
+  const first = seen(null, port), after = seen(null, land, port), width = [land, port].map((photo) => scene({ photo, focus_m: 3 }).layers[0].width_m);
+  ok(width[0] === width[1] && after === first && seen(null, land) !== first, `a missing picture after another of the same width: the card of its own shape: ${width}, ${after === first}`);
   PH.keepPhoto(pic);
   const back = scene({ photo: doc, focus_m: 3 }, gone);
   ok(SC.sceneKey(back) !== SC.sceneKey(gone) && patchError(render(back)) < NOISY, 'given again, it is drawn: another key, the patches');
@@ -232,12 +237,12 @@ const errors = (got) => got.map((p, i) => worst(p, PATCHES[i]));
 const placed = ({ frame, crop, src, size, at }) => { const kx = size[0] / src[0], ky = size[1] / src[1]; return [at[0] - crop[0] * kx, at[1] - crop[1] * ky, frame[0] * kx, frame[1] * ky]; };
 
 const run = (args, ms = 240000) => new Promise((resolve) => {
-  const c = spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, OM_EMU_CARD: 'off' } });
+  const c = spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'pipe'], env: testCards() });
   const o = { child: c, log: '' };
   for (const s of [c.stdout, c.stderr]) s.on('data', (d) => { o.log += d; });
   const timer = setTimeout(() => c.kill('SIGKILL'), ms);
-  c.on('exit', (code) => { clearTimeout(timer); o.code = code; });
-  o.exited = new Promise((r) => c.on('exit', r));
+  c.on('close', (code) => { clearTimeout(timer); o.code = code; });             // ('close': its output is read to the end)
+  o.exited = new Promise((r) => c.on('close', r));
   resolve(o);
 });
 // a log played back by bin/play.mjs to its end: its lines, the last frame's sha and that frame
@@ -440,6 +445,7 @@ export async function scenePhotoBrowser(host) {
     await lens('olympus-12-50-3.5-6.3', 'without a Cache');
     await until(`document.getElementById('sc-photonote').textContent.includes('choose the file again')`, 'control: without a Cache the page asks for the file');
     ok((await seen()).filter((x) => x <= TOL).length < 6, 'control: and the grey card has no patches');
+    ok(p.thrown.length === 0, `thrown on the page, caught by nothing: ${J(p.thrown)}`);
   } catch (e) { ok(false, `${host}: ${e.stack?.slice(0, 900) ?? e}`); } finally {
     c?.cleanup(); server?.close(); server?.closeAllConnections?.();
     if (play && play.code === undefined) { play.child.kill('SIGTERM'); await Promise.race([play.exited, sleep(20000)]); play.child.kill('SIGKILL'); }

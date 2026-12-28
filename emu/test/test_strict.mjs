@@ -48,6 +48,7 @@
 //                  flush or through the uncached view;
 //                  --strict cache on E143 under --cpu2 auto (CPU 2 stood in and said, no new site), its control
 //                  --cpu2 native (refused)
+//                  bin/play.mjs under OM_STRICT=1: strict in the status and said, its control without
 //   node emu/test/test_strict.mjs [--session | --cache]        (--session: strictStock and strictSession; --cache:
 //                  strictSession's part on --strict cache alone)
 import fs from 'node:fs';
@@ -79,19 +80,24 @@ const START_KEYS = { E132: `${Array(5).fill('up ok').join(' ')} wait:1500 s1`, E
 const EYE_FIRST = new Set(['E139']), IN_MENU = 'menu wait:800 eye wait:1500', BEFORE_MENU = 'eye wait:1500 menu wait:800';
 // Two more scripts (2026-11-23): movie mode by the body's own control (the mode dial's position whose code the build
 // names MOVIE, which strictRules reads from each image: 7 on E143 and E146, 2 on E139, where setting 44 MODE_MOVIE
-// reads 1, X; E147, whose dial has none, the still / movie switch at 1), REC twice (a recording
-// of 3 s: the application starts RECORDING_MOVIE, X by S-RELSEQ's status), INFO, the menu's movie tab, playback; and
-// a walk over the menu's pages, three pages right then OK on the item there and MENU back, twelve times, which
-// crosses every tab (X, the frames). MOVIE: the movie control's token per model
+// reads 1, X; E147, whose dial has none, the still / movie switch at 1), a recording of 3 s by the body's own way
+// (MOVIE_REC), INFO, the menu's movie tab, playback, which shows the movie; and a walk over the menu's pages, three
+// pages right then OK on the item there and MENU back, twelve times, which crosses every tab (X, the frames). Both
+// check where they are (expect:gui), so that a script whose keys do nothing fails. MOVIE: the movie control's token per
+// model
 export const MOVIE = { E147: 'switch:still_movie=1', ...Object.fromEntries(Object.entries({ E143: 7, E146: 7, E139: 2, E144: 1, E148: 1, E134: 0, E137: 1, E142: 6, E140: 4, E125: 4,
   E145: 0, E133: 5, E130: 4, E129: 0, E132: 0, E118: 8, E122: 1, E120: 4 }).map(([m, k]) => [m, `switch:mode_dial=${k}`])) };
+// The recording: REC starts and ends it (X, a movie file on the card). On six bodies the first REC opens the Movie choice,
+// which OK leaves (test_moviestop.mjs); on three the page the dial's move opened takes the first key, here S1 (X)
+const REC = 'rec wait:3000 rec', MOVIE_REC = { ...Object.fromEntries(['E133', 'E142', 'E140', 'E130', 'E129', 'E132'].map((m) => [m, `rec ok ${REC}`])),
+  ...Object.fromEntries(['E118', 'E120', 'E145'].map((m) => [m, `s1 wait:1000 ${REC}`])) };
 export const MORE_SESSIONS = [
-  'wait:1500 MOVIE wait:1500 rec wait:3000 rec wait:1500 info wait:600 menu wait:1500 right right right right wait:500 menu wait:1000 play wait:1500 play wait:1000',
-  ['wait:1500 menu wait:1500', ...Array(12).fill('right wait:300 right wait:300 right wait:300 ok wait:600 menu wait:600'), 'menu wait:1500'].join(' '),
+  'wait:1500 MOVIE wait:1500 REC wait:1500 info wait:600 menu wait:1500 expect:gui~ID_ST_MENU right right right right wait:500 menu wait:1000 play wait:1500 expect:gui~ID_ST_DISP_SIMPLE_MOVIE play wait:1000',
+  ['wait:1500 menu wait:1500 expect:gui~ID_ST_MENU', ...Array(12).fill('right wait:300 right wait:300 right wait:300 ok wait:600 menu wait:600'), 'menu wait:1500'].join(' '),
 ];
 export const SESSION_MODELS = ['E143', 'E146', 'E147', 'E142', 'E139'];
 export function scriptsOf(model) {
-  const all = [...STOCK_SESSIONS, ...MORE_SESSIONS.map((x) => x.replace('MOVIE', MOVIE[model]))];
+  const all = [...STOCK_SESSIONS, ...MORE_SESSIONS.map((x) => x.replace('MOVIE', MOVIE[model]).replace('REC', MOVIE_REC[model] ?? REC))];
   const eye = (x) => (EYE_FIRST.has(model) ? x.replace(IN_MENU, BEFORE_MENU) : x);
   return all.map(eye).map((x) => (START_KEYS[model] ? x.replace('wait:1500', `wait:1500 ${START_KEYS[model]} wait:1500`) : x).split(' ').filter((t) => !(NO_EVF.has(model) && t === 'eye')));
 }
@@ -319,8 +325,8 @@ export async function strictUnits() {
   pic = codec((SRC + jpg.length - 1) & ~3);
   ok(pic.width === 32 && kinds() === 'cache-dma-stale' && reports[0].from.device === 'imgpipe' && reports[0].a >= U((SRC + jpg.length - 1) & ~3) && reports[0].a < U(SRC + jpg.length), `the word with its EOI stored through the cache: cache-dma-stale: ${pic.width ?? pic} ${JSON.stringify(reports)}`);
   // a list {0x40 (the colour table from an address), end} built through a view and run by the engine
-  const LUT = OUT + 0x4000, LIST = OUT + 0x8000, listRun = (view, flush) => {
-    m = fresh(cfgc());
+  const LUT = OUT + 0x4000, LIST = OUT + 0x8000, listRun = (view, flush, make = () => fresh(cfgc())) => {
+    m = make();
     [0x40, (U(LUT) >>> 6), 0xff].forEach((v, k) => run(m, ST, view(LIST + 4 * k), v));
     if (flush) mem.strictCacheFlush();
     const e = m.devices.engine;
@@ -331,10 +337,11 @@ export async function strictUnits() {
   ok(ran && reports.length > 0 && reports.every((x) => x.kind === 'cache-dma-stale' && x.from.device === 'engine' && x.from.pc === ST) && reports[0].a === U(LIST), `a list built through the cached view and run by the OSD engine: cache-dma-stale: ${ran} ${JSON.stringify(reports)}`);
   const ranU = listRun(U, false), nU = reports.length, ranF = listRun((a) => a, true);
   ok(ranU && ranF && nU === 0 && reports.length === 0, `control: the list built through the uncached view, or flushed before the start, nothing reported: ${ranU} ${nU} ${ranF} ${JSON.stringify(reports)}`);
-  const snap = m.snapshot(); m.restore(snap); listRun((a) => a, false);
-  ok(reports.length > 0, 'the devices keep their views of the bus over a snapshot and a restore');
+  const views = (x) => Object.entries(x.devices).filter(([, d]) => d.bus?.shown), had = [];
+  const ranS = listRun((a) => a, false, () => { const x = fresh(cfgc()); had.push(...views(x).map(([n, d]) => [n, d.bus])); x.restore(x.snapshot()); return x; });
+  ok(had.length > 0 && had.every(([n, v]) => m.devices[n].bus === v) && ranS && reports.length > 0 && reports.every((x) => x.kind === 'cache-dma-stale' && x.from.device === 'engine'), 'the devices keep their views of the bus over a snapshot and a restore');
   m = fresh(cfg());
-  ok(Object.values(m.devices).every((d) => d.bus === undefined || d.bus === m.devices.bus), 'control: strict without the cache model leaves the devices on the bus itself');
+  ok(Object.values(m.devices).every((d) => (d.bus ?? null) === null || d.bus === m.devices.bus), 'control: strict without the cache model leaves the devices on the bus itself');
   m = fresh(cfg());
   run(m, ST, OUT); run(m, LD, U(OUT)); run(m, ST, U(OUT + 0x200)); mem.strictCacheFlush();
   ok(reports.length === 0, `control: strict without the cache model, nothing reported: ${JSON.stringify(reports)}`);
@@ -478,6 +485,24 @@ export async function strictUnits() {
   ok(throws(() => strictOn('yes', {}), /strict yes: on, cache or off/), 'strictOn: an unknown value refused');
   ok(strictOn('cache', {}) && strictOn(undefined, { OM_STRICT: 'cache' }) && strictCache('cache', {}) && !strictCache('on', { OM_STRICT: 'cache' }) && strictCache(undefined, { OM_STRICT: 'cache' }) && !strictCache(undefined, { OM_STRICT: 'on' }),
     'strictCache: cache turns the mode on with the data-cache model; the option wins, else OM_STRICT=cache');
+  // OM_STRICT in a host's env (checks/lib/env.mjs strictEnv, labEnv): the Simulator takes env.strict alone, so a host
+  // that leaves it out runs without the mode. Controls: no OM_STRICT, none; a given strict wins. (The first log has the
+  // process say it at its exit, after the suite's last line, which bin/test-all.mjs reads: taken off again)
+  {
+    const { strictEnv, labEnv } = await import('../checks/lib/env.mjs'), was = process.env.OM_STRICT, rom = new Uint8Array(4), got = {}, atExit = process.listeners('exit');
+    try {
+      for (const v of ['1', 'cache', '0']) { process.env.OM_STRICT = v; got[v] = [strictEnv().strict, labEnv({ rom }).strict]; }
+      process.env.OM_STRICT = '1';
+      got.given = labEnv({ rom, strict: 'off' }).strict;
+      delete process.env.OM_STRICT;
+      got.none = [strictEnv(), labEnv({ rom })].filter((e) => 'strict' in e).length;
+    } finally {
+      if (was === undefined) delete process.env.OM_STRICT; else process.env.OM_STRICT = was;
+      for (const f of process.listeners('exit')) if (!atExit.includes(f)) process.removeListener('exit', f);
+    }
+    ok(got['1'].every((l) => l instanceof StrictLog && !l.cacheOpts) && got.cache.every((l) => l instanceof StrictLog && l.cacheOpts) && got['0'].every((l) => l === undefined) && got.given === 'off' && got.none === 0,
+      `strictEnv, labEnv: a log under OM_STRICT 1 and cache alone, a given strict kept: ${got.none}`);
+  }
   // the allowlist's shape
   const KINDS = new Set([...STRICT_CLASSES, ...STRICT_CACHE_CLASSES]);
   const shape = Object.entries(STRICT_ALLOW).flatMap(([model, list]) => list.filter((e) => !KINDS.has(e.kind) || (!e.at && !e.addr) || (e.at && !(e.at[0] < e.at[1])) || (e.addr && !(e.addr[0] < e.addr[1])) || !(e.why?.length > 8)).map((e) => `${model} ${JSON.stringify(e)}`));
@@ -486,7 +511,7 @@ export async function strictUnits() {
   ok([...SESSION_MODELS, ...RULE_MODELS].every((m) => [0, 2, 3].every((i) => plan.some((r) => r.model === m && r.i === i)) && plan.some((r) => r.model === m && r.i === 3 && r.strict === 'cache')) && plan.length === 62,
     `the stock runs: every body the first script, movie mode and the menu walk, the walk under --strict cache (${plan.length} runs)`);
   ok(STOCK_SESSIONS[1].includes(IN_MENU) && scriptsOf('E139')[1].join(' ').includes(BEFORE_MENU) && scriptsOf('E143')[1].join(' ').includes(IN_MENU), 'the eye before the menu on E139, in it on E143');
-  ok([...SESSION_MODELS, ...RULE_MODELS].every((m) => scriptsOf(m).length === 4 && scriptsOf(m).every((t) => !t.includes('MOVIE') && !(NO_EVF.has(m) && t.includes('eye'))))
+  ok([...SESSION_MODELS, ...RULE_MODELS].every((m) => scriptsOf(m).length === 4 && scriptsOf(m).every((t) => !t.includes('MOVIE') && !t.includes('REC') && !(NO_EVF.has(m) && t.includes('eye'))))
     && scriptsOf('E147')[2].includes('switch:still_movie=1') && scriptsOf('E139')[2].includes('switch:mode_dial=2'), 'the stock scripts per model');
   return { checks, bad };
 }
@@ -583,13 +608,14 @@ export async function strictCacheSession() {
 }
 
 // the stock sessions: no new site, some accesses allowed (OM_STRICT_JOBS at once, default 4)
+// (E143's under control camapp 1 but for the movie script: a recording there puts no file on the card, X)
 export async function strictStock(part = null) {
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   const models = partOf([...SESSION_MODELS, ...RULE_MODELS], part), runs = stockRuns().filter((r) => models.includes(r.model));
   const queue = [...runs], jobs = Math.max(1, Number(process.env.OM_STRICT_JOBS) || 4);
-  await Promise.all(Array.from({ length: jobs }, async () => { while (queue.length) { const r = queue.shift(); r.s = await sessionAsync(r.model, ['--strict', r.strict, ...(r.model === 'E143' ? ['--camapp', '1'] : [])], r.tokens); } }));
+  await Promise.all(Array.from({ length: jobs }, async () => { while (queue.length) { const r = queue.shift(); r.s = await sessionAsync(r.model, ['--strict', r.strict, ...(r.model === 'E143' && r.i !== 2 ? ['--camapp', '1'] : [])], r.tokens); } }));
   for (const model of models) {
     let allowedN = 0;
     for (const { i, strict, s } of runs.filter((r) => r.model === model)) {
@@ -601,10 +627,25 @@ export async function strictStock(part = null) {
   }
   return { checks, bad };
 }
+// bin/play.mjs with OM_STRICT=1: the status has the log, the start and the end say it; the control, without: no key
+async function strictPlay(ok) {
+  const { Play } = await import('../checks/lib/playhttp.mjs');
+  for (const v of ['1', undefined]) {
+    const env = { ...process.env, OM_STRICT: v };
+    if (v === undefined) delete env.OM_STRICT;
+    const pl = await Play.open(`strict-env-${v ?? 'off'}`, ['--idle', 'off', '--a15', 'on'], { env });
+    let st = null;
+    try { st = await pl.status(); } finally { await pl.close(); }
+    const said = pl.lines.filter((l) => /^play: strict/.test(l));
+    if (v) ok(Array.isArray(st?.strict?.findings) && said.length === 2 && /^play: strict: no new site/.test(said[1]), `play.mjs under OM_STRICT=1: ${JSON.stringify(st?.strict)?.slice(0, 200)}; ${said.join(' | ')}`);
+    else ok(st && !('strict' in st) && said.length === 0, `play.mjs without OM_STRICT (control): no strict: ${said.join(' | ')}`);
+  }
+}
 export async function strictSession() {
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  await strictPlay(ok);
   const { MODELS, block, patchOf } = await patcher();
   const cache = await strictCacheSession();
   checks += cache.checks; bad.push(...cache.bad);

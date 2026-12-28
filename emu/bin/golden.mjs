@@ -24,7 +24,7 @@
 //
 //   node emu/bin/golden.mjs check [SCENARIO|GROUP|check/RUN|run/ID ...] [--jobs N]   run, compare with emu/golden.json
 //                                                          (default: everything)
-//   node emu/bin/golden.mjs record [--reason TEXT --evidence LEVEL] [...]
+//   node emu/bin/golden.mjs record [--reason TEXT --evidence LEVEL] [--drop] [...]
 //                                                          run and write emu/golden.json (and keep the traces in
 //                                                          out/golden/recorded/ for the first-difference report)
 //   node emu/bin/golden.mjs record --tooling-only --reason TEXT [...]
@@ -36,13 +36,19 @@
 // difference.
 // A recording that changes sessions needs a reason and its evidence level (EVIDENCE): what the new behaviour rests on
 // (the firmware's code, the MN103 manual, a camera) or 'tooling' when only what golden records changed, not the lab.
-// A --tooling-only recording logs which layers of which sessions changed.
+// A --tooling-only recording logs which layers of which sessions changed. A recording is refused (exit 2) when a
+// scenario left no trace of a lab it opens, or a session golden.json holds did not run; --drop takes the latter out of
+// golden.json, named in the log. A refused recording leaves golden.json and recorded/ as they were.
+// The reference is E143's: another OM_EMU_MODEL, or a run variable a child would inherit (checks/lib/refenv.mjs), is
+// refused.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { parseArgs, UsageError } from '../checks/lib/args.mjs';
+import { childEnv } from '../checks/lib/refenv.mjs';
+import { mainUrl } from '../host/ismain.mjs';
 
 const J = path.resolve(fileURLToPath(new URL('..', import.meta.url))), REPO = path.dirname(J);
 const FILE = path.join(J, 'golden.json'), OUT = path.join(J, 'out/golden');
@@ -80,11 +86,11 @@ export function layers(doc) {
 const digestOf = (L) => Object.fromEntries(LAYERS.map((k) => [k, sha(L[k])]).concat([['items', Object.fromEntries(LAYERS.map((k) => [k, L[k].length]))]]));
 
 // every lab of the check runs, traced by checktrace.mjs into dir/check
-function runChecks(runs, dir) {
+function runChecks(runs, dir, env) {
   const docs = {}, out = path.join(dir, 'check');
   fs.mkdirSync(out, { recursive: true });
   for (const run of runs) {
-    const r = spawnSync(process.execPath, [path.join(J, 'bin/checktrace.mjs'), run, '--trace', out], { cwd: REPO, encoding: 'utf8', maxBuffer: 1 << 28 });
+    const r = spawnSync(process.execPath, [path.join(J, 'bin/checktrace.mjs'), run, '--trace', out], { cwd: REPO, env, encoding: 'utf8', maxBuffer: 1 << 28 });
     if (r.status !== 0) { process.stderr.write(`golden: checktrace ${run} exit ${r.status}\n${r.stdout.slice(-1500)}${r.stderr.slice(-1500)}`); process.exit(2); }
     for (const f of fs.readdirSync(out).filter((x) => x.endsWith('.json') && !x.includes('.divergence') && (x === `${run}.json` || x.startsWith(`${run}#`)))) {
       docs[`check/${f.slice(0, -5)}`] = JSON.parse(fs.readFileSync(path.join(out, f), 'utf8'));
@@ -115,10 +121,11 @@ async function runRuns(ids, jobs) {
   await Promise.all(Array.from({ length: jobs }, worker));
   return docs;
 }
-function runAll(names, dir) {
+// the scenarios' traces in dir: {docs, ended: how run.mjs ended when it did not reach its end, or null}
+function runAll(names, dir, env) {
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
-  const r = spawnSync(process.execPath, [path.join(J, 'bin/run.mjs'), ...(names.length ? names : ['all']), '--trace', dir], { cwd: REPO, encoding: 'utf8', maxBuffer: 1 << 28 });
+  const r = spawnSync(process.execPath, [path.join(J, 'bin/run.mjs'), ...(names.length ? names : ['all']), '--trace', dir], { cwd: REPO, env, encoding: 'utf8', maxBuffer: 1 << 28 });
   // a session that threw leaves a partial trace and a divergence file instead of its trace
   const files = fs.readdirSync(dir);
   const docs = {};
@@ -133,7 +140,9 @@ function runAll(names, dir) {
     docs[n] ??= { divergence: JSON.parse(fs.readFileSync(path.join(dir, x), 'utf8')) };
   }
   if (!Object.keys(docs).length) { process.stderr.write(`golden: run.mjs wrote no traces (exit ${r.status})\n${r.stdout.slice(-2000)}${r.stderr.slice(-2000)}`); process.exit(2); }
-  return docs;
+  // (exit 1: a scenario threw or its own checks failed, and the others ran)
+  const ended = r.status === 0 || r.status === 1 ? null : `run.mjs did not end by itself (${r.error?.code ?? r.signal ?? `exit ${r.status}`})\n${(r.stderr ?? '').slice(-1500)}`;
+  return { docs, ended };
 }
 const git = (...a) => { try { return spawnSync('git', a, { cwd: REPO, encoding: 'utf8' }).stdout.trim(); } catch { return null; } };
 
@@ -153,9 +162,29 @@ export function comparedSessions(names, now, recorded) {
   const base = (n) => n.replace(/#\d+$/, ''), asked = new Set(names);
   return [...new Set([...Object.keys(now), ...Object.keys(recorded).filter((n) => !names.length || asked.has(base(n)))])].sort();
 }
+// The labs (labs: {scenario: [its labs' names]}) with no trace in docs, but those of a scenario that threw: it leaves a
+// divergence in place of the labs it did not reach
+export function missingLabs(labs, docs) {
+  const threw = (ns) => Object.entries(docs).some(([n, d]) => d.divergence && ns.includes(n));
+  return Object.values(labs).filter((ns) => !threw(ns)).flat().filter((n) => !Object.hasOwn(docs, n));
+}
+// The traces in dir become the recorded ones: all of them, or (names) those of the named sessions alone
+function keepRecorded(dir, names) {
+  const to = path.join(OUT, 'recorded');
+  if (names === null) { fs.rmSync(to, { recursive: true, force: true }); fs.renameSync(dir, to); return; }
+  for (const n of names) {
+    for (const x of ['', '.partial', '.divergence']) {
+      const f = `${n}${x}.json`, was = path.join(to, f);
+      fs.rmSync(was, { force: true });
+      if (!fs.existsSync(path.join(dir, f))) continue;
+      fs.mkdirSync(path.dirname(was), { recursive: true });
+      fs.renameSync(path.join(dir, f), was);
+    }
+  }
+}
 
 const SPEC = [{ opt: '--reason', type: 'str', default: null, metavar: 'TEXT' }, { opt: '--evidence', type: 'str', choices: EVIDENCE, default: null },
-  { opt: '--tooling-only', type: 'flag' }, { opt: '--jobs', type: 'int', default: 6, metavar: 'N' },
+  { opt: '--tooling-only', type: 'flag' }, { opt: '--drop', type: 'flag' }, { opt: '--jobs', type: 'int', default: 6, metavar: 'N' },
   { name: 'mode', positional: true, metavar: 'check|record' }, { name: 'names', positional: true, rest: true, metavar: 'SCENARIO|GROUP|check/RUN|run/ID' }];
 
 async function main(argv) {
@@ -163,6 +192,7 @@ async function main(argv) {
   try {
     a = parseArgs('golden.mjs', argv, SPEC);
     if (a.mode !== 'check' && a.mode !== 'record') a.error(`${a.mode}: not check or record`);
+    if (a.drop && (a.mode !== 'record' || a.tooling_only)) a.error('--drop: a record without --tooling-only');
     if (a.jobs < 1) a.error(`--jobs ${a.jobs}: a positive count`);
   } catch (e) {
     if (!(e instanceof UsageError)) throw e;
@@ -175,22 +205,33 @@ async function main(argv) {
   if (toolingOnly) evidence = 'tooling';
   // every name is a session's: a mistyped one would run nothing and leave nothing to compare
   const asked = names.filter((n) => n.includes('/'));
+  let labs = {};                                 // the scenarios that run, each with its labs' names
   try {
     const C = await import('./checks.mjs'), R = await import('./run.mjs');
     const odd = unknownNames(asked, C.select(C.loadRuns(), []).map((s) => s.run.id));
     if (odd.length) throw new UsageError(`no session named ${odd.join(', ')} (check/RUN and run/ID take a run id of emu/checks/runs.json)`);
-    if (asked.length < names.length) asked.push(...R.parseArgs(names.filter((n) => !n.includes('/'))).names);
+    const scenarios = asked.length < names.length ? R.parseArgs(names.filter((n) => !n.includes('/'))).names : names.length ? [] : R.parseArgs(['all']).names;
+    if (names.length) asked.push(...scenarios);
+    labs = Object.fromEntries(scenarios.map((n) => [n, R.labsOf(n)]));
   } catch (e) {
     process.stderr.write(`golden.mjs: ${e.message}\n`);
     return 2;
   }
+  if ((process.env.OM_EMU_MODEL || 'E143') !== 'E143') { process.stderr.write(`golden: the reference is E143's, OM_EMU_MODEL is ${process.env.OM_EMU_MODEL}\n`); return 2; }
+  const env = childEnv();
   const image = createHash('sha256').update(fs.readFileSync(IMAGE)).digest('hex');
   if (toolingOnly && (!fs.existsSync(FILE) || JSON.parse(fs.readFileSync(FILE, 'utf8')).image_sha256 !== image)) { process.stderr.write(`golden: --tooling-only: no ${path.relative(REPO, FILE)} recorded on this firmware image to compare with\n`); return 2; }
-  // a --tooling-only recording runs where check does and replaces recorded/ only once the guard has passed
-  const dir = path.join(OUT, mode === 'record' && !toolingOnly ? 'recorded' : 'current');
+  // a recording runs where check does and replaces the traces in recorded/ only once golden.json is written
+  const dir = path.join(OUT, 'current');
   const scen = names.filter((n) => !n.includes('/')), runs = names.length ? names.filter((n) => n.startsWith('check/')).map((n) => n.slice(6)) : CHECK_RUNS;
   const ids = names.length ? names.filter((n) => n.startsWith('run/')).map((n) => n.slice(4)) : null;
-  const docs = { ...(scen.length || !names.length ? runAll(scen, dir) : (fs.rmSync(dir, { recursive: true, force: true }), {})), ...(runs.length ? runChecks(runs, dir) : {}),
+  fs.rmSync(dir, { recursive: true, force: true });
+  const ran = scen.length || !names.length ? runAll(scen, dir, env) : { docs: {}, ended: null }, missing = missingLabs(labs, ran.docs);
+  if (ran.ended || missing.length) {             // (check goes on, and lists what did not run)
+    process.stderr.write(`golden: ${ran.ended ?? 'run.mjs left scenarios out'}${missing.length ? `\ngolden: no trace of ${missing.join(', ')}` : ''}\n`);
+    if (mode === 'record') { process.stderr.write('golden: nothing recorded\n'); return 2; }
+  }
+  const docs = { ...ran.docs, ...(runs.length ? runChecks(runs, dir, env) : {}),
     ...(ids === null || ids.length ? await runRuns(ids, jobs) : {}) };
   for (const [n, d] of Object.entries(docs)) if (d.run) { fs.mkdirSync(path.dirname(path.join(dir, `${n}.json`)), { recursive: true }); fs.writeFileSync(path.join(dir, `${n}.json`), JSON.stringify(d)); }
   const now = Object.fromEntries(Object.entries(docs).map(([n, d]) => [n, digestOf(layers(d))]));
@@ -198,7 +239,10 @@ async function main(argv) {
     const old = fs.existsSync(FILE) ? JSON.parse(fs.readFileSync(FILE, 'utf8')) : { sessions: {}, log: [] };
     // golden.json keeps its session order (new sessions sorted at the end), not the runs' completion order: a
     // re-record's diff shows only the digests that moved
+    const gone = comparedSessions(asked, now, old.sessions).filter((n) => !Object.hasOwn(now, n));
+    if (gone.length && !a.drop) { process.stderr.write(`golden: ${gone.length} recorded session(s) did not run, nothing recorded: ${gone.join(', ')} (--drop takes them out of ${path.relative(REPO, FILE)})\n`); return 2; }
     const merged = names.length ? { ...old.sessions, ...now } : now;
+    for (const n of gone) delete merged[n];
     const sessions = Object.fromEntries([...Object.keys(old.sessions).filter((n) => n in merged), ...Object.keys(merged).filter((n) => !(n in old.sessions)).sort()].map((n) => [n, merged[n]]));
     const changed = Object.keys(now).filter((n) => JSON.stringify(old.sessions[n]) !== JSON.stringify(now[n]));
     // the layers each changed session differs in (all of them for a session golden.json does not hold)
@@ -209,11 +253,11 @@ async function main(argv) {
       if (!changed.length) { console.log(`golden: nothing changed in ${Object.keys(now).length} sessions, ${path.relative(REPO, FILE)} kept`); return 0; }
     }
     const byLayer = Object.fromEntries(LAYERS.map((k) => [k, changed.filter((n) => diffs[n].includes(k))]).filter(([, ns]) => ns.length));
-    const log = [...(old.log ?? []), { commit: git('rev-parse', '--short', 'HEAD'), sessions: changed.length, reason: reason ?? (old.log?.length ? null : 'first recording'), ...(evidence ? { evidence } : {}), ...(toolingOnly ? { changed: byLayer } : {}) }];
-    if (old.log?.length && changed.length && (!reason || !evidence)) { process.stderr.write(`golden: ${changed.length} session(s) change (${changed.slice(0, 8).join(', ')}): give --reason and --evidence (${EVIDENCE.join(', ')})\n`); return 2; }
+    const log = [...(old.log ?? []), { commit: git('rev-parse', '--short', 'HEAD'), sessions: changed.length, reason: reason ?? (old.log?.length ? null : 'first recording'), ...(evidence ? { evidence } : {}), ...(toolingOnly ? { changed: byLayer } : {}), ...(gone.length ? { dropped: gone } : {}) }];
+    if (old.log?.length && changed.length + gone.length && (!reason || !evidence)) { process.stderr.write(`golden: ${changed.length + gone.length} session(s) change (${[...changed, ...gone].slice(0, 8).join(', ')}): give --reason and --evidence (${EVIDENCE.join(', ')})\n`); return 2; }
     fs.writeFileSync(FILE, JSON.stringify({ about: 'emu/bin/golden.mjs: per scenario session, the sha256 of each layer of its trace', image_sha256: image, sessions, log }, null, 1) + '\n');
-    if (toolingOnly) { fs.rmSync(path.join(OUT, 'recorded'), { recursive: true, force: true }); fs.renameSync(dir, path.join(OUT, 'recorded')); }
-    console.log(`golden: recorded ${Object.keys(now).length} sessions (${changed.length} changed) -> ${path.relative(REPO, FILE)}`);
+    keepRecorded(dir, names.length ? [...Object.keys(now), ...gone] : null);
+    console.log(`golden: recorded ${Object.keys(now).length} sessions (${changed.length} changed${gone.length ? `, ${gone.length} dropped` : ''}) -> ${path.relative(REPO, FILE)}`);
     return 0;
   }
   const want = JSON.parse(fs.readFileSync(FILE, 'utf8'));
@@ -236,8 +280,8 @@ async function main(argv) {
       }
     } else console.log(`  (no recorded traces in ${path.relative(REPO, path.join(OUT, 'recorded'))} for a first-difference report)`);
   }
-  console.log(bad ? `golden: ${bad} session(s) DIFFERENT on screen, devices or output` : `golden: screen, devices and output identical${notes ? ` (${notes} session(s) with harness-only changes)` : ''}`);
-  return bad ? 1 : 0;
+  console.log(bad ? `golden: ${bad} session(s) DIFFERENT on screen, devices or output` : ran.ended || missing.length ? 'golden: not every session ran' : `golden: screen, devices and output identical${notes ? ` (${notes} session(s) with harness-only changes)` : ''}`);
+  return bad || ran.ended || missing.length ? 1 : 0;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) process.exitCode = await main(process.argv.slice(2));
+if (import.meta.url === mainUrl()) process.exitCode = await main(process.argv.slice(2));

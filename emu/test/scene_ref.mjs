@@ -1,7 +1,7 @@
 // S-SCENE's renderFrame in its plain form: every layer drawn and blurred over the whole frame, every value through
 // Math.pow, nothing kept between frames. It is the renderer src/lab/scene.mjs had until 2026-12-23, but for its imports
 // and the noise, a sensor's since 2026-12-27 (A-SCENENOISE-1); test_scene.mjs holds the fast one to its bytes and times the two. Not used by the lab.
-import { PATTERNS, LEVELS, exposureOf, cocMm } from '../src/lab/scene.mjs';
+import { PATTERNS, LEVELS, exposureOf, cocMm, layersByDepth, roundOf } from '../src/lab/scene.mjs';
 import { NORMAL, BLOTCH, UNIT, GREEN_OF_RED, GREEN_OF_BLUE, rootNoise } from '../src/lab/scenenoise.mjs';
 
 const SENSOR_MM = [17.4, 13.0];
@@ -34,13 +34,13 @@ export function renderFrame(scene, width, height, t_s, frame, scale = 2) {
   const tmp = new Float32Array(Math.max(w, h)), px = new Float64Array(4);
   const { focal_mm: f } = scene.lens, exp = exposureOf(scene), lens = { ...scene.lens, aperture: exp.aperture };
   const mmPerPx = SENSOR_MM[0] / w;
-  for (const layer of scene.layers) {
+  for (const layer of layersByDepth(scene)) {
     const pat = PATTERNS[layer.pattern];
     const z = layer.depth_m, shift = layer.x_m ? layer.speed * t_s + layer.x_m : layer.speed * t_s;
     // world metres per pixel at this layer's distance (pinhole projection)
     const mPerPx = mmPerPx * z / f;
     // wrap moving layers so they keep crossing the frame
-    const span = w * mPerPx * 1.25;
+    const span = roundOf(layer, w * mPerPx);
     for (let y = 0; y < h; y++) {
       const Y = (h / 2 - y) * mPerPx;
       for (let x = 0; x < w; x++) {

@@ -208,7 +208,8 @@ export async function sceneSubjectReplay() {
   let last = null, dir = null, scene = null;
   const layers = (st) => J(st.scene?.layers);
   try {
-    await withPlay('scenesubjects', ['--idle', 'off', '--a15', 'on', '--debug-api'], async (pl) => {
+    // (--lv-frames off: the list's frames; with them the dog is LAF's main subject, drawn as the main frame)
+    await withPlay('scenesubjects', ['--idle', 'off', '--a15', 'on', '--debug-api', '--lv-frames', 'off'], async (pl) => {
       dir = pl.out;
       await pl.input({ type: 'scene', change: { liveview: true, preset: 'grey' } });
       await pl.input({ type: 'token', token: 'WAIT:100' });
@@ -224,7 +225,7 @@ export async function sceneSubjectReplay() {
       scene = layers(st);
       ok(st.camapp?.subject?.frames === 1 && st.scene.layers[1].subject === 'dog', `the dog has its frame: ${J(st.camapp?.subject ?? null)}`);
     });
-    await withPlay('scenesubjects-replay', ['--a15', 'on', '--debug-api', '--replay', path.join(dir, 'session.json')], async (pl) => {
+    await withPlay('scenesubjects-replay', ['--a15', 'on', '--debug-api', '--lv-frames', 'off', '--replay', path.join(dir, 'session.json')], async (pl) => {
       await pl.wait_phase((st) => st.phase === 'stopped' || st.phase === 'running', 120);
       const st = await pl.status(), [f] = await pl.frame();
       ok(layers(st) === scene && Buffer.compare(Buffer.from(f), Buffer.from(last)) === 0, `the replay ends on the same frame and scene: ${layers(st)}, ${scene}`);

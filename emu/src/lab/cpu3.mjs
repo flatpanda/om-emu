@@ -1,5 +1,5 @@
-// CPU 3 natively (--cpu3 auto, the default since 2026-12-02: native on E143 with CPU 2 native; docs/hle-gaps/4.6.md
-// 4.6.13, 4.6.15): the machine's
+// CPU 3 natively (--cpu3 auto, the default: native on E143 since 2026-12-02 and on E146 and E147 since 2026-12-05, with
+// CPU 2 native; docs/hle-gaps/4.6.md 4.6.13, 4.6.15): the machine's
 // third core (src/core/cores.mjs, the cores option's more: [3]) run from CPU 3's entry through its kernel to its idle
 // loop, then beside CPUs 0 and 2 for the session, as CPU 2's (src/lab/cpu2.mjs), and DISP_FRAME on it as a task
 // instead of S-DISPFRAME's single call sites (src/lab/camapp.mjs dispframe_native).
@@ -98,7 +98,8 @@ export class Cpu3 {
     if (!session.cpu2) throw new FirmwareError('--cpu3 native: CPU 2 is not native (--cpu2 native): CPU 3\'s boot and its link to CPU 0 follow CPU 2\'s');
     this.log = [];                   // [kind, detail]
     this.started = [];               // core 3's task starts [entry, name]
-    this.posts = [];                 // core 3's cross-core calls (sys_callrequest, CREQ, cpu_conn)
+    this.posts = [];                 // core 3's cross-core calls (sys_callrequest, CREQ, cpu_conn), the last ones (PlaySession.trim)
+    this.posts_n = 0;                // the posts, all of them
     this.devices = [];               // core 3's first device accesses [R/W, address, value, size, region, pc]
     this.run_devices = new Map();    // and after its boot, by context: {n, first}
     this.run_locks = new Map();      // the kernel's ISC lock byte's accesses after its boot, by context: count
@@ -110,8 +111,10 @@ export class Cpu3 {
     this.boot_result = null;
     this.idle_runs = 0;
     this.df_tid = null;              // DISP_FRAME's id once started
-    this.df_turns = [];              // DISP_FRAME's turns: [the flag bits its wait returned, lab ns]
-    this.display_msgs = [];          // S-DISPQ3: core 3's DISPLAY messages {cmd, reply queue, kept, lab_ns}
+    this.df_turns = [];              // DISP_FRAME's turns: [the flag bits its wait returned, lab ns], the last ones
+    this.df_turns_n = 0;             // and all of them
+    this.display_msgs = [];          // S-DISPQ3: core 3's DISPLAY messages {cmd, reply queue, kept, lab_ns}, the last ones
+    this.display_msgs_n = 0;         // and all of them
     this.face = null;                // H-CPU3FACE (face.mjs), at the end of the boot
     this.errlogs = [];               // the error logs core 3's code makes (the logger 0x50047313, run natively): [code, caller, task]
   }
@@ -154,6 +157,7 @@ export class Cpu3 {
     t.set(D(0x50047313), ['errlog', (api) => { if (self.errlogs.length < 256) self.errlogs.push([api.R[0] >>> 0, h8(disasm(api.R[11] >>> 0)), self.current_task(api)]); return 'step'; }]);
     t.set(D(0x5001258B), ['xcpu_wait', (api) => api.park(`core 3: inter-CPU handshake with CPU ${api.R[0]} from ${h8(disasm(api.R[11]))}`)]);
     const post = (name, fmt) => (api) => {
+      self.posts_n += 1;
       self.posts.push({ path: name, ...fmt(api), caller: h8(disasm(api.R[11] >>> 0)), task: self.current_task(api), insns: api.insns(), lab_ns: self.lab.lab_time() });
       return 'step';
     };
@@ -173,6 +177,7 @@ export class Cpu3 {
     }]);
     // DISP_FRAME's turns: its wait on its flag returns the bits (0x5100d0a0 -> 0x5100d153, then exthu d0 at 0x5100d0a5)
     t.set(runtime(DF_WOKEN), ['DISP_FRAME woken', (api) => {
+      self.df_turns_n += 1;
       self.df_turns.push([api.R[0] & 0xFFFF, self.lab.lab_time()]);
       return 'step';
     }]);
@@ -189,9 +194,9 @@ export class Cpu3 {
   trace_run(dir, a, v, w, name, cpu, err) {
     const cores = this.cores;
     if (cores.cur !== CORE || cpu !== 0) return;
-    const sim = this.lab.sim, nest = sim.read(sim.u32(KCB3 + 28), 1)[0];
+    const sim = this.lab.sim, nest = sim.u8(sim.u32(KCB3 + 28));
     const tcb = nest ? 0 : sim.u32(sim.u32(KCB3 + 96));
-    const key = nest ? 'interrupt' : tcb ? '0x' + (sim.read(tcb + 16, 2).reduce((x, y, k) => x | y << 8 * k, 0)).toString(16) : '0x0';
+    const key = nest ? 'interrupt' : tcb ? '0x' + (sim.u8(tcb + 16) | sim.u8(tcb + 17) << 8).toString(16) : '0x0';
     if (a >>> 0 === ISC_LOCK && this.lock_pcs.includes(cores.regs(CORE)[9] >>> 0)) { this.run_locks.set(key, (this.run_locks.get(key) ?? 0) + 1); return; }
     let e = this.run_devices.get(key);
     if (!e) this.run_devices.set(key, e = { n: 0, first: [] });
@@ -231,7 +236,7 @@ export class Cpu3 {
     this.note('boot', `idle at ${h8(disasm(r.pc))} after ${st.insns} instructions`);
     this.lab.lt.idle_steps.push(() => this.idle_step());
     this.display_route();
-    const run = (...x) => { if (prev) prev(...x); this.trace_run(...x); };
+    const run = (dir, a, v, w, name, cpu, err) => { if (prev) prev(dir, a, v, w, name, cpu, err); this.trace_run(dir, a, v, w, name, cpu, err); };
     cpu2.run_trace = run;
     m.setMmioTrace(run, true);
     this.face = new FaceLab(this);
@@ -250,6 +255,7 @@ export class Cpu3 {
     if (this.s.opts.mutant === 'cpu3-no-dispq3') return;
     lab.wrap(TSND_DTQ, (prev) => (h, r) => {
       if (disasm(r.mdr) !== PROXY_TSND_RETURN || (r.d0 & 0xFFFF) !== lab.display_queue) { prev(h, r); return; }
+      self.display_msgs_n += 1;
       // K-DISPTASK (src/lab/disptask.mjs): the DISPLAY task runs and takes the message from its queue itself
       if (lab.display_task) { self.display_msgs.push({ cmd: unpack('<4I', lab.sim.read(r.a0 >>> 0, 16))[2], native: true, lab_ns: lab.lab_time() }); prev(h, r); return; }
       if (r.d1 !== 16) throw new FirmwareError(`S-DISPQ3: a ${r.d1}-byte DISPLAY message through CPU 0's CPUCONN proxy`);
@@ -326,8 +332,8 @@ export class Cpu3 {
   }
   status() {
     const st = this.cores.state(CORE), e = this.lab.sim.m.devices.intc.secOf(CORE);
-    return { ...st, pc: h8(disasm(st.pc)), boot: this.boot_result, started: this.started, posts: this.posts.length, idle_runs: this.idle_runs,
+    return { ...st, pc: h8(disasm(st.pc)), boot: this.boot_result, started: this.started, posts: this.posts_n, idle_runs: this.idle_runs,
       presented: e.log.presented, accepted: e.log.accepted, polled: this.polled, tasks: this.tasks_started, flushes: this.flushes.length,
-      df_turns: this.df_turns.length, display_msgs: this.display_msgs.length, errlogs: this.errlogs.length };
+      df_turns: this.df_turns_n, display_msgs: this.display_msgs_n, errlogs: this.errlogs.length };
   }
 }

@@ -19,10 +19,13 @@
 //   base64        a data: URI, or a base64 run of 1024 characters or more that is not a fill
 //   firmware      a chunk of a local firmware image. Every 16-byte-aligned 32-byte window of every block of every
 //                 .BIN under fw/ (descrambled; and of the unpacked blocks whose .BIN is absent) is matched against
-//                 the raw bytes of binary blobs and the bytes decoded from text (hex runs; hex and decimal byte,
-//                 halfword and word lists; address-prefixed listings: objdump, hexdump, xxd; base64), so any
-//                 verbatim copy of 47 bytes or more is caught; and the text of text blobs is matched against the
-//                 firmware's printable windows. Two kinds are allowed: a listing that matches at most LISTING_BUDGET
+//                 the raw bytes of binary blobs and the bytes decoded from text (hex runs and base64, whole or in
+//                 lines or quoted pieces; hex and decimal byte, halfword and word lists, in rows, with comments or in
+//                 comments; address-prefixed listings: objdump, hexdump, xxd), so a verbatim copy of 47 bytes or more
+//                 in one of these forms is caught; and the text of text blobs is matched against the firmware's
+//                 printable windows. Three kinds are allowed: a number list's run of fewer than LIST_RUN bytes, or
+//                 of fewer than LIST_NONZERO that are not zero (a few small numbers, such as 1 to 12 or the ISO
+//                 steps, stand in some firmware as words); a listing that matches at most LISTING_BUDGET
 //                 bytes in a blob (a short disassembly excerpt), and quoted strings (the firmware's strings end in
 //                 NUL, so a quoted one is a run no longer than the string; a run of text over TEXT_RUN_MAX bytes is
 //                 a copied text resource). The published SHA-256 and CRC-32 tables are not firmware
@@ -42,13 +45,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
-import { pathToFileURL } from 'node:url';
 import { walk, descramble, TYPES } from '../src/fw/olyfw.mjs';
+import { mainUrl } from '../host/ismain.mjs';
 
 const PROG = 'pubaudit.mjs';
 const USAGE = 'usage: node emu/bin/pubaudit.mjs [REF ...] [--since REF ...] [--fw PATH ...] [--no-fw] [--marker TEXT ...] [--max-size BYTES] [--all] [--explain N]';
 export const WIN = 32, MIN_DISTINCT = 8;
-export const MAX_SIZE = 1 << 20, LISTING_BUDGET = 512, TEXT_RUN_MAX = 128;
+export const MAX_SIZE = 1 << 20, LISTING_BUDGET = 512, TEXT_RUN_MAX = 128, LIST_RUN = 47, LIST_NONZERO = 32;
 const SHOW = 20;
 
 // The reviewed exceptions. rule and path (a glob: * within a directory, ** across) select the finding; blob (a prefix
@@ -56,8 +59,8 @@ const SHOW = 20;
 export const ALLOW = [
   { rule: 'size', path: '**/isa_vectors.json', max: 2 << 20,
     reason: 'the recorded ISA vectors: instruction encodings and register values, memory from a seeded generator (about 1.3 MB)' },
-  { rule: 'size', path: 'emu/src/fw/ports.mjs', max: 2_900_000,
-    reason: "bin/port.mjs's generated address tables of the 18 ported bodies: addresses and facts (2,802,727 bytes)" },
+  { rule: 'size', path: 'emu/src/fw/ports.mjs', max: 3_300_000,
+    reason: "bin/port.mjs's generated address tables of the 18 ported bodies: addresses and facts (3,142,487 bytes on 2026-12-28)" },
   { rule: 'firmware', path: 'artifacts/nd128/manifest.json', blob: 'aef7d3028a',
     reason: "the ND128 patch's preimage at its patch site (58 bytes of E143 code), as tools/om1_nd128.py records it" },
   { rule: 'binary', path: 'docs/img/om3-setup-menu.png', blob: '222dc7de78',
@@ -191,7 +194,11 @@ class KeyTable {
 }
 
 // ---- decoding bytes out of text: [{kind, at (character offset), bytes}]
-const RUN = /(?<![0-9A-Za-z_.])(?:(?:0[xX])?[0-9A-Fa-f]{1,10}[ \t\r\n,]+){15,}(?:0[xX])?[0-9A-Fa-f]{1,10}(?![0-9A-Za-z_.])/g;
+const LISTMIN = 8;
+const START = /(?<![0-9A-Za-z_.])-?(?:0[xX][0-9A-Fa-f]{1,10}|[0-9A-Fa-f]{1,10})[uUlL]{0,3}(?![0-9A-Za-z_.])/g;
+const NUMBER = new RegExp(START.source, 'y');
+const HEXPIECE = /(?<![0-9A-Za-z])(?:[0-9A-Fa-f]{2}){5,}(?![0-9A-Za-z])/g, HEXMORE = /(?:[0-9A-Fa-f]{2})+(?![0-9A-Za-z])/y;
+const B64PIECE = /(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{16,}(?![A-Za-z0-9+/=])/g, B64MORE = /[A-Za-z0-9+/]{2,}={0,2}(?![A-Za-z0-9+/=])/y;
 const HEXRUN = /(?<![0-9A-Za-z])[0-9A-Fa-f]{64,}(?![0-9A-Za-z])/g;
 const DUMPLINE = /^[ \t]*(?:0[xX])?[0-9A-Fa-f]{4,16}:?[ \t]+([^\n]*)$/gm;
 const B64RUN = /(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{64,}={0,2}(?![A-Za-z0-9+/=])/g;
@@ -208,28 +215,124 @@ function packValues(vals, size, be) {
   vals.forEach((v, i) => { for (let k = 0; k < size; k++) out[i * size + (be ? size - 1 - k : k)] = Math.floor(v / 2 ** (8 * k)) & 0xff; });
   return out;
 }
-const widthOf = (max) => (max <= 0xff ? 1 : max <= 0xffff ? 2 : max <= 0xffffffff ? 4 : 0);
 
-// a list of numbers separated by blanks or commas: the byte strings it can stand for
+// What may stand between two numbers, or two pieces of a string: blanks, commas, brackets, quotes; and
+//   code   a + that joins strings, and comments, whatever they say: a table with a remark on each row
+//   marks  a + and the comment signs alone: a table in rows that are comments themselves
+//   plain  nothing else (base64 has + and / of its own)
+// between(text, how): skip(p) -> where that ends, p itself when nothing stands there; skip.extra: whether anything was
+// skipped that plain would not. Read by hand: over megabytes of blanks a regular expression overflows its stack, and
+// each comment left open would be searched to the text's end.
+const PLAIN = 1, EXTRA = { code: '+', marks: '+/*#>', plain: '' };
+function between(text, how) {
+  const sep = new Uint8Array(128);
+  for (const c of ' \t\n\v\f\r,;|\\[](){}"\'`') sep[c.charCodeAt(0)] = PLAIN;
+  for (const c of EXTRA[how]) sep[c.charCodeAt(0)] = PLAIN + 1;
+  const ends = { '\n': -1, '*/': -1 };           // the last one found of each, or the text's length: none is left
+  const next = (what, p) => {
+    if (ends[what] < p) { const e = text.indexOf(what, p); ends[what] = e < 0 ? text.length : e; }
+    return ends[what];
+  };
+  const skip = (p) => {
+    for (;;) {
+      const c = text.charCodeAt(p);              // (NaN at the end)
+      if (c < 128 ? sep[c] : c === 0xa0 || c === 0xfeff || c === 0x2028 || c === 0x2029) {
+        if (sep[c] > PLAIN) skip.extra = true;
+        p++;
+        continue;
+      }
+      if (how !== 'code' || (c !== 0x23 && c !== 0x2f)) return p;
+      const d = c === 0x2f ? text[p + 1] : '/';
+      if (d === '/') p = next('\n', p);
+      else {
+        const e = d === '*' ? next('*/', p + 2) : text.length;
+        if (e === text.length) return p;
+        p = e + 2;
+      }
+      skip.extra = true;
+    }
+  };
+  return skip;
+}
+
+// the number lists of a text: [{at, tokens}], of LISTMIN tokens or more; a second reading for rows that are comments
+function numberLists(text) { return [...listsBy(text, 'code'), ...listsBy(text, 'marks')]; }
+function listsBy(text, how) {
+  const out = [], skip = between(text, how);
+  for (let m, p = 0; (START.lastIndex = p, m = START.exec(text)) !== null;) {
+    const tokens = [];
+    let t = m[0];
+    p = START.lastIndex;
+    let extra = false;
+    for (;;) {
+      tokens.push(t.replace(/[uUlL]+$/, ''));
+      skip.extra = false;
+      const q = skip(p);
+      if (q === p) break;
+      NUMBER.lastIndex = q;
+      const n = NUMBER.exec(text);
+      if (!n) break;
+      t = n[0]; p = NUMBER.lastIndex; extra ||= skip.extra;
+    }
+    if (tokens.length >= LISTMIN && (how === 'code' || extra)) out.push({ at: m.index, tokens });
+  }
+  return out;
+}
+// the byte strings a list of numbers can stand for. As source text (0x: hex, digits alone: decimal, a minus sign), in
+// bytes, halfwords and words: each longest stretch whose numbers fit that size, a 0x number's leading zeros counted;
+// little-endian, and big-endian too where it has a 0x number. As a dump, each stretch of bare hex numbers of 2, 4 or 8
+// digits all: in both orders
 function listBytes(tokens) {
   const out = [];
-  const prefixed = tokens.every((t) => /^0[xX]/.test(t));
-  if (prefixed) {
-    const digits = tokens.map((t) => t.length - 2), max = Math.max(...digits);
-    const size = max <= 2 ? 1 : max <= 4 ? 2 : max <= 8 ? 4 : 0;
-    if (size) out.push(packValues(tokens.map((t) => parseInt(t, 16)), size, false));
-    return out;
+  const stretches = (fits, size, take) => {
+    for (let i = 0; i < tokens.length;) {
+      let k = i;
+      while (k < tokens.length && fits(tokens[k])) k++;
+      if ((k - i) * size >= WIN) take(tokens.slice(i, k));
+      i = Math.max(k, i + 1);
+    }
+  };
+  const value = (t) => (t[0] === '-' ? -Number(t.slice(1)) : Number(t)), prefixed = (t) => /^-?0[xX]/.test(t);
+  for (const size of [1, 2, 4]) {
+    const top = 2 ** (8 * size), fits = (t) => {
+      if (prefixed(t) ? t.replace(/^-?0[xX]/, '').length > 2 * size : !/^-?\d+$/.test(t)) return false;
+      const v = value(t);
+      return v < top && v >= -top / 2;
+    };
+    stretches(fits, size, (ts) => {
+      const vals = ts.map((t) => { const v = value(t); return v < 0 ? v + top : v; });
+      out.push(packValues(vals, size, false));
+      if (size > 1 && ts.some(prefixed)) out.push(packValues(vals, size, true));
+    });
+    stretches((t) => t.length === 2 * size && isHex(t), size, (ts) => {
+      const vals = ts.map((t) => parseInt(t, 16));
+      out.push(packValues(vals, size, true));
+      if (size > 1) out.push(packValues(vals, size, false));
+    });
   }
-  if (tokens.some((t) => /^0[xX]/.test(t))) return out;
-  const len = tokens[0].length, same = tokens.every((t) => t.length === len);
-  if (tokens.every((t) => /^\d+$/.test(t))) {
-    const vals = tokens.map(Number), size = widthOf(Math.max(...vals));
-    if (size) out.push(packValues(vals, size, false));
-  }
-  if (same && (len === 2 || len === 4 || len === 8)) {
-    const vals = tokens.map((t) => parseInt(t, 16)), size = len >> 1;
-    out.push(packValues(vals, size, true));
-    if (size > 1) out.push(packValues(vals, size, false));
+  return out;
+}
+
+// runs of a text's hex digits or base64 characters in pieces (a dump's lines, a wrapped or quoted string), joined:
+// [{at, text}] of two pieces or more and 64 characters or more, by each way of between() in `hows`
+function joined(text, first, next, hows) { return hows.flatMap((how, i) => joinedBy(text, first, next, how, i > 0)); }
+function joinedBy(text, first, next, how, again) {
+  const out = [], skip = between(text, how);
+  for (let m, p = 0; (first.lastIndex = p, m = first.exec(text)) !== null;) {
+    const parts = [m[0]];
+    p = first.lastIndex;
+    let extra = false;
+    for (;;) {
+      skip.extra = false;
+      const q = skip(p);
+      if (q === p) break;
+      next.lastIndex = q;
+      const n = next.exec(text);
+      if (!n) break;
+      parts.push(n[0]); p = next.lastIndex; extra ||= skip.extra;
+    }
+    const all = parts.join('');
+    if (parts.length > 1 && (extra || !again) && all.length >= 64) out.push({ at: m.index, text: all });
   }
   return out;
 }
@@ -253,10 +356,8 @@ export function decodeText(text) {
   const segs = [];
   const push = (kind, at, bytes) => { if (bytes && bytes.length >= WIN) segs.push({ kind, at, bytes }); };
   for (const m of text.matchAll(HEXRUN)) push('hex', m.index, hexBytes(m[0]));
-  for (const m of text.matchAll(RUN)) {
-    const tokens = m[0].split(/[ \t\r\n,]+/).filter(Boolean);
-    for (const b of listBytes(tokens)) push('list', m.index, b);
-  }
+  for (const { at, text: digits } of joined(text, HEXPIECE, HEXMORE, ['code', 'marks'])) push('hex', at, hexBytes(digits));
+  for (const { at, tokens } of numberLists(text)) for (const b of listBytes(tokens)) push('list', at, b);
   // listings: consecutive lines that start with an address and go on with byte or word tokens (objdump, hexdump -C,
   // xxd, od -x); a word of 4 or 8 digits is taken in both byte orders
   let cur = null, curEnd = -1, curAt = 0;
@@ -284,6 +385,7 @@ export function decodeText(text) {
     if (isHex(m[0]) || !/[0-9+/]/.test(m[0])) continue;
     push('base64', m.index, b64Bytes(m[0]));
   }
+  for (const { at, text: chars } of joined(text, B64PIECE, B64MORE, ['plain', 'code'])) if (!isHex(chars) && /[0-9+/]/.test(chars)) push('base64', at, b64Bytes(chars));
   return segs;
 }
 
@@ -349,8 +451,10 @@ function firmwareFiles(roots) {
 
 // Calls onWindow(words, q, k1, k2, file index, file offset, descrambled 0/1) for each 16-byte-aligned window (words:
 // the u32 view, q: the window's first word) of every reference: the descrambled blocks of each .BIN container, then
-// each plain file that is not a block of a container already read. Returns the bytes scanned.
-async function scanFirmware(files, onWindow) {
+// each plain file that is not a block of a container already read whole. A container whose blocks do not end
+// with the file (a .BIN cut short) is warned of, its whole blocks are read, and so are its unpacked blocks. Returns the
+// bytes scanned.
+async function scanFirmware(files, warnings, onWindow) {
   let buf = new ArrayBuffer(1 << 24), buf2 = new ArrayBuffer(1 << 24);
   const need = (n) => { if (buf.byteLength < n) { buf = new ArrayBuffer(n); buf2 = new ArrayBuffer(n); } };
   const scan = (u8, fi, base, scr) => {
@@ -373,9 +477,12 @@ async function scanFirmware(files, onWindow) {
     try {
       const read = (off, len) => { const b = new Uint8Array(len); fs.readSync(fd, b, 0, len, off); return b; };
       const head = size >= 32 ? read(0, 2) : null;
-      const blocks = head && TYPES.includes(String.fromCharCode(head[0], head[1])) ? (await walk(read, size)).blocks.filter((b) => !b.error) : [];
+      const w = head && TYPES.includes(String.fromCharCode(head[0], head[1])) ? await walk(read, size) : { blocks: [], end: size };
+      const blocks = w.blocks.filter((b) => !b.error), cut = w.end !== size;      // (every .BIN of the vendor's ends with its last block)
+      // (an unpacked block, or a tail kept beside it, only looks like a container)
+      if (cut && !/\.bin\.\w/i.test(path.basename(file))) warnings.push(`${file}: a damaged container (${w.blocks.at(-1).error ?? 'no block'} at 0x${w.end.toString(16)}): the firmware rule does not know what is lost there unless it is unpacked beside it`);
       if (!blocks.length) { plain.push(fi); continue; }
-      containers.add(path.basename(file));
+      if (!cut) containers.add(path.basename(file));
       for (const b of blocks) {
         need(b.len);
         const body = new Uint8Array(buf, 0, b.len);
@@ -391,10 +498,11 @@ async function scanFirmware(files, onWindow) {
     if ([...containers].some((c) => path.basename(file).startsWith(`${c}.blk`))) continue;
     const fd = fs.openSync(file, 'r');
     try {
-      // overlapping chunks: each starts 16 bytes before the previous one ended, so no window is lost at a seam
-      need(CHUNK + 16);
+      // overlapping chunks: each starts 64 bytes before the previous one ended, so no window is lost at a seam, nor
+      // the bytes about it that a number list's run needs (around)
+      need(CHUNK + 64);
       for (let off = 0; off + WIN <= size; off += CHUNK) {
-        const len = Math.min(CHUNK + 16, size - off);
+        const len = Math.min(CHUNK + 64, size - off);
         const u8 = new Uint8Array(buf, 0, len);
         fs.readSync(fd, u8, 0, len, off);
         scan(u8, fi, off, 0);
@@ -403,6 +511,30 @@ async function scanFirmware(files, onWindow) {
     } finally { fs.closeSync(fd); }
   }
   return bytes;
+}
+
+// A list's run is told from a chance match by LIST_RUN bytes, more than the one aligned window a copy of that length is
+// sure to hold: the firmware's bytes about a window, SIDE each way (fewer at its block's ends), as one string with the
+// count before the window in front
+const SIDE = LIST_RUN - WIN;
+function around(words, q) {
+  const n = words.length * 4, at = 4 * q, from = Math.max(0, at - SIDE), to = Math.min(n, at + WIN + SIDE);
+  return String.fromCharCode(at - from) + Buffer.from(words.buffer, words.byteOffset + from, to - from).toString('latin1');
+}
+// the longest [start, end) about the window at pos of bytes that one of those places holds too
+function extent(bytes, pos, places) {
+  let best = [pos, pos + WIN];
+  for (const s of places) {
+    const d = 1 + s.charCodeAt(0) - pos;         // (where the byte at i stands in s: i + d)
+    const same = (i) => i >= 0 && i < bytes.length && i + d >= 1 && i + d < s.length && s.charCodeAt(i + d) === bytes[i];
+    let a = pos, b = pos;
+    while (b < pos + WIN && same(b)) b++;
+    if (b < pos + WIN) continue;                 // (another window of the same key)
+    while (same(a - 1)) a--;
+    while (same(b)) b++;
+    if (b - a > best[1] - best[0]) best = [a, b];
+  }
+  return best;
 }
 
 function readFirmwareWindow(files, fi, off, scr) {
@@ -455,8 +587,8 @@ const isCommit = (git, r) => { try { git(['rev-parse', '--verify', '--quiet', `$
 // to leave out; fw: firmware files and directories (null: fw/ and unpacked/ at the root; []: none, no warning)
 export async function audit({ repo = process.cwd(), refs = null, since = [], fw = null, markers = [], maxSize = MAX_SIZE, allow = ALLOW } = {}) {
   const t0 = performance.now();
-  const git = gitRunner(repo);
-  const root = git(['rev-parse', '--show-toplevel']).toString().trim();
+  // git runs at the root: the history's paths are relative to it, and check-ignore reads them from where it runs
+  const root = gitRunner(repo)(['rev-parse', '--show-toplevel']).toString().trim(), git = gitRunner(root);
   if (!refs || !refs.length) refs = [isCommit(git, 'release') ? 'release' : 'HEAD'];
   since = [...since];
   refs = refs.map((r) => {
@@ -502,7 +634,7 @@ export async function audit({ repo = process.cwd(), refs = null, since = [], fw 
   }
   if (seenPath.size) {
     let ignored = '';
-    try { ignored = git(['check-ignore', '--no-index', '--stdin', '-z'], { input: [...seenPath.keys()].join('\0') + '\0', cwd: root }).toString(); } catch (e) { if (e.status !== 1) throw e; }
+    try { ignored = git(['check-ignore', '--no-index', '--stdin', '-z'], { input: [...seenPath.keys()].join('\0') + '\0' }).toString(); } catch (e) { if (e.status !== 1) throw e; }
     for (const p of ignored.split('\0').filter(Boolean)) {
       const b = seenPath.get(p);
       if (PATH_RULES.some(([re]) => re.test(p))) continue;
@@ -557,9 +689,15 @@ export async function audit({ repo = process.cwd(), refs = null, since = [], fw 
     // the firmware side: hits on those, and its printable windows for the text
     const hits = new KeyTable(10), txt = new KeyTable(18);
     const locFile = [], locOff = [], locScr = [];
+    // for the number lists: a hit's location -> around() of every place that has it
+    const lists = segments.some((s) => s.kind === 'list'), places = new Map();
     const loc = (fi, off, scr) => { locFile.push(fi); locOff.push(off); locScr.push(scr); return locFile.length - 1; };
-    fwBytes = await scanFirmware(files, (w, q, k1, k2, fi, off, scr) => {
-      if (bin.n && bin.get(k1, k2) >= 0 && hits.get(k1, k2) < 0) hits.add(k1, k2, loc(fi, off, scr));
+    fwBytes = await scanFirmware(files, warnings, (w, q, k1, k2, fi, off, scr) => {
+      if (bin.n && bin.get(k1, k2) >= 0) {
+        let li = hits.get(k1, k2);
+        if (li < 0) { hits.add(k1, k2, li = loc(fi, off, scr)); if (lists) places.set(li, new Set()); }
+        if (lists) places.get(li).add(around(w, q));
+      }
       // printable: no byte with the top bit set, no control byte but tab, LF and CR; and enough distinct bytes
       for (let k = q; k < q + 8; k++) {
         const x = w[k];
@@ -589,7 +727,7 @@ export async function audit({ repo = process.cwd(), refs = null, since = [], fw 
       if (!g) groups.set(key, g = { blob: b, kind, segs: new Map(), li });
       let ps = g.segs.get(seg);
       if (!ps) g.segs.set(seg, ps = []);
-      ps.push(pos);
+      ps.push(kind === 'list' ? extent(seg.bytes, pos, places.get(li)) : [pos, pos + WIN]);
     };
     if (hits.n) for (const s of segments) windows(s.bytes, false, (pos, k1, k2) => { const li = hits.get(k1, k2); if (li >= 0) hit(s.blob, s.kind, s, pos, li); });
     if (txt.n) {
@@ -599,14 +737,18 @@ export async function audit({ repo = process.cwd(), refs = null, since = [], fw 
       }
     }
     for (const g of groups.values()) {
-      // the matched runs: the union of each segment's matching windows
-      const runs = [];
+      // the matched runs: the union of each segment's matching windows (a list's with what matches about them)
+      let runs = [];
       for (const [seg, ps] of g.segs) {
-        ps.sort((a, b) => a - b);
-        for (const p of ps) {
+        ps.sort((a, b) => a[0] - b[0]);
+        for (const [p, end] of ps) {
           const r = runs.length ? runs[runs.length - 1] : null;
-          if (r && r.seg === seg && p <= r.end) r.end = Math.max(r.end, p + WIN); else runs.push({ seg, start: p, end: p + WIN });
+          if (r && r.seg === seg && p <= r.end) r.end = Math.max(r.end, end); else runs.push({ seg, start: p, end });
         }
+      }
+      if (g.kind === 'list') {
+        runs = runs.filter((r) => r.end - r.start >= LIST_RUN && r.seg.bytes.subarray(r.start, r.end).filter((b) => b !== 0).length >= LIST_NONZERO);
+        if (!runs.length) continue;
       }
       const matched = runs.reduce((n, r) => n + r.end - r.start, 0), longest = Math.max(...runs.map((r) => r.end - r.start));
       // the firmware's strings end in NUL, so a quoted string is one run no longer than the string; a longer run of
@@ -647,7 +789,7 @@ function report(r, all, explain) {
   return out.join('\n');
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+if (import.meta.url === mainUrl()) {
   let args;
   try {
     args = parseArgs({ args: process.argv.slice(2), allowPositionals: true, options: {

@@ -260,16 +260,16 @@ export async function setnamesChecked() {
   const { PORTS, FACTS } = await import('../src/fw/ports.mjs');
   const { DESCRIPTORS_E143, DEFAULTS_E143 } = await import('../src/fw/setnames.mjs');
   for (const code of ['E130', 'E133']) {
-    const n = settingNames(code), off = bodyNames(block2(code).body, null), last = n.names.length - 1, no = ['MODE_AF', 'MODE_CONTROL_PC', 'MODE_VIDEO_TYPE', 'MODE_LABEL_PLAT_END'].map((s) => thrown(() => n.id(s)));
+    const block = block2(code), n = settingNames(code, { block }), off = bodyNames(block.body, null), last = n.names.length - 1, no = ['MODE_AF', 'MODE_CONTROL_PC', 'MODE_VIDEO_TYPE', 'MODE_LABEL_PLAT_END'].map((s) => thrown(() => n.id(s)));
     ok(n.count === 1446 && n.unplaced.size === 230 && last === 2000 && n.name(1443) === 'MODE_SP_HDR_TYPE_HDR' && n.name(1444) === null && n.id('MODE_EXPOSE') === 24 && n.id('MODE_SLEEP') === 32 && n.id('MODE_INFO_NULL') === 2000,
       `${code}: ${n.count} names to ${last}, ${n.unplaced.size} refused; 1443 ${n.name(1443)}, 1444 ${n.name(1444)}`);
     ok(n.id('MODE_LANGUAGE') === 1709 && FACTS[code].text.lang_setting === 1709 && n.name(1616) === null && off.id('MODE_LANGUAGE') === 1616, `${code}: MODE_LANGUAGE ${n.id('MODE_LANGUAGE')}, the loader's ${FACTS[code].text.lang_setting}; the rule off ${off.id('MODE_LANGUAGE')}`);
     ok(no.every((e) => e instanceof SettingNameError && /is not known: the body holds no list of setting ids/.test(e.message)), `${code}: names past the evidence refused: ${no.map((e) => e?.message ?? 'taken').join(' | ')}`);
   }
   for (const code of ['E134', 'E139', 'E143', 'E144', 'E146', 'E147', 'E148']) {
-    const b = block2(code).body, tb = nameTable(b), list = readNames(b, tb), img = mainBlock(code), base = MODELS[code].image_base, at = (a) => (code === 'E143' ? a : PORTS[code][a]);
+    const block = block2(code), b = block.body, tb = nameTable(b), list = readNames(b, tb), img = mainBlock(code), base = MODELS[code].image_base, at = (a) => (code === 'E143' ? a : PORTS[code][a]);
     const r = checkedNames(b, tb, list, { allowed: descriptorLists(img, base, at(DESCRIPTORS_E143)), defaults: defaultValues(img, base, at(DEFAULTS_E143)), language: FACTS[code]?.text?.lang_setting ?? 3009 });
-    const want = settingNames(code), both = [...r.names.keys()].filter((i) => r.names[i] !== null && !want.unplaced.has(r.names[i])), wrong = both.filter((i) => want.name(i) !== r.names[i]);
+    const want = settingNames(code, { block }), both = [...r.names.keys()].filter((i) => r.names[i] !== null && !want.unplaced.has(r.names[i])), wrong = both.filter((i) => want.name(i) !== r.names[i]);
     ok(both.length > 1600 && !wrong.length, `${code}: of ${both.length} names the rule gives an id, at another than the firmware's list: ${wrong.slice(0, 5).map((i) => `${r.names[i]} ${i}`).join(', ') || 'none'}`);
   }
   return t;

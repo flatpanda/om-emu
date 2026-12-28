@@ -4,15 +4,20 @@
 //                   every body; the masks its table gives on the user's firmware are the session's part
 //   eyeplaySession  one body with an EVF (OM_EMU_MODEL), a card with two pictures taken in the session:
 //     playback      PLAY, the eye to the EVF, LEFT, RIGHT, the eye back, INFO, LV, LV, PLAY: the same playback screen on
-//                   the other display and, back on the TFT, the frame it had there. On ten bodies (FIXES_OUTPUT) PLAY on
-//                   the TFT fixes the output, and the application itself ends playback at the eye, by its message 0x9052
-//                   before its own output change: the shooting screen on the EVF, and PLAY again there, with no output
-//                   fixed. Five of them (ENDS_PLAYBACK) end playback at the eye there too, so LV is not tried on INFO's
-//                   screen. Controls: sequence-reader-2 on E143, play-rpc-refused and play-unfinished on the other bodies,
-//                   app-return-unheld on those five
+//                   the other display, as a session started on the EVF shows it, and, back on the TFT, the frame it had
+//                   there. The pictures are a window and a chart, the live view after them is grey, and each frame's
+//                   luma is the card file's (refs/jpeg.mjs): the picture is on the display after each switch. Controls
+//                   (E143, E148): the live view attached over the native module's picture, S-PLAYVIEW's picture not
+//                   drawn again. On ten bodies (FIXES_OUTPUT) PLAY on the TFT fixes the output, and the application
+//                   itself ends playback at the eye, by its message 0x9052 before its own output change: the shooting
+//                   screen on the EVF, and PLAY again there, with no output fixed. They end
+//                   playback at the eye there too, so LV is not tried on INFO's screen. Controls:
+//                   sequence-reader-2 on
+//                   E143, play-rpc-refused and play-unfinished on the other bodies, app-return-unheld on the ten, no-return-rest on those whose eye driver runs (RESTS, 4.7.72)
+//     the menu      (NATIVE) MENU in playback after the eye's switch: the live view waits there too
 //     enlarged      PLAY in the viewfinder, three times and RIGHT, LV to the monitor: the enlarged view is there with
-//                   its part, and LV again gives the picture the viewfinder had, but for the GUI's own drawing over it
-//                   (E143's native module too, X; ENDS_PLAYBACK: the shooting screen).
+//                   its part of the file, and LV again gives the picture the viewfinder had, but for the GUI's own
+//                   drawing over it (E143's native module too, X; ENDS_PLAYBACK: the shooting screen).
 //                   In it the GUI asks for the part within the connect (docs/model-survey.md finding 212). Control:
 //                   play-rpc-refused on the bodies without the native play module
 //     touch off     MODE_TOUCH_PANEL_ONOFF 0: no gestures on the TFT after the eye and LV, those of the screen again at 1.
@@ -21,8 +26,9 @@
 //                   and the GUI's recording screen and its gesture mask are those of REC with no switch. Control: a mask
 //                   that is not the screen's stops the switch
 //     a release     on the bodies with the components' own release (NATIVE): the eye at the finder in a series and in a
-//                   bulb exposure, S2 held: the components refuse the output change, the display stays, the pictures go
-//                   on, and at the end the application makes the change itself. Control: refused-unread
+//                   bulb exposure, S2 held: the components refuse the output change, the display stays, the series
+//                   goes on (more files) and the exposure too (none yet), and at the end the application makes the
+//                   change itself. Control: refused-unread
 //   eyeplayStart    the ten of FIXES_OUTPUT started on the EVF (docs/hle-gaps/4.9.md 4.9.13), with a scene: the eye is
 //                   at the finder from the start, so PLAY stays there; MENU goes to the monitor, and PLAY in the menu
 //                   to playback in the viewfinder, or on four bodies (MENU_PLAY_ENDS) to the shooting screen there.
@@ -33,12 +39,13 @@
 const J = JSON.stringify;
 export const EYEPLAY_BODIES = ['E143', 'E146', 'E147', 'E148', 'E144', 'E139', 'E134', 'E137', 'E125', 'E140', 'E130', 'E122', 'E120', 'E118'];
 const NATIVE = ['E143', 'E146', 'E147'];
-// the bodies whose application ends playback at the eye sensor's event (docs/hle-gaps/4.9.md 4.9.10), four of them only at
-// the monitor's normal position (docs/model-survey.md finding 180)
-const ENDS_PLAYBACK = ['E118', 'E120', 'E122', 'E139', 'E144'];
+// the bodies whose application ends playback at the eye sensor's event (docs/hle-gaps/4.9.md 4.9.10), those but
+// E118 only at the monitor's normal position (docs/model-survey.md finding 180); RESTS: the seven of them whose eye
+// sensor's driver runs, where the event comes before the lab's connect (docs/hle-gaps/4.7.md 4.7.72)
+const RESTS = ['E139', 'E144', 'E125', 'E130', 'E134', 'E137', 'E140'], ENDS_PLAYBACK = ['E118', 'E120', 'E122', ...RESTS];
 // the bodies whose application fixes the TFT when PLAY or MENU is pressed there, and ends that screen at the eye (X;
 // docs/hle-gaps/4.9.md 4.9.13)
-export const FIXES_OUTPUT = [...ENDS_PLAYBACK, 'E125', 'E130', 'E134', 'E137', 'E140'], TO_SHOOTING = '0x9052';
+export const FIXES_OUTPUT = ENDS_PLAYBACK, TO_SHOOTING = '0x9052';
 // the bodies whose application closes the touch driver at MENU while the touch panel is off (X, the trace of the
 // close): E134's endTouchPanel 0x50cdaf8c reaches 0x5017c0be, which clears the opened flag 0x6231c904 and writes 0 to
 // the mask 0x6231c908 (0x5017c0da, 0x5017c0f0). With the panel on, and on E139 and E144 with it off, MENU does not
@@ -77,11 +84,37 @@ export async function eyeplayUnits() {
   return { checks, bad };
 }
 
+// The differences of a frame's luma from a file's, on a grid over the middle of the display with the file's shape,
+// where a picture fitted to the display is (the GUI's drawing over it is less than half of it). mag: enlarged so many
+// times, with the file's column x in the display's middle. off: their median, not enlarged; alike: how many are none
+const GRID = Array.from({ length: 24 }, (_, i) => (i + 1) / 25), SAME = 2, PICTURE = 1;       // (PICTURE: the file PLAY shows, the last one)
+function diffs([w, h, words], file, mag, x) {
+  const pw = Math.min(w, h * file.w / file.h), d = [];
+  for (const v of GRID) for (const u of GRID) {
+    const fx = Math.floor(x + (u - 0.5) * file.w / mag), fy = Math.floor(file.h * (0.5 + (v - 0.5) / mag));
+    d.push(Math.abs((words[Math.floor(v * h) * w + Math.floor(w / 2 + (u - 0.5) * pw)] & 0xFF) - (file.luma[fy * file.w + fx] ?? 999)));
+  }
+  return d;
+}
+const off = (frame, file) => { const d = diffs(frame, file, 1, file.w / 2).sort((a, b) => a - b); return d[d.length >> 1]; };
+const alike = (frame, file, mag, x) => diffs(frame, file, mag, x).filter((d) => d <= SAME).length;
+// the file a frame shows, by its number from 0, or null
+const shown = (frame, files) => { const k = files.findIndex((f) => off(frame, f) <= SAME); return k < 0 ? null : k; };
+// the column of the file in the middle of a frame that shows a part of it mag times enlarged, or null: from the file's
+// middle to PERIOD on, where the chart repeats (X, 152 of 1600; RIGHT once moves the part by 32)
+const PERIOD = 140;
+function middle(frame, file, mag) {
+  let best = [0, null];
+  for (let x = file.w / 2 - 8; x <= file.w / 2 + PERIOD; x += 2) { const n = alike(frame, file, mag, x); if (n > best[0]) best = [n, x]; }
+  return best[0] > GRID.length ** 2 / 2 ? best[1] : null;
+}
+
 async function open(more = {}) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { SdCard } = await import('../src/lab/sdcard.mjs');
+  const { openVolume } = await import('../refs/volume.mjs'), { decodeJpeg } = await import('../refs/jpeg.mjs');
   const card = new SdCard();
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, ...more },
     { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, card: { open: () => card, save() {} } });
@@ -91,17 +124,50 @@ async function open(more = {}) {
   const press = (id) => { pl.run_input({ type: 'key', id, action: 'down' }); idle(100); pl.run_input({ type: 'key', id, action: 'up' }); idle(700); };
   const eye = (value) => { const r = pl.run_input({ type: 'switch', id: 'eye', value }); idle(700); return r.switch; };
   const lv = () => { const r = pl.run_input({ type: 'key', id: 'lv', action: 'down' }); idle(700); return r.switch; };
-  const look = () => { const f = s.frame('boundary'); return { device: s.device, size: [f[0], f[1]], state: lab.state(), panel: lab.panels.at(-1)?.[1], sha: createHash('sha256').update(Uint32Array.from(f[2])).digest('hex').slice(0, 16) }; };
+  const files = [];                                // photos()'s, their luma as the independent reader has it
+  // (words: the frame itself, left out of what a failure prints)
+  const look = () => { const f = s.frame('boundary'), sha = createHash('sha256').update(Uint32Array.from(f[2])).digest('hex').slice(0, 16); return Object.defineProperty({ pic: shown(f, files), device: s.device, size: [f[0], f[1]], state: lab.state(), panel: lab.panels.at(-1)?.[1], sha }, 'words', { value: f[2] }); };
   // a screen's frames over 2 s: the detail screen's alternate (E143's two, with no switch)
   const phases = () => { const all = new Set(); for (let i = 0; i < 20; i++) { idle(100); all.add(look().sha); } return [...all].sort().join(' '); };
-  // past the clock prompt, and two pictures on the card
-  const photos = () => { idle(1000); for (const k of ['s1', 's2', 's2']) press(k); idle(700); };
-  return { pl, s, lab, idle, press, eye, lv, look, phases, photos };
+  // past the clock prompt, and two pictures on the card; then the scene is another than theirs, so that a live view
+  // left on the display is not taken for a picture
+  const photos = () => {
+    const scene = (preset) => pl.run_input({ type: 'scene', change: { liveview: true, preset } });
+    scene('window'); idle(1000); press('s1'); press('s2');
+    scene('chart'); idle(300); press('s2');
+    scene('grey'); idle(700);
+    const v = openVolume((lba, n) => card.read(lba, n));
+    for (const { path } of s.storage.files) {
+      const e = v.find(path.slice(3).replaceAll('\\', '/')), d = decodeJpeg(v.data(e).subarray(0, e.size));
+      files.push({ w: d.width, h: d.height, luma: d.components[0].samples });
+    }
+  };
+  return { pl, s, lab, idle, press, eye, lv, look, phases, photos, files };
 }
 const close = (o) => { try { o.pl.close_session(); } catch { /* closed */ } };
 const message = (f) => { try { f(); return null; } catch (e) { return `${e.constructor.name}: ${e.message}`.slice(0, 400); } };
 
+// whether frame b is a with the OSD's greys brighter and nothing else: what differs is under 2% of the frame, grey, and
+// each grey of a became one brighter grey (X: 1.0% on E143 and E146, 0x3b, 0x76 and 0xb1 as 0x43, 0x86 and 0xc8)
+function brighter(a, b) {
+  const to = new Map();
+  let n = 0;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] === b[i]) continue;
+    n += 1;
+    if (!to.has(a[i])) to.set(a[i], b[i]);
+    if (to.get(a[i]) !== b[i] || a[i] >>> 8 !== 0x8080 || b[i] >>> 8 !== 0x8080 || b[i] <= a[i]) return false;
+  }
+  return a.length === b.length && n < 0.02 * a.length;
+}
 async function playback(ok, MODEL, panels) {
+  // the picture's playback on a session started on the EVF. With E143's, E146's and E147's own playback the application
+  // dims the EVF's OSD where it opens the screen there (white 177, level 89) and not at the switch (200, level 101; X):
+  // there the frames are compared but for that (brighter)
+  const e = await open({ device: 'evf' });
+  let there = null;
+  const start = message(() => { e.photos(); e.press('play'); there = Object.assign(e.look(), { colours: new Set(e.s.frame('boundary')[2]).size }); });
+  close(e);
   const o = await open(), at = [], blink = [], ends = ENDS_PLAYBACK.includes(MODEL), fixes = FIXES_OUTPUT.includes(MODEL);
   let states = [], followed = 0;
   const err = message(() => {
@@ -126,17 +192,46 @@ async function playback(ok, MODEL, panels) {
     }
     step('out', () => o.press('play'));
   });
-  const s = Object.fromEntries(at), same = (a, b) => a && b && a.state === b.state && a.panel === b.panel;
+  const s = Object.fromEntries(at), same = (a, b) => a && b && a.state === b.state && a.panel === b.panel, asThere = (a, b) => (NATIVE.includes(MODEL) ? brighter(a.words, b.words) : a.sha === b.sha);
   const dev = (l, d) => l?.device === d && J(l.size) === J(panels[d]);
   const evf = fixes ? s['evf play'] : s.evf, all = err ?? J(at);
-  ok(err === null && dev(s.play, 'tft') && !same(s.play, s.shooting), `${MODEL}: PLAY on the TFT leaves the shooting screen: ${all}`);
+  ok(err === null && dev(s.play, 'tft') && !same(s.play, s.shooting) && s.play.pic === PICTURE && s.shooting.pic === null, `${MODEL}: PLAY on the TFT leaves the shooting screen: ${all}`);
   if (fixes) ok(dev(s.evf, 'evf') && s.evf.state === 0x0108 && s.evf.panel === 10 && states[0] === TO_SHOOTING && followed === 1, `${MODEL}: the application ends playback at the eye, the shooting screen on the EVF: ${states} ${followed} ${all}`);
-  ok(dev(evf, 'evf') && same(evf, s.play) && evf.sha !== s.play.sha, `${MODEL}: the same playback screen on the EVF: ${all}`);
-  ok(dev(s['evf left'], 'evf') && same(s['evf left'], s.play) && s['evf left'].sha !== evf?.sha && s['evf right']?.sha === evf?.sha, `${MODEL}: LEFT shows the other picture there and RIGHT the first again: ${all}`);
+  ok(dev(there, 'evf') && same(there, s.play) && there.colours > 2 && there.pic === PICTURE, `${MODEL}: playback on a start on the EVF, with its picture: ${start ?? J(there)}`);
+  ok(dev(evf, 'evf') && same(evf, s.play) && evf.pic === PICTURE && there && asThere(there, evf), `${MODEL}: the same playback screen on the EVF, with its picture, its frame that of a start there (${there?.sha}): ${all}`);
+  ok(dev(s['evf left'], 'evf') && same(s['evf left'], s.play) && s['evf left'].pic === 0 && s['evf right']?.sha === evf?.sha, `${MODEL}: LEFT shows the other picture there and RIGHT the first again: ${all}`);
   ok(dev(s.tft, 'tft') && same(s.tft, s.play) && s.tft.sha === s.play?.sha, `${MODEL}: back on the TFT, playback with the frame it had: ${all}`);
   ok(s.info !== undefined && s.info.sha !== s.tft?.sha && blink[0] === blink[1] && (ends || (dev(s['info lv'], 'evf') && same(s['info lv'], s.info) && dev(s['info lv lv'], 'tft') && same(s['info lv lv'], s.info))),
     `${MODEL}: INFO's screen, over LV to the EVF and back, its frames the same: ${J(blink)} ${all}`);
-  ok(s.out !== undefined && dev(s.out, 'tft') && same(s.out, s.shooting), `${MODEL}: PLAY ends on the shooting screen: ${all}`);
+  ok(s.out !== undefined && dev(s.out, 'tft') && same(s.out, s.shooting) && s.out.pic === null, `${MODEL}: PLAY ends on the shooting screen: ${all}`);
+  close(o);
+}
+// The controls of the picture's check: the switch without what keeps the picture on the display
+const PICTURE_CONTROLS = { E143: ["the live view attached over the native module's picture", (s) => { s.img1_taken = () => false; }],
+  E148: ["S-PLAYVIEW's picture not drawn again", (s) => { s.playview_again = s.playview_kept = () => {}; }] };
+async function pictureControl(ok, MODEL) {
+  const [what, broken] = PICTURE_CONTROLS[MODEL], o = await open();
+  let l = null;
+  const err = message(() => { o.photos(); o.press('play'); broken(o.s); o.eye(1); l = o.look(); });
+  ok(err === null && l.device === 'evf' && l.pic === null, `${MODEL}, (control) ${what}: no picture on the EVF: ${err ?? J(l)}`);
+  close(o);
+}
+// MENU in playback after the eye's switch, on the bodies with the native play module: the live view put off by the
+// picture is not attached in the menu, whose through image is stopped (as with no switch), playback has its picture
+// again, and the shooting screen the live view
+async function menuAfter(ok, MODEL) {
+  const o = await open(), at = [];
+  const err = message(() => {
+    o.photos(); o.press('play'); o.eye(1);
+    const attach = o.s.scene_attach.bind(o.s);
+    let n = 0;
+    o.s.scene_attach = () => { n += 1; return attach(); };
+    const step = (name, k) => { o.press(k); at.push([name, { ...o.look(), attached: n, lv: o.s.lv?.device, waits: o.s.lv_waits, covered: o.s.scene_covered() }]); };
+    step('menu', 'menu'); step('play', 'play'); step('menu again', 'menu'); step('out', 'menu');
+  });
+  const s = Object.fromEntries(at), all = err ?? J(at), menu = (l) => l?.attached === 0 && l.waits && l.pic === null;
+  ok(err === null && menu(s.menu) && menu(s['menu again']) && s.play.attached === 0 && s.play.pic === PICTURE && s.play.device === 'evf', `${MODEL}: MENU after the switch in playback: no live view there, and PLAY shows the picture: ${all}`);
+  ok(s.out?.state === 0x0108 && s.out.attached > 0 && s.out.lv === 'evf' && !s.out.waits && s.out.covered === null, `${MODEL}: and the shooting screen after the menu has the live view: ${all}`);
   close(o);
 }
 const OVERLAY = 0.03;                           // (X: 0 to 2.05% of the frame)
@@ -155,15 +250,19 @@ async function enlarged(ok, MODEL, panels, mutant = null) {
   close(o);
   if (mutant) { ok(/RPC request\(s\) during the/.test(err ?? ''), `${MODEL}, the mutant ${mutant}: the switch in the enlarged view stops: ${err}`); return; }
   const differ = (a, b) => (frames[a] && frames[b] ? frames[a].reduce((n, v, k) => n + (v !== frames[b][k]), 0) / frames[a].length : 1);
-  const s = Object.fromEntries(at), all = err ?? J(at), dev = (l, d) => l?.device === d && J(l.size) === J(panels[d]), same = (a, b) => a && b && a.state === b.state && a.zoom === b.zoom;
-  ok(err === null && dev(s.right, 'evf') && s.three.state !== s.play.state && s.right.sha !== s.three.sha && (native || s.right.zoom === J({ mag: 3, pos: [1, 0] })), `${MODEL}: three times and RIGHT in the viewfinder: ${all}`);
-  ok(dev(s.tft, 'tft') && same(s.tft, s.right), `${MODEL}: the same enlarged view on the monitor: ${all}`);
+  const s = Object.fromEntries(at), dev = (l, d) => l?.device === d && J(l.size) === J(panels[d]), same = (a, b) => a && b && a.state === b.state && a.zoom === b.zoom;
+  // the part of the file each display shows, by the column in its middle
+  const column = (name) => (frames[name] && o.files[PICTURE] ? middle([...s[name].size, frames[name]], o.files[PICTURE], 3) : null), cols = { three: column('three'), right: column('right'), tft: column('tft') };
+  const all = err ?? J([cols, at]);
+  ok(err === null && dev(s.right, 'evf') && s.three.state !== s.play.state && cols.three !== null && cols.right > cols.three + 8 && (native || s.right.zoom === J({ mag: 3, pos: [1, 0] })), `${MODEL}: three times and RIGHT in the viewfinder: ${all}`);
+  ok(dev(s.tft, 'tft') && same(s.tft, s.right) && cols.tft !== null && Math.abs(cols.tft - cols.right) <= 4, `${MODEL}: the same enlarged view on the monitor, with its part of the picture: ${all}`);
   ok(dev(s.evf, 'evf') && (ENDS_PLAYBACK.includes(MODEL) ? s.evf.state === 0x0108 : same(s.evf, s.right) && differ('right', 'evf') < OVERLAY && s.evf.sha !== s.three.sha), `${MODEL}: and in the viewfinder again, ${differ('right', 'evf')} of its pixels others: ${all}`);
 }
 // E146 and E147 do not reach the reader at this switch (X), so the control has nothing to change there
 const PLAY_CONTROLS = (m) => (m === 'E143' ? [['sequence-reader-2', /module 9 read from/]] : NATIVE.includes(m) ? []
-  : ENDS_PLAYBACK.includes(m) ? [['app-return-unheld', /re-entry landed on GUI state 0x0108 panel 10, not the screen the switch left \(0x0608 panel 33\)/]]
-    : [['play-rpc-refused', /RPC/], ['play-unfinished', /re-entry landed on GUI state 0x0106 /]]);
+  : [...(ENDS_PLAYBACK.includes(m) ? [['app-return-unheld', /re-entry landed on GUI state 0x0108 panel 10, not the screen the switch left \(0x0608 panel 33\)/]] : []),
+    ...(RESTS.includes(m) ? [['no-return-rest', /re-entry landed on GUI state 0x0104 panel 0, not the screen the switch left \(0x0608 panel 33\)/]] : []),
+    ...(['E139', 'E144', 'E118', 'E120', 'E122'].includes(m) ? [] : [['play-rpc-refused', /RPC/], ['play-unfinished', /re-entry landed on GUI state 0x0106 /]])]);
 
 // REC at P is High Res Shot on E143 and E146 (their MODE_CUSTOM_SW_2's default): there the dial goes to Movie first
 const AT_MOVIE = ['E143', 'E146'];
@@ -264,13 +363,14 @@ async function releases(ok, MODEL, panels) {
     o.idle(1000); o.press('s1');
     if (what === 'bulb') { o.pl.run_input({ type: 'switch', id: 'mode_dial', value: o.s.status().mode_dial_positions.findIndex((p) => p.name === 'B') }); o.idle(1500); } else drive(o, SERIES_DRIVE);
     hold('s1', 'down', 500); hold('s2', 'down', 500);
+    at.push(['before', { files: o.s.storage.files.length }]);       // (no frame: it would take lab time)
     o.eye(1); step('held');
     hold('s2', 'up', 0); hold('s1', 'up', 4000); step('done');
     o.eye(0); step('away'); o.eye(1); step('again');
   });
   for (const what of ['series', 'bulb']) {
     const o = await open(), at = [], err = run(o, what, at), s = Object.fromEntries(at), on = (l, d, asked = d) => l?.device === d && l.asked === asked && J(l.size) === J(panels[d]);
-    ok(err === null && on(s.held, 'tft', 'evf') && on(s.done, 'evf') && s.done.files > (what === 'series' ? 2 : 0) && on(s.away, 'tft') && on(s.again, 'evf'), `${MODEL}: the eye at the finder in a ${what}: the display changes at its end: ${err ?? J(at)}`);
+    ok(err === null && on(s.held, 'tft', 'evf') && on(s.done, 'evf') && (what === 'series' ? s.held.files > s.before.files && s.done.files >= s.held.files : s.held.files === 0 && s.done.files === 1) && on(s.away, 'tft') && on(s.again, 'evf'), `${MODEL}: the eye at the finder in a ${what}: it goes on, and the display changes at its end: ${err ?? J(at)}`);
     close(o);
   }
   const c = await open({ x_mutant: 'refused-unread' }), m = run(c, 'bulb', []);
@@ -292,6 +392,8 @@ export async function eyeplaySession() {
     ok(stop.test(m ?? ''), `${MODEL}, the mutant ${mutant}: the switch in playback stops: ${m}`);
     close(o);
   }
+  if (PICTURE_CONTROLS[MODEL]) await pictureControl(ok, MODEL);
+  if (NATIVE.includes(MODEL)) await menuAfter(ok, MODEL);
   await enlarged(ok, MODEL, MODEL_INFO.panels);
   if (!NATIVE.includes(MODEL)) await enlarged(ok, MODEL, MODEL_INFO.panels, 'play-rpc-refused');
   await touchOff(ok, MODEL);
@@ -306,13 +408,12 @@ export async function eyeplayStart() {
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   const { A, MODEL } = await import('../src/fw/model.mjs');
   if (!FIXES_OUTPUT.includes(MODEL)) return { checks, bad };
-  const EYE = A(0xA32C1F44), SHOOTING = 0x0108, SINGLE = 0x0608, MENU = 0x1102, COLOURS = 100;
+  const EYE = A(0xA32C1F44), SHOOTING = 0x0108, SINGLE = 0x0608, MENU = 0x1102;
   const run = async (more = {}) => {
     const o = await open({ device: 'evf', ...more }), at = {}, eye = o.lab.sim.read(EYE, 1)[0], answers = o.s.camapp.outdisp_answers;
     const err = message(() => {
-      o.pl.run_input({ type: 'scene', change: { liveview: true, preset: 'chart' } });
-      // the screen, the display, and whether a picture is on it: the GUI alone has a few colours
-      const step = (name) => { const f = o.s.frame('boundary'); at[name] = [o.lab.state(), o.s.device, new Set(f[2]).size > COLOURS]; };
+      // the screen, the display, and whether the last picture is on it
+      const step = (name) => { const l = o.look(); at[name] = [l.state, l.device, l.pic === PICTURE]; };
       const key = (k, name) => { o.press(k); step(name); };
       o.photos(); step('start');
       key('play', 'play'); key('play', 'out');

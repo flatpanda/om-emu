@@ -59,7 +59,7 @@ let r = summary('boot to the prompt', m.boot(opts.boot));
 if (r.reason !== 'until') ok = false;
 else {
   r = m.run({ seconds: opts.settle });
-  if (r.reason === 'stop') ok = false;
+  if (r.reason === 'stop') { summary('settle', r); ok = false; }
   for (const line of ok ? opts.line : []) {
     r = summary(`"${line}"`, m.command(line, opts.wait));
     if (r.reason !== 'until') { ok = false; break; }

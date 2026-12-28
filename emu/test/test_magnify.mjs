@@ -2,8 +2,8 @@
 // P1.3a (H-ADINIT on E146, AD_MAX_CHANNELS = 10; on E147 since docs/hle-gaps/4.7.md 4.7.25), and
 // play.mjs host environment helper (envVar / usbIdle).
 //   node emu/test/test_magnify.mjs --units
-import { AEL_CODE, AD_BODIES, AD_MAX_CHANNELS, BY_ID, CONTROLS, envVar, usbIdle } from '../src/lab/play.mjs';
-import { CONTROL_ROWS, controlsDoc } from '../src/lab/playui.mjs';
+import { AEL_CODE, AD_BODIES, AD_MAX_CHANNELS, BY_ID, CONTROLS, Tables, envVar, usbIdle } from '../src/lab/play.mjs';
+import { CONTROL_ROWS, GUI_MESSAGES, RELEASE_OF, SHIFTED_FROM, controlsDoc } from '../src/lab/playui.mjs';
 import { FACTS } from '../src/fw/ports.mjs';
 import { MODEL, MODEL_INFO } from '../src/fw/model.mjs';
 
@@ -59,8 +59,9 @@ export function magnifyUnits() {
 
     // Simulate E147's D-verified UI_IN entry: group 1 byte 0 bit 3, code 0x120b, type 2, polarity 0, EV_PRESS_CUSTOM6_KEY
     const fakeTables = {
-      ev: new Map(),
+      ev: new Map(), index_msg: new Map(),
       ev_name: (code) => (code === 0x0200120B ? 'EV_PRESS_CUSTOM6_KEY' : code === 0x0201120B ? 'EV_RELEASE_CUSTOM6_KEY' : null),
+      index_for: (e143) => e143,
       index_name: () => null,
     };
     const doc = controlsDoc(fakeTables, { ael: { uiin: [1, 0, 3, 0x120B, 2, 0], status: 'wired', reason: null } });
@@ -69,6 +70,17 @@ export function magnifyUnits() {
       aelDoc?.uiin?.group === 1 && aelDoc?.uiin?.byte === 0 && aelDoc?.uiin?.bit === 3 &&
       aelDoc?.ev?.[0] === 'EV_PRESS_CUSTOM6_KEY' && aelDoc?.ev?.[1] === 'EV_RELEASE_CUSTOM6_KEY',
       `controlsDoc wires E147 ael live row: ${JSON.stringify(aelDoc)}`);
+
+    // the rows' sendEvent indices are the running body's, found by E143's message (Tables.index_for): a map whose
+    // messages sit two lower, one that repeats a message (E143's 305 is 10's), and one without the message
+    const index_msg = new Map([[10, 0x9005], [205, 0x9056], [207, 0x9308], [305, 0x9409]]);
+    const shifted = { ...fakeTables, index_msg, index_for: Tables.prototype.index_for.bind({ index_msg, msg: new Map(), has_message: Tables.prototype.has_message }), index_name: (i) => (i === null ? null : index_msg.get(i)) };
+    const at = Object.fromEntries(controlsDoc(shifted).map((r) => [r.id, [r.gui, r.gui_names]]));
+    ok(JSON.stringify(at.monitor) === '[[205,null,null],[36950,null,null]]', `the monitor's index by its message: ${JSON.stringify(at.monitor)}`);
+    ok(JSON.stringify(at.js_up) === '[[null,null,10],[null,null,36869]]', `js_up: the release at 10, a message the map lacks null: ${JSON.stringify(at.js_up)}`);
+    index_msg.set(305, 0x9005);
+    ok(shifted.index_for(305, 0x9005) === 305, 'an index that has the message stays, though a lower one has it too');
+    ok(CONTROL_ROWS.every((r) => r.gui.every((i) => i === null || i < SHIFTED_FROM || i in RELEASE_OF || GUI_MESSAGES.has(i))), 'every index of the rows that can shift has its message');
   }
 
   // 3. H-ADINIT channel limit and AD_BODIES (E146's table E143's; E147's UI_IN channels 12..15 read, 4.7.25)

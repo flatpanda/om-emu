@@ -120,10 +120,13 @@ export function indexInfo({ rows, cols }, cells, stride) {
 
 // The calendar over the pictures' dates ([year, month, day] or null, in the list's order), opened at an image (X, E143's
 // native module with pictures of six days in four months): a month's page starts with the Sunday on or before its first
-// day; only the months that hold a picture come, in turn and round. The cursor is the month's day by its cell
+// day; only the months that hold a picture come, in turn and round. The cursor is the month's day by its cell. A date
+// that is no day (a directory entry with the date 0, which FAT allows, or 31 February) counts as none: such a picture is
+// on no page (I; what the module does with one is ?)
+export const realDay = (t) => !!t && t[1] >= 1 && t[1] <= 12 && t[2] >= 1 && t[2] <= new Date(Date.UTC(t[0], t[1], 0)).getUTCDate();
 export class CalendarPage {
-  constructor(dates, image) {
-    this.dates = dates;
+  constructor(given, image) {
+    const dates = this.dates = given.map((t) => (realDay(t) ? t : null));
     this.months = [...new Set(dates.filter(Boolean).map(([y, m]) => 12 * y + m - 1))].sort((a, b) => a - b);
     if (!this.months.length) throw new RangeError('the play module\'s calendar: no picture has a date');
     const at = dates[image] ?? dates.findLast(Boolean);

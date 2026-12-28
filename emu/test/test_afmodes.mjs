@@ -14,6 +14,7 @@
 // Run alone: node emu/test/test_afmodes.mjs [units|session] (OM_EMU_MODEL for another body; exit 1 on a failure).
 import { fileURLToPath } from 'node:url';
 import { starNand } from '../src/lab/storage.mjs';
+import { partNamed } from './testrun.mjs';
 
 const MODE_FOCUS = 'MODE_FOCUS', C_AF = 1, STARRY_SKY = 11, AREA = 131072, CONTINUOUS = 0x1200, FOLLOW = 0x1202;
 const PANEL = ['ok', 'wait:300', 'down'], LEAVE = ['wait:500', 'ok', 'wait:500'];
@@ -99,8 +100,8 @@ export async function afModesSession() {
     }
     // the control: the following replied to at once, without its end
     p.opts.mutant = 'caf-noend';
-    const c = run(['s1:down', 'wait:500']), d = run(['s2:down', 'wait:1500']);
-    ok(one(c) && !c.runs && d.pictures === 0, `the mutant caf-noend: ${text(c)}, then S2 ${text(d)}, not none`);
+    const c = run(['s1:down', 'wait:500']), d = run(SHOT);
+    ok(one(c) && !c.runs && d.error === null && d.pictures === 0, `the mutant caf-noend: ${text(c)}, then S2 ${text(d)}, not none`);
     x.s.close();
     x = await open((q) => { q.storage.star_nand = null; });
     const stop = x.steps([...PANEL, 'main_dial:-1', 'wait:1000']);
@@ -112,6 +113,7 @@ export async function afModesSession() {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   process.env.OM_EMU_CARD ??= 'off';
   const parts = { units: ['the starry sky AF\'s NAND area by rule', starUnits], session: ['the starry sky AF and C-AF', afModesSession] };
+  partNamed(process.argv[2], Object.keys(parts));
   let failed = 0;
   for (const [k, [name, run]] of Object.entries(parts)) {
     if (process.argv[2] && process.argv[2] !== k) continue;

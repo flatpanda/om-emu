@@ -12,7 +12,8 @@
 //   composeBench         (--bench) the CPU time of one plane, the old form and imgRows in turn
 //   menuSession          bin/play.mjs with a moving scene: in the menu and in playback no frame is published while
 //                        nothing draws, the live view's frames go on after playback, and --replay of the log ends on
-//                        the same frame
+//                        the same frame; a card of the caller's for the second slot (OM_EMU_CARD2) does not reach
+//                        the servers: the one exported here is damaged, which they would refuse to start with
 //   node emu/test/test_composefast.mjs [--pure | --bench]
 import fs from 'node:fs';
 import path from 'node:path';
@@ -178,6 +179,9 @@ export async function menuSession() {
   fs.mkdirSync(out, { recursive: true });
   process.env.OM_CHECK_OUT = out;
   const { withPlay } = await import('../checks/lib/playhttp.mjs');
+  const callers = path.join(out, 'callers.omsd'), was = process.env.OM_EMU_CARD2;
+  fs.writeFileSync(callers, 'not a card');
+  process.env.OM_EMU_CARD2 = callers;
   let last = null, dir = null;
   try {
     await withPlay('menu', ['--idle', 'off', '--debug-api'], async (pl) => {
@@ -209,6 +213,7 @@ export async function menuSession() {
       ok(Buffer.compare(Buffer.from(f), Buffer.from(last)) === 0, 'the replay ends on another frame');
     });
   } catch (e) { bad.push(`session: ${e.message.slice(0, 600)}`); }
+  if (was === undefined) delete process.env.OM_EMU_CARD2; else process.env.OM_EMU_CARD2 = was;
   fs.rmSync(out, { recursive: true, force: true });
   return { checks, bad };
 }

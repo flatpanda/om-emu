@@ -10,8 +10,9 @@
 //   evfFieldsSession  (the process's model: E143, E146, E147) two play sessions with the same steps, the setting at
 //                     Normal and at High: on the EVF the shooting screen, the live view, the menu, the shot, playback
 //                     and its histogram view, each compared word for word by picture plane and OSD plane; the live
-//                     view's own fps mark, and E147's histogram counted a row lower, are the differences. Then the setting changed there and back: the
-//                     progressive and the two-field scan show the pictures of the session that opened in each
+//                     view's own fps mark, and E147's histogram counted a row lower, are the differences. Then the
+//                     setting changed there and back: the progressive and the two-field scan show the pictures of the
+//                     session that opened in each
 //   node emu/test/test_evffields.mjs [--units] [--session]       (OM_EMU_MODEL=E146, E147)
 import { reference, PLANES } from '../refs/display.mjs';
 import { vscTables } from '../src/dev/vscregs.mjs';
@@ -109,6 +110,13 @@ export async function evfFieldsUnits() {
     const what = scan ? 'two fields' : 'progressive', c = fresh({ two: scan, regs: scan ? left : { ...left, HIBC: 0xF, OSD1AREA3: OY + 5 } }).compose();
     ok(c.status === 0 && !c.errs.length && same(c.words, pc.words) && (c.assumed & FIELDS_BIT) && c.counted === 1, `${what} with a change's registers: ${c.status}, ${JSON.stringify(c.errs)}, ASSUMED ${h(c.assumed)}`);
   }
+  // the empty highlight window a change leaves on E146, by its turn (0x501e8dc7.., 0x501e9070.., X)
+  for (const [two, y2, y3] of [[true, 0x14, 0x14], [false, 0xFFFF, 0x14], [true, 0x8014, 0x8014]]) {
+    const c = fresh({ two, regs: { ...left, HIBC: two ? 0x1F : 0xF, HIAREA2: y2 << 16, HIAREA3: y3 } }).compose();
+    ok(c.status === 0 && !c.errs.length && same(c.words, pc.words) && c.counted === 1, `an empty highlight window at y ${h(y2)}, ${h(y3)}: ${c.status}, ${JSON.stringify(c.errs)}`);
+  }
+  refused('an empty highlight window without the opt-in', 'FEATURE_UNOBSERVED', 'HIAREA2', { two: false, fieldsOn: false, regs: { HIAREA2: 0x140000 } });
+  refused('a highlight window left with a width', 'FEATURE_UNOBSERVED', 'HIAREA1', { regs: { HIAREA1: 48 << 16 | 8 } });
   refused('a change\'s registers without the opt-in', 'FEATURE_UNOBSERVED', 'CTRL2', { two: false, fieldsOn: false, regs: left });
   refused('VLFRM at another value', 'FEATURE_UNOBSERVED', 'VLFRM', { regs: { VLFRM: 0x111 } });
   refused('a highlight window left with an area', 'FEATURE_UNOBSERVED', 'HIAREA2', { regs: { HIAREA2: OY << 16 | 8 } });
@@ -148,7 +156,7 @@ async function pictures(value, steps, change) {
     const shot = (what) => {
       let error = null;
       try { s.frame(); } catch (e) { error = e.message.slice(0, 300); }
-      out.set(what, { error, img: view(0x07), osd: view(0x38), fields: !(m[sync1] & 1 << 24), used: pl.stand_ins_in_use().includes('A-EVFFIELDS-1') });
+      out.set(what, { error, img: view(0x07), osd: view(0x38), fields: !(m[sync1] & 1 << 24), state: lab.state_names.get(lab.state()), bins: lab.sim.m.devices.vsc.histMeasured(), hist: m[0x478 / 4], start: m[0x424 / 4] >>> 16, used: pl.stand_ins_in_use().includes('A-EVFFIELDS-1') });
     };
     const does = { idle, key, send };
     set(value);
@@ -179,12 +187,21 @@ export async function evfFieldsSession() {
       // the firmware's mark of the setting ("fps" and an arrow): a small icon, only over the live view
       const mark = /live|closed|shooting/.test(what);
       // E147's histogram view counts from row 65 of the window, and the two-field set-up rounds an odd row up (33 lines
-      // of a field, 0x501e139e..0x501e13b2, X), so its bins are of the picture one row lower: a few pixels of the graph
+      // of a field, 0x501e139e..0x501e13b2, X), so its bins are of the picture one row lower: at most a few pixels of the
+      // graph, and none where the two rows are alike (the chart)
       const graph = MODEL === 'E147' && what === 'its next view' && n < 200 && bw <= 128 && bh <= 80;
       ok(a.error === null && b.error === null && !a.fields && b.fields && !a.used && b.used, `${what}: Normal ${a.error ?? 'composes'}, High ${b.error ?? 'composes'}, two fields ${a.fields} ${b.fields}, A-EVFFIELDS-1 ${a.used} ${b.used}`);
       ok(a.img.words.length > 700000 && off(a.img.words, b.img.words) === 0, `${what}: the picture planes, ${off(a.img.words, b.img.words)} pixels off`);
       ok(mark ? bw < 120 && bh < 80 : graph || n === 0, `${what}: the OSD planes, ${n} pixels off in ${bw}x${bh}`);
     }
+    // INFO went to the view with the histogram, whose bins the unit counted in either scan
+    for (const [scan, x] of [['Normal', normal], ['High', high]]) {
+      const p = x.get('playback'), d = x.get('its next view'), n = off(p.osd.words, d.osd.words);
+      ok(p.state === 'SS_PLAY_SINGLE/ID_ST_DISP_SIMPLE' && d.state === 'SS_PLAY_SINGLE/ID_ST_DISP_DETAIL' && n > 0 && d.bins > p.bins, `${scan}: INFO: ${p.state} to ${d.state}, ${n} pixels of the OSD planes, ${d.bins - p.bins} runs of the histogram unit`);
+    }
+    // its area's first row and height in the window, a field's lines counted twice
+    const area = ({ hist, start, fields }) => [(hist >>> 16) - start, hist & 0xFFFF].map((v) => (fields ? 2 * v : v)), [ra, rb] = [normal, high].map((x) => area(x.get('its next view')));
+    ok(ra[1] > 0 && rb[0] - ra[0] === (MODEL === 'E147' ? 1 : 0) && (MODEL !== 'E147' || ra[0] === 65) && rb[1] === ra[1], `the histogram's rows in the two scans, first and height: ${ra} and ${rb}`);
     const last = 'the shooting screen', [n1, n2, h1, h2] = [normal.get('the other scan'), normal.get('back'), high.get('the other scan'), high.get('back')];
     ok([n1, n2, h1, h2].every((x) => x.error === null) && n1.fields && !n2.fields && !h1.fields && h2.fields, `the setting changed: ${[n1, n2, h1, h2].map((x) => x.error ?? x.fields)}`);
     ok([n1, n2, h1, h2].every((x) => off(x.img.words, normal.get(last).img.words) === 0), `the picture through the changes: ${[n1, n2, h1, h2].map((x) => off(x.img.words, normal.get(last).img.words))} pixels off`);
@@ -195,6 +212,7 @@ export async function evfFieldsSession() {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
+  (await import('./testrun.mjs')).partNamed(process.argv.slice(2), ['--units', '--session']);
   const only = process.argv.slice(2), runs = [['--units', 'the EVF\'s two-field scan', evfFieldsUnits], ['--session', 'EVF Frame Rate High in play', evfFieldsSession]];
   let bad = 0;
   for (const [flag, what, run] of runs) {

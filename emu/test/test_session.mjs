@@ -33,8 +33,9 @@
 //                   ART (the getter's 899, the record's carried), no poke; control: the same file with a run in the
 //                   0xFF tail past section 10's loaded end, reported by the start line and the summary's audit
 //                   (unloaded), read as S-STALERAM's fill, a write reported as a poke, a failed expect exiting 1;
-//                   'wait:2000' and 'wait:1500 wait:500' end at the same lab time, GUI and frame, past the power-on
-//                   screen (control: one WAIT input per wait, they did not)
+//                   'wait:2000' and 'wait:1500 wait:500' end on the same GUI and frame, past the power-on screen, each
+//                   wait within one slice and the last input's rests of its lab time (control: one WAIT input per
+//                   wait, they did not)
 //   node emu/test/test_session.mjs [--units] [--session]       (OM_EMU_MODEL=E147 for the OM-3)
 import fs from 'node:fs';
 import path from 'node:path';
@@ -193,6 +194,8 @@ export function sessionUnits() {
     ['usb:plug', 'usb:plug', 'cable'], ['usb:unplug', 'usb:unplug', 'cable'], ['hdmi:plug', 'hdmi:plug', 'cable'], ['hdmi:plug:SINK', 'hdmi:plug:720p60', 'cable'], ['hdmi:unplug', 'hdmi:unplug', 'cable'],
     ['usb:eject', 'usb:eject', 'usbhost'], ['usb:put:DOS/PATH=LOCAL', 'usb:put:OMKIT/A.BIN=a.bin', 'usbhost'], ['usb:mkdir:DOS/PATH', 'usb:mkdir:OMKIT', 'usbhost'],
     ['usb:rm:DOS/PATH', 'usb:rm:A.TXT', 'usbhost'], ['usb:rmtree:DOS/PATH', 'usb:rmtree:OMKIT', 'usbhost'],
+    ['wifi:join[:IP]', 'wifi:join', 'wifi'], ['wifi:join[:IP]', 'wifi:join:192.168.0.12', 'wifi'], ['wifi:leave', 'wifi:leave', 'wifi'], ['wifi:get:/NAME.cgi?QUERY', 'wifi:get:/get_caminfo.cgi', 'wifi'],
+    ['wifi:post:/NAME.cgi?QUERY=FILE', 'wifi:post:/set_camprop.cgi?com=set&propname=expcomp=a.xml', 'wifi'], ['wifi:frame:FILE.jpg', 'wifi:frame:v.jpg', 'wifi'],
     ['settings-save:FILE', 'settings-save:s.txt', 'settings-save'], ['settings-save:SECTION[,SECTION...]=FILE', 'settings-save:current,c1=s.txt', 'settings-save'], ['settings-load:FILE', 'settings-load:s.txt', 'settings-load'],
     ['shot:hdmi:FILE.png', 'shot:hdmi:h.png', 'shot'], ['card:in:2:size=GIB', 'card:in:2:size=64', 'card'],
   ];
@@ -339,6 +342,44 @@ async function e143({ ok }, { T, newCard, step, sameFile, hello }) {
   ok(rd.debug?.ok === true && over.debug?.ok === false && JSON.stringify(ms.calls) === '[{"step":2,"fn":"0x503c49ab","via":"input"}]' && ms.pokes.length === 0,
     `E143 input(): the call listed, the read and the failed call not: ${JSON.stringify(ms.calls)} ${JSON.stringify(ms.pokes)} | ${JSON.stringify(over.debug).slice(0, 160)}`);
   await refusedFrames({ ok }, T, openSession);
+  await stopsAndCards({ ok }, T, openSession);
+}
+
+// What a session does at the edges of its steps: after a stop inside one and its resume, the resume's record has what the
+// step is read for at its end, and the stop's, printed before, is not changed; a break left armed does not keep close()
+// from saving the card and letting its file go, where the application's wait has it run on; usb:put's file is looked for
+// where the step runs, in --out; restart:card= holds the old card's file until its session has saved it
+async function stopsAndCards({ ok }, T, openSession) {
+  const { cardHolder } = await import('../host/card.mjs'), J = JSON.stringify;
+  const GET = '0x503c49ab', card = T('edge.omsd'), other = T('edge2.omsd'), printed = [], next = [];
+  const m = await openSession({ model: 'E143', card, out: T('edge'), atStop: () => next.shift() ?? null, onRecord: (r) => printed.push([r, J(r)]) });
+  m.step('wait:1500');
+  for (const token of ['card:out', 'card:in']) {
+    next.push('break:off', 'resume');
+    m.step(`break:${GET}`);
+    const r = m.step(token), stop = printed.findLast(([x]) => x.token === token);
+    ok(r.token === 'resume' && r.slot?.present === (token === 'card:in') && stop?.[0].stopped?.pc === GET && printed.every(([x, was]) => J(x) === was), `E143 ${token} stopped and resumed: ${J(r)} | ${stop?.[1].slice(0, 200)}`);
+  }
+  const p = m.player, close = p.close_session.bind(p);
+  let held = null;
+  p.close_session = () => { held = cardHolder(card, 0); close(); };
+  const re = m.step(`restart:card=${other}`);
+  ok(re.ok && held?.pid === process.pid && cardHolder(card, 0) === null && cardHolder(other, 0)?.pid === process.pid, `E143 restart:card=: the old card's file held at its session's end, then let go: ${J([held, cardHolder(card, 0), cardHolder(other, 0)])}`);
+  m.step('wait:1500');
+  // (the wait: made up, the application's tasks stand in their own queue's here)
+  m.step(`trace:${GET}`);
+  const hits = m.step('card:out').hit_counts?.[GET] ?? 0;
+  m.step('trace:off'); m.step(`break:${GET}`);
+  const app = m.player.app_wait, input = m.player.submit.bind(m.player);
+  let n = 0, sum = null, threw = null;
+  app.pending = () => (n < 3 ? { since_ns: 1, for_ns: n } : null);
+  m.player.submit = (inp) => { if (inp.type === 'token' && inp.token.startsWith('WAIT:') && n++ === 0) return input({ type: 'card', action: 'insert' }); return input(inp); };
+  try { sum = m.close(); } catch (e) { threw = `${e.name}: ${e.message}`; }
+  ok(hits > 0 && n === 3 && threw === null && sum?.ok && sum.traces.now.break.pcs[0] === GET && fs.existsSync(other) && cardHolder(other, 0) === null, `E143 close() with a break armed on what runs in it (${hits} times in a card:out): ${threw ?? J(sum).slice(0, 300)}, ${n} waits, the card's file ${fs.existsSync(other) ? 'there' : 'missing'}`);
+
+  const u = cli(['--model', 'E143', '--usb', 'storage', '--card', card, '--card-put', `TEST/HELLO.TXT=${T('hello.txt')}`, '--out', T('usb'), 'wait:500', 'card-get:TEST/HELLO.TXT=got-by-usb.txt', 'usb:plug', 'usb:put:A/B.TXT=got-by-usb.txt', 'usb:put:A/C.TXT=no-such-file.txt']);
+  const put = u.steps.find((x) => x.token === 'usb:put:A/B.TXT=got-by-usb.txt'), none = u.steps.at(-1);
+  ok(put?.ok && u.rc === 1 && none.token === 'usb:put:A/C.TXT=no-such-file.txt' && none.error === `usb:put:A/C.TXT=no-such-file.txt: cannot read ${T('usb', 'no-such-file.txt')} (ENOENT)`, `E143 usb:put of a file in --out: rc ${u.rc} ${J(put)} ${J(none)} ${u.err.slice(-300)}`);
 }
 
 // --frame-errors: a composite of the display that is refused (here by the test, in the session's frame()) is counted in
@@ -433,7 +474,7 @@ async function e147({ ok }, { T, newCard, step, sameFile, hello }) {
   // wait's end (a 31.9 ms rest and a 16.6 ms frame: X, docs/hle-gaps/4.1.md 4.1.41); on the stand-in route it drew
   // every 200 ms (cmd 17) and the rest seldom fell at a slice's end
   const LAST_INPUT_MS = 3 * 16.7;
-  const end = (r) => { const x = r.steps.at(-1) ?? {}; return JSON.stringify([x.gui, x.frame !== null]); };
+  const end = (r) => { const x = r.steps.at(-1) ?? {}; return JSON.stringify([x.gui, x.frame]); };
   const took = (r, i) => (r.steps[i].lab_ns - r.steps[i - 1].lab_ns) / 1e6;
   const within = (r, i, ms) => took(r, i) >= ms && took(r, i) < ms + WAIT_SLICE_MS + LAST_INPUT_MS;
   const w1 = cli(['--model', 'E147', 'wait:2000']), w2 = cli(['--model', 'E147', 'wait:1500', 'wait:500']);

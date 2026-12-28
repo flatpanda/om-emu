@@ -4,7 +4,8 @@
 //   CASES, one session each, --case NAME:
 //     live         the option refused where TAKE is not native; the dial at P, 1.5 s: more than 60 frames, at most the one announced ahead holding an entry and a
 //                  context; PLAY stops them: every entry and every context free, none more; back in the live view they go
-//                  on and a full shot takes its picture; no 0x250029xx (the sequencer's) or 0x250031xx (TAKE_MOV's) log
+//                  on, TAKE's records of requests not growing with them, and a full shot takes its picture; no
+//                  0x250029xx (the sequencer's) or 0x250031xx (TAKE_MOV's) log
 //     movie        the change to Movie (E147's switch): TAKE_FUNC_CP 85 waits, the announcement's own call at 0x506ddf22
 //                  sets the bit and the guard, S-THRREADY is not used; then REC starts and stops a movie
 //     power        a power-on in movie mode, whose TAKE_FUNC 25 waits for the same bit
@@ -150,6 +151,13 @@ export async function thrSession(name) {
       ok(run.frames === n1, `${tag}: and its frames: ${n1}, then ${run.frames}`);
       x.press('play'); x.idle(1500);
       ok(run.frames > n1 + 60 && run.dropped === 0, `${tag}: back in the live view the frames go on: ${n1}, then ${run.frames}`);
+      // the frames leave no entry behind: only the first one's BC command 50 is recorded, and the logs are cut (trim)
+      const kept = () => [take.requests.length, take.bc_answers.length], k0 = kept(), n2 = run.frames;
+      x.idle(1000);
+      const k1 = kept();
+      take.log.push(...Array.from({ length: 3000 }, () => ['test', '']));
+      x.s.trim(2000);
+      ok(run.frames > n2 + 30 && k1.every((v, i) => v - k0[i] <= 4) && take.log.length === 2000 && take.bc_frames > 60 && used().includes('S-TAKEBC'), `${tag}: ${run.frames - n2} frames more, TAKE's records ${k0} -> ${k1}, its log cut to ${take.log.length}; ${take.bc_frames} BC commands 50`);
       x.key('s1', 'down'); x.idle(600); x.key('s2', 'down'); x.idle(60); x.key('s2', 'up'); x.idle(50); x.key('s1', 'up'); x.idle(2500);
       ok(x.ca.images.length === 1 && x.state() === 0, `${tag}: a full shot takes its picture (${x.ca.images.length}), TAKE_MAIN in ${x.state()}`);
       clean();
@@ -158,9 +166,9 @@ export async function thrSession(name) {
       x.idle(500);
       ok(run.dropped >= 25 && run.dropped >= run.frames - n0 - 1 && x.held().length <= 1, `${tag}: frames of code 2 are dropped: ${run.dropped} of ${run.frames - n0}, entries held ${x.held().map(h8)}`);
       take.thr_code = 0;
-      const d = run.dropped;
+      const d = run.dropped, f = run.frames;
       x.idle(200);
-      ok(run.dropped <= d + 1, `${tag}: the ones of code 0 after them are not: ${run.dropped - d}`);
+      ok(run.frames - f >= 10 && run.dropped <= d + 1, `${tag}: the ones of code 0 after them are taken: ${run.frames - f} frames in 200 ms, ${run.dropped - d} dropped`);
       clean();
       x.press('play'); x.idle(1000);
       stopped('after PLAY');

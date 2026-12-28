@@ -13,7 +13,6 @@
 // check_palettes, note_set, stub_unwritten, OSD_BUFFER_W, drawn_planes, Dram, test_card, ASPECTS, cpu, STORE, LOAD.
 import fs from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { REPO, FIXTURES, labEnv, loadImage, runMain, SystemExit } from './lib/env.mjs';
 import { parseArgs } from './lib/args.mjs';
 import { newRandom } from './lib/rngtape.mjs';
@@ -33,6 +32,7 @@ import { pack, unpack } from '../src/util/bytes.mjs';
 import { hex } from '../src/util/hex.mjs';
 import * as REF from '../refs/display.mjs';
 import { insnLength } from '../src/core/cpu.mjs';
+import { mainUrl } from '../host/ismain.mjs';
 
 export const { Skip, reference, osd_cols, bt601, REG_MODEL, REG_STORED, FEATURES, PANEL } = REF;
 const { CMD_ADVANCE, CMD_CLEAR, CMD_COMPOSE, CMD_RUN_TO_FRAME, DEBUG, DEVICE, DOORBELL, EVF_TIMER_HANDLE, HW_TIMER_SLOTS,
@@ -1160,4 +1160,4 @@ export function main(argv) {
   return 0;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) runMain('check_display.mjs', main);
+if (import.meta.url === mainUrl()) runMain('check_display.mjs', main);

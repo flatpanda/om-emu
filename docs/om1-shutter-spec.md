@@ -9,10 +9,12 @@ addresses run-time (body + 0x60021020). Tags: **D** read from code or data, **X*
 
 Summary: the three keys already reach the firmware's UI_IN task and the GUI, which ignores them on the shooting
 screen. Everything a camera does on them lives in the camera application (CA_MAIN, task 58) and the capture, AF, lens
-and record modules below it, none of which runs in the lab; the forward from UI_IN to the application is switched on
-by the same boot chain that starts them. A picture in the live view does not need any of that: the firmware's own
-through-image API already attaches a live-view bank to the VSC's IMG1 plane in check_liveview, so a sensor stand-in
-can write frames there. Section 6 describes the stand-in emu now has (S-SCENE).
+and record modules below it, none of which ran in the lab when sections 1-5 were written; the forward from UI_IN to the
+application is switched on by the same boot chain that starts them. (Since 2026-10-15 every play session runs the
+application natively, section 7; TAKE, the lens and CPUs 1 to 3 run natively by default on E143, E146 and E147,
+`docs/ROADMAP.md` "Done".) A picture in the live view does not need any of that: the firmware's own through-image API
+already attaches a live-view bank to the VSC's IMG1 plane in check_liveview, so a sensor stand-in can write frames
+there. Section 6 describes the stand-in emu now has (S-SCENE).
 
 ## 1. Key input today
 
@@ -31,6 +33,10 @@ page key (F / Space / R)
   -> S-KEYMAP (lab stand-in) observes the forward and calls GuiCallerImp::sendEvent with the
      paired GUI index.
 ```
+
+This and the rest of section 1 are the lab as of 2026-10-14. Since 2026-10-15 every play session runs the camera
+application (section 7 item 57): the gate `(0xa32daba4)` is set, the forward publishes the codes to it, and S-KEYMAP is
+gone.
 
 Codes (UI_IN group tables at 0x60224774, D; playui.mjs:12-14, play.mjs:114-116):
 
@@ -75,7 +81,7 @@ s1 down  -> 4, GUI back to 0x0108 (S1 closes the menu natively), frame changes
 The WINDOWS token on
 the shooting screen draws OSD1..OSD3 only; IMG1 (live view) is not drawn (X). So: S1/S2/REC
 reach the GUI, which ignores them on the shooting screen (no engine command, no state change);
-everything a camera does on them is in the camera application, which does not run.
+everything a camera does on them is in the camera application, which did not run then (section 7 item 57).
 
 ---------------------------------------------------------------------------------------------------
 
@@ -83,7 +89,8 @@ everything a camera does on them is in the camera application, which does not ru
 
 ### 2.1 Tasks (static task tables, D; cores spec §4)
 
-CPU 0 (all application tasks, the lab's only core):
+CPU 0 (all application tasks; the lab's only core when this was written, CPUs 1 to 3 run natively by default on E143,
+E146 and E147 since: hle-gaps/4.6.md):
 
 | Role | Tasks (id, entry) |
 |---|---|
@@ -96,9 +103,10 @@ CPU 0 (all application tasks, the lab's only core):
 | Movie | EXP_MOVIE 0x58 (CPU 0); MVR_* and EXP_MOVIE2/3 on CPU 2 |
 | Peripherals | PER_SCPU 0x7a, PER_IN, PER_EYE_SENSOR, PER_CCD_TEMP, STB_* (strobe) |
 
-Other cores (not modelled, cores spec §7): CPU 1 FCS_IP_2 / FCS_IMG_2NDCPU_MAIN / FCS_IP_RANGING
-(AF second stage), IMGPRO_MDL_WORK; CPU 2 REC_MAIN_CPU2, REC_VIEW_CPU2, REC_PREPRO/IMAGE_STLNML,
-MVR_* (movie record), EXP_MOVIE2/3; CPU 3 subject detection (MDET_*, FACE_*, FCS_IMG_4THCPU).
+Other cores (not modelled when this was written, cores spec §7; native by default on E143, E146 and E147 since,
+hle-gaps/4.6.md): CPU 1 FCS_IP_2 / FCS_IMG_2NDCPU_MAIN / FCS_IP_RANGING (AF second stage), IMGPRO_MDL_WORK; CPU 2
+REC_MAIN_CPU2, REC_VIEW_CPU2, REC_PREPRO/IMAGE_STLNML, MVR_* (movie record), EXP_MOVIE2/3; CPU 3 subject detection
+(MDET_*, FACE_*, FCS_IMG_4THCPU).
 
 ### 2.2 Module request queues (D, new)
 
@@ -122,7 +130,7 @@ The application talks to the modules through an API sender: `0x503eb960` (async)
 
 Queue 6 = API_EVENT (replies/events to the application; S-DISPQ already sees DISPLAY replies
 going to queue 6). Queue 207 = 0xcf PC_PD_CMD_EXEC: the input spec's "task 58 stops at its
-queue-207 send from 0x5102b58c" is a send to the USB-PC command queue (send `0x5002e39d` at
+queue-207 send from 0x5102b58c" (the call's return address) is a send to the USB-PC command queue (send `0x5002e39d` at
 `0x5102b585`, D). OlyQeRd = `0x5002c067` (timeout -1 at the DISPLAY loop `0x501c308b`, D);
 TAKE_EXPOSE reads its queue at `0x505914eb`, LENS_MAIN at `0x502a5e5f`, LENS_COMMAND at
 `0x50115a34` (D); TAKE_MAIN waits on an event flag first (`0x5002bdd8` at `0x503996f7`).
@@ -166,7 +174,7 @@ IBM Rhapsody OXF-generated classes (`./../../../../base_framework/include/rhapso
   sent on which transition, and with what data: ? (would come from running/reading CA).
   Focus rectangles/blink (EVT_ST_CHANGE_FOCUS_RECT, EVT_ST_CHG_FOCUS_BLINK) have names but no
   sendEvent index in the table (?); the AF frame may be the DISPLAY face/AF IMG3 path
-  (`0x501dcb1a`, registers +0xD00.. stored but not modelled, vsc spec line 164).
+  (`0x501dcb1a`, its colours; not modelled when this was written, drawn since under vsc spec A19, section 7 item 50).
 
 ### 2.4 Lower layers and what each needs from hardware
 
@@ -176,14 +184,14 @@ IBM Rhapsody OXF-generated classes (`./../../../../base_framework/include/rhapso
 | ISP front end | PFP (LV, AF1-3), BN (binning/OBC/DMA), PRO1/PRO2 (`cam_prepro.c`, MMIO 0x9b300000..0x9b304fff), RAP, VDC, CWD/CRD (compressed write/read DMA?), EMS1/2 | clock gates 0x9b500800/0x850/0x870 (`0x5015fd21`, `0x50160d7b`, `0x501609a0`, D); region map in 2.5 | unmapped |
 | AE statistics | AE1/AE2, AWB1-4 blocks; `cam_bright.c` code `0x50158000..0x5015a800` writes 186 registers in 0x9b380000..0x9b384fff and reads 10 (0x9b3803d0, 0x9b382040, ...) | D for the accesses; that results come by DMA into DRAM is I (few reads) | unmapped |
 | AF contrast | `cam_contrast.c` `0x50161000..0x50163000`: 0x9b400000..0x9b401fff (122 refs) + 0x9b5008xx | D accesses, role I | unmapped |
-| AF phase / ranging | PFP_AF1..3 subblocks, PDMIX (`CAM_KEEP_FLAG_SSG1_PDMIX_SETTING`), FCS_IP on CPU 0 posts jobs to CPU 1 (`0x5090fc6d..`, `0x50932401..`) and waits on CPU 0 flag 0x92 FCS_IP; FCS code uses MMIO 0x9bf00000 (24 operands at `0x50957687..0x5095799e`, plus `0x5002563b` and `0x502c0e99/9f`), a unit with its own IRQ 281 | cores spec §5.2 (D/I), MMIO D | CPU 1 not modelled: any AF request that needs CPU 1 waits forever |
-| Exposure calc | EXP / TAKE_EXPOSE (software; TAKE_EXPOSE region 0x50570000..0x505a0000 has ~no MMIO), cam_expcal/cam_ev; flags EXP_APERT, EXP_EXPOSE, EXP_START, EXP_UPDATE, TAKE_EXPOSE_SYNC | D names | not run (H-AEINIT runs only the interpolation table init) |
-| Lens | LENS_MAIN/COMMAND/ASKDATA on CPU 0; lens record (L_ID, L_FT_VERSION, FuncFlag[], L_VERSION +0x488, MAG_CNG, L_PRIVATE_ID_DATA; cmd 0x50 page/item requests, analysis/lens-gates); the lens serial device 0x9b980000 (IRQ 14) and the IRQ-60 edge unit 0x9b883e40..0x9b883e6c in the pin block, both driven by the lens serial and sync layers, not LENS_COMMAND (2.5); flags LENS, LENS_APERTURE, LENS_FOCUS, FCS_IP_LENS, EXP_LENS sem | D | not run; no lens attached (lens record empty, ?) |
+| AF phase / ranging | PFP_AF1..3 subblocks, PDMIX (`CAM_KEEP_FLAG_SSG1_PDMIX_SETTING`), FCS_IP on CPU 0 posts jobs to CPU 1 (`0x5090fc6d..`, `0x50932401..`) and waits on CPU 0 flag 0x92 FCS_IP; FCS code uses MMIO 0x9bf00000 (24 operands at `0x50957687..0x5095799e`, plus `0x5002563b` and `0x502c0e99/9f`), the phase AF's correlator with its own IRQ 281 (hle-gaps/4.4.md 4.4.25) | cores spec §5.2 (D/I), MMIO D | CPU 1 native on E143, E146 and E147 (hle-gaps/4.6.md 4.6.17, 4.6.27); the AF library runs there, FCS's answers stood in (S-FCSREQ, hle-gaps/4.4.md 4.4.19), or its phase AF tasks native with `--af native` (4.4.25) |
+| Exposure calc | EXP / TAKE_EXPOSE (software; TAKE_EXPOSE region 0x50570000..0x505a0000 has ~no MMIO), cam_expcal/cam_ev; flags EXP_APERT, EXP_EXPOSE, EXP_START, EXP_UPDATE, TAKE_EXPOSE_SYNC | D names | the exposure plan runs natively on the scene's BV (S-EXPOSE, section 7 item 60); TAKE_EXPOSE's task with `--take native`, the default on E143, E146 and E147 |
+| Lens | LENS_MAIN/COMMAND/ASKDATA on CPU 0; lens record (L_ID, L_FT_VERSION, FuncFlag[], L_VERSION +0x488, MAG_CNG, L_PRIVATE_ID_DATA; cmd 0x50 page/item requests, analysis/lens-gates); the lens serial device 0x9b980000 (IRQ 14) and the IRQ-60 edge unit 0x9b883e40..0x9b883e6c in the pin block, both driven by the lens serial and sync layers, not LENS_COMMAND (2.5); flags LENS, LENS_APERTURE, LENS_FOCUS, FCS_IP_LENS, EXP_LENS sem | D | the lens tasks and driver run against a modelled lens (S-LENSMCU) on E143, E144, E146, E147 and E148; elsewhere S-LENS fills the record (section 7 item 60) |
 | Mechanical shutter | `SHUTTER_MOTOR_ON/OFF/CLOSE_CHARGE_CONDITION_A`, `SHUTTER_MAGNET_*`, `INITIAL_SHUTTER_READY` (0x6020ddfd..0x6020e21a), debug tags `mec`, `sht`, `mot`; driver block 0x9b900000 (271 registers), IRQs 11-13 | D; the block, its driver and the `mec` shell in `docs/hle-gaps/7.md` section 7 | the words the lab's runs write, as storage (`src/dev/mec.mjs`, `docs/hle-gaps/4.1.md` 4.1.33); the driver not run |
 | Capture sequence | ISEQ_* (`iseq_*.c`), ISEQ_ASIC (flags ISEQ_ASIC_WAIT_PIXSHIFT, ISEQ_MAIN_WAIT), `cam_still_seq.c` (`0x5085fb13..`) | D | the four tasks start and wait; a handheld High Res Shot's twelve frames go through them (hle-gaps/4.3.md 4.3.85, 4.3.104) |
-| Record | REC_* CPU 0 + REC_*_CPU2 / STLNML on CPU 2; DCF/file (`dcffnode.c`), card (UHS-II strings, `SD Card Media 1st SLOT`), EV_MEDIA_MOUNT_REC | D | no card, no CPU 2 (S-CPU2 serves one GUI post only) |
-| Movie | TAKE_MOV, EXP_MOVIE (CPU 0); MVR_* on CPU 2; AV encode on CPU 1 (AVPI VEN BACD) | cores spec §4 | not modelled |
-| Display of the result | DISPLAY TH API for live view and rec view (rec_misc `0x5054c1ad` builds the 1:1 rec-view request) | vsc spec §10 | TH API runs natively in check_liveview, not in play |
+| Record | REC_* CPU 0 + REC_*_CPU2 / STLNML on CPU 2; DCF/file (`dcffnode.c`), card (UHS-II strings, `SD Card Media 1st SLOT`), EV_MEDIA_MOUNT_REC | D | the firmware's file system on a card model, REC_FILE natively (hle-gaps/4.8.md); CPU 2 native on E143, E146 and E147, S-CPU2 elsewhere (hle-gaps/4.6.md) |
+| Movie | TAKE_MOV, EXP_MOVIE (CPU 0); MVR_* on CPU 2; AV encode on CPU 1 (AVPI VEN BACD) | cores spec §4 | the recorder's tasks run on a native CPU 2 and the AV middleware's wait on CPU 1 (E143, E146, E147; `docs/ROADMAP.md` "Done") |
+| Display of the result | DISPLAY TH API for live view and rec view (rec_misc `0x5054c1ad` builds the 1:1 rec-view request) | vsc spec §10 | TH API runs natively in check_liveview and in play (S-SCENE, section 6) |
 
 ### 2.5 MMIO regions referenced by camera-side code (D refs, owner I from the nearest source-file string)
 
@@ -199,7 +207,7 @@ IBM Rhapsody OXF-generated classes (`./../../../../base_framework/include/rhapso
 | 0x9b580000, 0x9b600000 | 23, 28 | 0x50166fdc, 0x5016629b | (cam driver) |
 | 0x9b883e40..0x9b883e6c | 12 | 0x50122331 | IRQ-60 edge-interrupt unit in the pin block (same block as the touch pins 0x9b880e00, input spec §5), configured by the lens sync layer (`0x502c47fd`, `0x502c4820`, `0x502c4e5f`); not LENS_COMMAND |
 | 0x9b980000 | 121 | 0x502c0ea5 | lens serial controller (LENS_SSC strings), IRQ 14, handler `0x502c12c0` |
-| 0x9bf00000 | 24 + 3 | 0x50957687 (FCS) | AF: a DMA-driven unit, IRQ 281 |
+| 0x9bf00000 | 24 + 3 | 0x50957687 (FCS) | the phase AF's correlator, a DMA-driven unit, IRQ 281 (hle-gaps/4.4.md 4.4.25) |
 
 Corrected 2026-10-22 (D; `docs/hle-gaps/9.md` section 9): `0x99990000`, listed here before as "215 refs, lens OIS / IS
 info", is not a device. 214 of its 215 operands are `0x9999999a` loaded by `mov imm32`, the low word of a double (at
@@ -207,13 +215,16 @@ info", is not a device. 214 of its 215 operands are `0x9999999a` loaded by `mov 
 store. The lens serial device `0x9b980000` was missing from this table; the 12 operands first filed under
 LENS_COMMAND sit at `0x50122331..0x501225b7` and address the IRQ-60 edge unit.
 
-In emu every one of these is lab-stub space: `src/dev/stub.mjs:1-8` -- with empty allow/preset
-tables every access is DENIED and raises a bus error (fault 2). That is the project's ground rule
-(ROADMAP: behaviour without firmware evidence is an error, never guessed).
+When this was written every one of these was lab-stub space in emu (since then `src/dev/lensssc.mjs` models the lens
+serial controller, `src/dev/mec.mjs` stores the words the lab's runs write to the shutter block, and S-CAMFE,
+`src/dev/camfe.mjs`, an E143 probe option that is off by default, takes the camera front end's init; the rest still is):
+`src/dev/stub.mjs:1-8` -- with empty allow/preset tables every access is DENIED and raises a bus error (fault 2). That
+is the project's ground rule (ROADMAP: behaviour without firmware evidence is an error, never guessed).
 
 ### 2.6 Blocking points without device models (D where cited, rest I)
 
-1. CA_MAIN itself: blocks on its queue-207 send at `0x5102b58c` (input spec §1, X).
+1. CA_MAIN itself: blocks on its queue-207 send at `0x5102b585` (input spec §1, X; not hit when it is started from the
+   play bring-up, section 7 item 1).
 2. Any sync API request to a module queue whose task does not run (TAKE_EXEC, REC_EXEC_MAIN,
    LENS_EXEC, FCS_EXEC, TAKE_FUNC): tsnd/trcv with timeout -1 -> the guard the player already has
    for tsnd_dtq (input spec §7, "tsnd_dtq with timeout -1 waits on a full queue") would report
@@ -221,7 +232,8 @@ tables every access is DENIED and raises a bus error (fault 2). That is the proj
 3. The release state machine waits for TakeReadyFinish / TakePictureDone / RecordReady
    notifications (2.3); without them it stays in READY / TAKE_PICTURE.
 4. If the TAKE tasks run natively: first MMIO access to 0x9b3x/0x9b4x/0x9b5x -> bus error; any
-   AF via CPU 1 -> wait on flag 0x92 forever; lens commands -> LENS_COMMAND waits on SIO/GPIO
+   AF via CPU 1 -> wait on flag 0x92 forever (before CPU 1 ran: native by default on E143, E146 and E147 since,
+   hle-gaps/4.6.md 4.6.17, 4.6.27); lens commands -> LENS_COMMAND waits on SIO/GPIO
    (flags LENS_*); capture -> ISEQ waits on ISP/ASIC completion flags; record -> CPU 2 tasks and
    the card.
 5. `OlyHfwOpeShoot::ctrlRelease` busy-waits on `0x50ab5716(3)` status bits (2.3).
@@ -243,17 +255,17 @@ tables every access is DENIED and raises a bus error (fault 2). That is the proj
   Y1 Cr, full-range BT.601, A8), stride 11136 (`LV_FROM_AREA`, `LV_STRIDE`).
 - The request's target is the application's own live-view area (H-REQ, `src/lab/lvarea.mjs`,
   hle-gaps 4.9.8), its source the lab's: the camera's own builders `0x50453c2e`/`0x50453d88` (mvr)
-  are not decoded; who drives the stills live view on the camera is open (ROADMAP "Open follow-ups
-  by milestone", live view; vsc spec section 8).
+  are not decoded but for MVR's parts for magnify and the peaking (hle-gaps/4.2.md 4.2.22); who drives the stills live
+  view on the camera is open (ROADMAP "Open follow-ups by milestone", live view; vsc spec section 8).
 - Compose: `vsccompose.mjs` draws IMG1 when DMAEN bit 0 is set, fetching `DMASADR << 4` from bus
   memory; A6 edge guard (IMG_EDGE_UNKNOWN unless the attach was recorded), A15 opt-in (CTRL3
   0x41) is needed on the TH path.
-- play: none of this is wired (`play.mjs`/`player.mjs` never call load_lv_frame/live_view; X:
-  WINDOWS token lists only OSD1..3); a `--liveview` play option (A15, H-REQ) was never
-  implemented (S-SCENE later took that role, section 6).
+- play: none of this was wired when this was written (X: the WINDOWS token listed only OSD1..3); since then S-SCENE
+  writes the frames and calls the TH API there (section 6), in place of the `--liveview` option planned below.
 - On the camera the pixels arrive from the ISP (SLVS -> BN -> PRO/RAP/VDC -> YC in a bank) and
-  DISP_SYNC (`disp_sync_drv_param`, code ~0x507f68dd, MMIO 0x9c18xxxx, 990 refs) moves the
-  through image per frame (I). The VSC IMG1 plane is the only firmware-visible point emu
+  DISP_SYNC (`disp_sync_drv_param`; its functions end at `0x507f68a5`) moves the through image per frame (I). (The code
+  `0x507f68dd` and the MMIO 0x9c18xxxx given for it here before are the driver of DML, the subject detection's network
+  engine: `docs/om1-subject-spec.md` 2.1.) The VSC IMG1 plane is the only firmware-visible point emu
   already models, so a mock sensor should write post-ISP YC into a bank element and let the TH
   API attach it.
 
@@ -264,8 +276,9 @@ tables every access is DENIED and raises a bus error (fault 2). That is the proj
 - User settings are store properties written by the GUI natively: ISO = store 1671 (ISO
   dial-direct 217 writes it, menu spec line 423); the item bar `0x0414` edits shutter speed (store
   819 = 5), aperture (4), exposure compensation (3), ISO (6) (menu spec line 392). The store ids
-  of Tv and Av themselves are not identified here (?). In M/S/A the front/rear dials go through
-  the camera application (not running), so in play the dials post only GUI indices 59/60.
+  of Tv and Av are 1669 MODE_SHUTTER_STILL and 1667 MODE_APERTURE_STILL on E143 (hle-gaps/4.7.md 4.7.34). In M/S/A the
+  front/rear dials go through the camera application; it did not run when this was written, so in play the dials posted
+  only GUI indices 59/60 (since 2026-10-15 it takes them, section 7 item 57).
 - Firmware-computed: the AE program (EXP / TAKE_EXPOSE, `[exp]`/`[TEXP]` logs, Tv/Av tables used
   by ND128 at body 0x2d0372..), exposure conflict resolution (`conflict_result: composite bulb time
   shutter shutter_min shutter_max`, 0x602f4c3d), AE lock state (`setAELockSync`), AF decisions
@@ -279,7 +292,7 @@ tables every access is DENIED and raises a bus error (fault 2). That is the proj
   2.5).
 - The GUI reads shooting values through the HFW / LowApi getters (`OlyHfwLowApiWrap::
   getShutterSpeedLimit`, `Shooting::getApparentShutterSpeed`, strings D); their backing state is
-  kept by the modules that do not run (I).
+  kept by the modules, which did not run then (I).
 
 ---------------------------------------------------------------------------------------------------
 
@@ -297,8 +310,8 @@ opt-in (`--camera`, `--scene`) and logged as inputs so `--replay` reproduces it.
   A6 attach record; the existing a15 bracket guard already handles 'auto'.
 - Cost per frame: a 900 x 600 crop at 2 B/px through the bus window is ~1 MB; fine in node, may
   need a direct bus write in the Worker.
-- Re-attach after display switches (S-OUTSEQ re-entry) and after any DISPLAY cmd 5/17 that clears
-  img[0] (vsc spec §9 item 1, item 7).
+- Re-attach after display switches (S-OUTSEQ re-entry; gone since 2026-10-15, section 7 item 57) and after any DISPLAY
+  cmd 5/17 that clears img[0] (vsc spec §9 item 1, item 7).
 
 ### Tier 1 (weeks): S1/S2/REC complete with fake completions at the module seam
 
@@ -309,7 +322,7 @@ Run the camera application natively and stand in below it, the S-DISPQ pattern:
    and CA_MAIN's own init, then `act_tsk(58)`. Drop S-KEYMAP for codes the application now
    receives through `0x50025095` (keep it behind a flag for the old checks).
 2. Serve every module queue the application sends to and whose reader does not run: first
-   PC_PD_CMD_EXEC (207, the known stop at `0x5102b58c`), then TAKE_EXEC (0x5a), TAKE_FUNC (0x5e),
+   PC_PD_CMD_EXEC (207, the known stop at `0x5102b585`), then TAKE_EXEC (0x5a), TAKE_FUNC (0x5e),
    FCS_EXEC (0x1b), LENS_EXEC (0x2e), REC_EXEC_MAIN (0x47), ZOOM/PWR as they appear. Each
    served command is allow-listed by (queue, command word, return address); anything else is an
    error, exactly like S-DISPQ / S-CPU2.
@@ -389,8 +402,8 @@ One model, two consumers:
   state-machine host; the seam replies going to queue 6.
 - Unknown (?): message layouts of TAKE/REC/LENS/FCS exec requests and their replies; how many
   further blockers CA_MAIN hits after queue 207; camera IRQ numbers for SSG/ISP; sensor SIO
-  protocol; lens wire protocol beyond the lens-gates findings; AE/AF stats formats; Tv/Av store
-  ids; the camera's live-view TH request (mvr builders); card-less release behaviour.
+  protocol; lens wire protocol beyond the lens-gates findings; AE/AF stats formats; the camera's live-view TH request
+  (mvr builders); card-less release behaviour.
 
 ---------------------------------------------------------------------------------------------------
 
@@ -412,20 +425,23 @@ is unchanged.
 - **The model (harness's own, not firmware evidence).** Three layers (sky, hills, a lake and a meadow at 200 m, trees or
   a cyclist at 8 m, a signpost or a ball at 1.5 m, drawn by `emu/src/lab/scenepark.mjs`; or a test chart), a thin lens
   on the 17.4 mm wide Four Thirds sensor, defocus blur from the circle of confusion, motion smear over the exposure
-  time, exposure 2^EV * t * (ISO / 100) / N^2 against mid-grey with auto (shutter priority on the set aperture and ISO,
-  held to 1/8000..1/30 s) or manual, a sensor's noise (A-SCENENOISE-1, emu/README.md), gamma 2.2 and full-range BT.601
-  YCbCr 4:2:2. Rendered at half resolution and doubled (about 150 ms a frame).
+  time, exposure 2^EV * t * (ISO / 100) / N^2 against mid-grey with auto (the camera's own exposure plan, S-EXPOSE, item
+  60; where none is given, shutter priority on the set aperture and ISO, held to 1/8000..1/30 s) or manual, a sensor's
+  noise (A-SCENENOISE-1, emu/README.md), gamma 2.2 and full-range BT.601 YCbCr 4:2:2. Rendered at half resolution and
+  doubled (about 150 ms a frame).
 - **S1, S2 and REC (harness's own).** With the live view on, S1 down focuses on the nearest layer under the AF point, or
   on the detected subject LAF has chosen (`docs/om1-subject-spec.md` 8) (AF ok) or reports AF ng, S2 down records a
   capture (shutter, aperture, ISO, exposure offset, focus) in the status, and REC down starts a clip, the next REC down
-  ends it (its lab-time length in the status). The keys still go to the firmware exactly as before (UI_IN, the GUI's
-  indices); the camera application's own AF and release and movie recording (sections 2 and 5, Tier 1) are not run, so
-  the GUI does not show the focus confirmation, the black-out, the rec view or the recording display, and the OSD's
-  shutter, aperture and ISO values are the GUI's, not the scene's.
+  ends it (its lab-time length in the status). The keys go to the firmware through UI_IN and to the camera
+  application, which every play session runs since 2026-10-15 (section 7): the screen shows the focus frame and mark
+  (item 50), the capture display and the rec view (items 21 and 51) and the recording display (item 47), and its
+  shutter, aperture and ISO are the camera's own exposure plan for the scene's brightness, which the scene's auto
+  exposure follows (S-EXPOSE, item 60).
 - **Replay.** Scene inputs are session-log inputs: `--replay` of a session renders the same frames (test_scene.mjs).
-- **Open.** Whether the camera keeps the live view under the menu (the GUI's menu layers are drawn over IMG1 here) is
-  not known. The live view's real geometry and frame cadence on the camera (the mvr request builders, DISP_SYNC) are
-  not decoded; the scaled request is check_liveview's.
+- **Open.** The application stops the through image while the menu is open (item 54, D); what the camera's live-view
+  plane shows meanwhile is not known (black here, S-THROUGH, I). The live view's real geometry and frame cadence on the
+  camera (the mvr request builders but for magnify and the peaking, hle-gaps/4.2.md 4.2.22; DISP_SYNC) are not decoded;
+  the scaled request is the lab's (H-REQ), its area the application's (hle-gaps 4.9.8).
 
 ---------------------------------------------------------------------------------------------------
 
@@ -468,8 +484,9 @@ S-TAKEOVER); nothing in the lab's behaviour changes. What it shows on E143 v1.9:
 6. **Who reads queue 6 (D).** The receive from queue 6 is `0x503eaabd` (a 12-byte message, timeout 0: a poll), reached
    from `0x503ea2a6`, which the framework call `0x50abc38e` wraps; `0x50abc38e` is only reached through a function
    table at `0x60dccb80` (the last slot after fifteen `0x50d9bxxx` OS-layer entries), so its caller is not found
-   statically. No task calls it in the probe. HIGHLEVEL_MAIN's static entry `0x50ab2293` is a teardown (it deletes the
-   object at `0x6035e7dc` and returns); the HighLevel run loop is `0x50ab2d1c`, started elsewhere (?).
+   statically. No task calls it in the probe. HIGHLEVEL_MAIN's static entry `0x50ab2293` runs the OXF main thread's
+   event loop (`0x50d9d1b5`, called at `0x50ab2299`; item 39) and deletes the object at `0x6035e7dc` only when that
+   returns; `0x50ab2d1c` is the HighLevel init (item 7).
 
 7. **The HighLevel dispatcher (X).** The boot chain creates the HighLevel object (`0x50ab222a`, called at
    `0x501e9dbc`; it is stored at `0x6035e7dc`) and initialises it (`0x50ab22bc` -> `0x50ab2d1c`, at `0x501e9dd1`),
@@ -570,16 +587,20 @@ S-TAKEOVER); nothing in the lab's behaviour changes. What it shows on E143 v1.9:
    from `0x50af46d7`; each handler posts a CBC_SHOOTING_COMMON (`0x21`) callback through `0x50af4451(a0 = the reactive,
    d0 = CBS, d1 = param)`, which builds the callback message (`0x50ab8621`) for the callback task (165). Names from the
    firmware's tables (CBC `[code, name]` at `0x60dce0cc`, CBS at `0x60dcfb68`). The handlers' first callback, read
-   from their code: 1319/1360/1363 CBS_START_READY (208), 1320/1335/1337 CBS_END_READY (209), 1323 CBS_START_FOCUS (213), 1321
-   CBS_END_FOCUS (214, param 1 when the notification's `+28` is 1), 1308 CBS_START_EXPOSE (136), 1324/1374/1379
-   CBS_START_SHOOTING_PICTURE (210), 1274/1286/1306/1311/1322 CBS_END_SHOOTING_PICTURE (211), 1296
-   CBS_REQUEST_DISPLAY_RECVIEW (294), 1328 CBS_START_READY_MOVIE (205), 1329/1330 CBS_END_READY_MOVIE (206),
-   1298/1326/1350/1351/1376/1382 CBS_START_RECORDING_MOVIE (216), 1327 CBS_END_RECORDING_MOVIE (217), 1314 CBS_AF_LOCK (155),
-   1325 CBS_UPDATE_SHOOTING_TIME (108) (an earlier version of this list gave the table's entries, the ids less 423).
-   Which module sends which id is ? (the senders do not run). Corrected 2026-10-23 (D, hle-gaps/4.1.md 4.1.3): no module
-   sends them. Their classes (gap@0x50af1ebd) are built by the HLS itself, most of them by CmpSqp_SequencePartsBase
-   (1308, 1319..1329 among them), others by Cmp_StillShootingComponentBase, CapTak_Take and CmpSts_RecordController;
-   S-RELSEQ stands in for the sequence parts, which act on the capabilities' observer events.
+   from their code: 1319 CBS_START_READY (208), 1360 CBS_START_BEAUTY_COMPARE (204), 1363 CBS_SHOOTING_ABORT (254), 1320
+   CBS_END_READY (209), 1335 CBS_START_SELF_TIMER (220), 1337 CBS_END_RECVIEW (27), 1323 CBS_START_FOCUS (213), 1321
+   CBS_END_FOCUS (214, param 1 when the notification's `+28` is 1), 1308 CBS_START_EXPOSE (136), 1324
+   CBS_START_SHOOTING_PICTURE (210), 1374 CBS_CHANGE_ZOOM_MAG (278, when its +28 is not 0), 1322
+   CBS_END_SHOOTING_PICTURE (211), 1286 the same when its two tests pass (`0x50af525e..0x50af5271`) and then in every
+   case CBS_END_RECORD (219), 1306 CBS_END_BEAUTY_ADJUST (18), 1311 CBS_ONETOUCH_SHOOTING (156), 1274 and 1379 none,
+   1296 CBS_START_PANORAMA_SCROLL (285), 1385 CBS_REQUEST_DISPLAY_RECVIEW (294), 1328 CBS_START_READY_MOVIE (205),
+   1329/1330 CBS_END_READY_MOVIE (206), 1326/1350/1351 CBS_START_RECORDING_MOVIE (216), 1298 CBS_START_OVERLAP_ANIMATION
+   (284), 1376 CBS_ZOOM_REACH_WIDE_END (280, when its +28 is not 0), 1382 none, 1327 CBS_END_RECORDING_MOVIE (217), 1314
+   CBS_AF_LOCK (155), 1325 CBS_UPDATE_SHOOTING_TIME (108) (an earlier version of this list gave the table's entries, the
+   ids less 423). Which module sends which id is ? (the senders do not run). Corrected 2026-10-23 (D, hle-gaps/4.1.md
+   4.1.3): no module sends them. Their classes (gap@0x50af1ebd) are built by the HLS itself, most of them by
+   CmpSqp_SequencePartsBase (1308, 1319..1329 among them), others by Cmp_StillShootingComponentBase, CapTak_Take and
+   CmpSts_RecordController; S-RELSEQ stands in for the sequence parts, which act on the capabilities' observer events.
 21. **The release sequence on screen (X).** `--seq` posts those callbacks between key actions as the reactive would.
    With `key:s1:down, cbs:213:0, cbs:214:1, key:s2:down, cbs:210:0, cbs:136:0, cbs:21:0, cbs:211:0, cbs:89:0`, the
    application answers each one itself: END_FOCUS(1) -> `STATE_CHANGE_FOCUS_ICON` (no change on screen with MF and no
@@ -591,7 +612,8 @@ S-TAKEOVER); nothing in the lab's behaviour changes. What it shows on E143 v1.9:
 22. **REC (X).** The movie key's `0x0200120a` reaches the application as `OLY_PRESS_ORIGINAL_CUSTOM_KEY`, then
    `OLY_PRESS_CUSTOM_KEY`, and starts function direct 123, which the application's own check names `HIGHRES`
    (`B-FuncChk`); the check fails at `CHECK_MEDIA_IS_NOT_ACCESS` (`isMediaAccess`; no card is mounted) and the
-   function does not run. Why the key is a custom key with function 123 in the lab's settings is ?.
+   function does not run. (Function 123 is High Res Shot's on / off, the factory default of the REC key in still modes
+   on E143, MODE_CUSTOM_SW_2: `docs/hle-gaps/4.3.md` 4.3.50.)
 
 23. **In the play session (X).** The probe's stand-ins are now an opt-in mode of bin/play.mjs (`src/lab/camapp.mjs`; the
    control op `camapp` with value 1 starts a new session in it, 0 returns; both pages have a "Camera app" button):
@@ -612,9 +634,9 @@ S-TAKEOVER); nothing in the lab's behaviour changes. What it shows on E143 v1.9:
    `START_RECORDING_MOVIE`) the application enters its recording state `0x5301` (`BS-Movie startRecordingShootingMovie`,
    `record_movie = 2`, the GUI builds `GCPnl_Rec_Movie`) and clears the information from the screen; END_RECORDING_MOVIE
    returns it to the movie-mode information (S-AF, metering, `F80`, ...). While recording, the movie key starts no
-   function in the application (the stop is below it, I). No REC indicator or time is drawn while recording; why is ?
-   (`GCPnl_Rec_Movie_ALL G_FALSE`). Mode changes cost the application more than the lab's 40,000-stop step budget, so
-   S-CAMAPP raises it tenfold (`settle_hooks`). Position names of the dial are not known.
+   function in the application (the stop is below it, I). No REC indicator or time is drawn while recording (why: item
+   47) (`GCPnl_Rec_Movie_ALL G_FALSE`). Mode changes cost the application more than the lab's 40,000-stop step budget,
+   so S-CAMAPP raises it tenfold (`settle_hooks`). Position names of the dial are not known.
 25. **S-RELSEQ from the scene (X).** In the play session the release callbacks take S-SCENE into account when its
    live view is on: END_FOCUS(0) when nothing focusable is under the AF point, END_EXPOSE after the shutter time in
    use (a manual 2 s shows the capture display for 2 s), and RECORDING_MOVIE starts and the next REC press ends a
@@ -645,13 +667,14 @@ S-TAKEOVER); nothing in the lab's behaviour changes. What it shows on E143 v1.9:
    for planes that hold none of it. The buffers come from the GUI itself: at the recording start its display manager
    sends DISPLAY cmd 17 (from `0x507f66d1`, run by S-DISPQ) with the OSD1 buffer 0, OSD2 `0xb7493000` and OSD3
    `0xb7c31000`, which the DISPLAY loop writes (`0x501e23a0` / `0x501e23b2` / `0x501e23e4`). OSD2 then holds index 255
-   everywhere but one 600-byte column of 125 (the GUI draws nothing on it); where the camera's recording display
-   (the REC mark and the time) comes from is ?. Two further observations: in movie mode
-   CBS_START_SHOOTING_MOVIE (92) moves the application to `0x5302` and the screen to the movie layout (the time left,
-   the movie mode icon), and START_RECORDING_MOVIE after it is not taken (`command ShootingCommon`); posted the other
-   way round, the application loops on `OLY_LENS_MF_SW_ON` until the lab's instruction limit. S-RELSEQ keeps the order
-   of item 24. (Since 2026-12-24 S-RELSEQ posts 216 first with the dial at Movie, the native order,
-   `docs/model-survey.md` finding 179; E143 with `--camapp 1` draws the recording screen there and does not loop, X.)
+   everywhere but one 600-byte column of 125 (the GUI draws nothing on it); the camera's recording display
+   (the REC mark and the time) is the GUI's own, laid out once the movie phases are reported (item 47). Two further
+   observations: in movie mode CBS_START_SHOOTING_MOVIE (92) moves the application to `0x5302` and the screen to the
+   movie layout (the time left, the movie mode icon), and START_RECORDING_MOVIE after it is not taken
+   (`command ShootingCommon`); posted the other way round, the application loops on `OLY_LENS_MF_SW_ON` until the lab's
+   instruction limit. S-RELSEQ keeps the order of item 24. (Since 2026-12-24 S-RELSEQ posts 216 first with the dial at
+   Movie, the native order, `docs/model-survey.md` finding 179; E143 with `--camapp 1` draws the recording screen there
+   and does not loop, X.)
 29. **The scene in a browser (X).** Checked in Chrome on the node host with the camera application running and the
    card in: aperture f/16 against f/2.8 sharpens the signpost at 1.5 m (depth of field); f/1.2 focused at 1.55 m keeps
    the signpost sharp and blurs the trees at 8 m and the background; manual f/8 1/500 s ISO 200 is dark and ISO 6400
@@ -692,7 +715,7 @@ S-TAKEOVER); nothing in the lab's behaviour changes. What it shows on E143 v1.9:
    bring-up is the part of the boot chain the lab skips (item 11).
 
 34. **The movie time left (X, fixed).** The `[00:00]` at the top of the shooting screen is the GUI's own call of
-   getMovieCountdownTime (`0x50ae29c5`, HLS vtable slot 200, from `0x511f16f4`; the GUI stores hours, minutes and
+   getMovieCountdownTime (`0x50ae29c5`, HLS vtable slot 50, +200, from `0x511f16f4`; the GUI stores hours, minutes and
    seconds at +480 of its object and redraws through `0x511fc783`). Its time left is the first output of
    `0x503f3cf5`, which reads the 24-byte reply of the module query `0x5042da58`: +0 (or +4, by a flag) the time left
    in ms, +12 the recording's time in ms, rounded up to seconds; +16 and +20 are the time code `0x503f3e4e` reads
@@ -702,9 +725,10 @@ S-TAKEOVER); nothing in the lab's behaviour changes. What it shows on E143 v1.9:
 35. **The recording display, continued (X, D).** During a recording the GUI draws nothing: in 2.5 s after REC its
    draw log has one clearing rectangle per plane, three full-plane copies and timer messages (518), no text or
    bitmap. Reporting a shooting phase of 106, 107 or 108 from `0x50ab57e9` once the recording has started (a probe
-   hook) changes nothing (OSD1 still goes off); reported before REC, the application refuses the recording. So the
-   REC mark and the recording time are not the GUI's on CPU 1. OSD_DRAW_CPU2 (item 32) reads its commands from queue
-   `0x2013` (the halfword at `0x60043698`, read by its loop through `0x5002c067`); in 2 s of a stood-in recording CPU 1
+   hook) changes nothing (OSD1 still goes off); reported before REC, the application refuses the recording. From this
+   the REC mark and the recording time were taken not to be the GUI's, which was wrong: the GUI, on CPU 0, draws both
+   once the movie phases are reported (item 47). OSD_DRAW_CPU2 (item 32) reads its commands from queue
+   `0x2013` (the halfword at `0x60043698`, read by its loop through `0x5002c067`); in 2 s of a stood-in recording CPU 0
    writes nothing to it (OlyQeWr went to queues 6 and `0x88` only), so what would make it draw is ? as well. A
    module notification the lab does not send (the movie module's own start of recording) is as likely (I).
 36. **OXF start of the shooting component (X).** OMReactive's vtable (`0x60ef9654`) has startBehavior at slot 9
@@ -755,7 +779,7 @@ S-TAKEOVER); nothing in the lab's behaviour changes. What it shows on E143 v1.9:
    `0x5002587a`), which S-CPU3 takes off the ring. The constructor's sub-CPU status read (`0x5012b8b7`) returns 0.
    S1, S2 and REC still go through S-RELSEQ's callbacks; the REC mark (item 35) and the focus confirmation (item 38)
    are unchanged: the AF information call still fails on the module-ready bit, and nothing is drawn while recording.
-   (Item 40: the components are opt-in, control camapp 2.)
+   (The components were opt-in then, control camapp 2; item 40 has the defaults since.)
 
 40. **The components and the screen (X, D).** With the components running (control camapp 2) the GUI's live-view
    app gets STATE_CHANGE_MODE_UPDATE (CA 0x14b -> GUI message `0x940d`, six times in the bring-up), its rec info
@@ -764,8 +788,10 @@ S-TAKEOVER); nothing in the lab's behaviour changes. What it shows on E143 v1.9:
    decision is at `0x511eb485`, from field +24 of the rec info the app copies at `0x511e7967`). It is not the
    shooting phase: the component's sequence sets phase 101 at its STANDBY entry (`0x50c89d9f`), and reporting 100
    from `0x50ab57e9` leaves the panel; nor the remote calls to CPU 3, which only set an event flag there (bit 0x40
-   of flag `0x600436cc` after an ASIC register write, `0x5002588e`). What sets disp_shooting is ?. So the components
-   are off by default (camapp 1) and run with camapp 2. With them running, standing in for the module data the
+   of flag `0x600436cc` after an ASIC register write, `0x5002588e`). What sets disp_shooting: item 41. So the components
+   were off by default (camapp 1) and ran with camapp 2. (Since 2026-12-03 E143, and since 2026-12-05 E146 and E147,
+   start with control camapp 3, where the components run and answer the transactions natively: `docs/hle-gaps/4.1.md`
+   4.1.5, 4.1.41.) With them running, standing in for the module data the
    focus check needs (the ready bit 0 of `0x62a3f148`, the AF result word `0x62af6e28` set from END_FOCUS, and the AF
    status query `0x50ac3fb9` answering 1) makes the application's getCondition give isFocus 1 and indicator 1 and
    the GUI receive focus icon state 1; nothing is drawn for it in the panel.
@@ -798,7 +824,7 @@ S-TAKEOVER); nothing in the lab's behaviour changes. What it shows on E143 v1.9:
    layer clears (layer 1 index 255 with one column of 125, layer 2 index 31) and their copies to OSD2 / OSD3 only;
    GESetEvent sets 0x1002 about every 70 ms and the dispatch observer sees none taken, while the GUI task waits in
    SystemCommon::scOsWaitEvent (API 0x11026, `0x50b01ac7` from `0x50b81c7b`) and returns from it about 30 times a
-   second. What the GUI's recording display waits for is ?.
+   second. What the GUI's recording display waits for: the movie callbacks and phases, items 46 and 47.
 
 43. **The application's requests to the components (X).** S1 reaches the HLS natively: the event manager (task 166)
    receives 0x02000100 / 0x02010100 and Com_EvSenderManager forwards them (`0x50af926e`, "Release event forward"),
@@ -831,7 +857,9 @@ S-TAKEOVER); nothing in the lab's behaviour changes. What it shows on E143 v1.9:
    dispatcher of CmpSht_ShootingComponent_NEW (`0x50d725f0`, ids 414..1492, the one a camapp 2 session runs, X) answers
    990 at once at case `0x50d72a2d` through Com_ResponserUnit (`0x50d7f197`) and only then sets the service up, and 991
    at case `0x50d72eb5` before it starts or stops the through capability; "the component's answer to 990 waits on the
-   modules" is withdrawn. Why that run saw no answer is ?.
+   modules" is withdrawn. Under control camapp 3 990 is answered 0 (`docs/hle-gaps/4.1.md` 4.1.5): S-RPC is off there
+   too, and task 57 runs before the HighLevel init, so that the firmware's own 415 and 420 start the components. What
+   held it in this run is not read (?).
 
 44. **What the recording asks the HLS (X).** During a camapp 1 recording the application and GUI call (by the HLS API
    name lookup `0x50abc82f`) getSettingDetail, getFlashInfo, getAfAreaType, getModeDialState, getRecViewState (30..26
@@ -841,8 +869,10 @@ S-TAKEOVER); nothing in the lab's behaviour changes. What it shows on E143 v1.9:
    nothing on screen either. The GUI asks for display sync (setDispSync) at the recording start and its event filter
    then draws on sync updates (guiEventFilter::check_Sync_Osd_update, events 0x900c / 0x900d); which display-side
    event drives those, and whether its absence is why nothing is drawn, is ? (I). The module side of item 43 is the
-   capture module TAKE (queue 0x5e TAKE_FUNC): of the 69 module event publishes in the image it makes only 0x04020215
-   and 0x040800f0, so its results reach the HLS through the callbacks the HLS registers with it, not module events (I).
+   capture module TAKE (queue 0x5e TAKE_FUNC). Its results reach the HLS through module events that TAKE_MAIN
+   posts to the queue the request's packet names (take-ready 0x04080032, take-complete 0x04080033, each exposure's
+   0x04080034..0x04080037: `docs/hle-gaps/4.1.md` 4.1.12, 4.1.17) and through replies and registered callbacks (I).
+   Corrected: 0x04020215 and 0x040800f0, given here before as TAKE's only events, are REC's (4.1.19).
 
 45. **The sync OSD update (X).** The GUI's event filter (`0x5124d3bc`, a hashed table at `0x6159ca14` keyed by
    event - 36867) sends GUI event 0xa401 to guiEventFilter::check_Sync_Osd_update (`0x5124e2c9`). Posting 0xa401
@@ -851,10 +881,10 @@ S-TAKEOVER); nothing in the lab's behaviour changes. What it shows on E143 v1.9:
    layer 2 index 31, their copies to the display buffers, gpiUpdateDisplay), and still draw nothing between the
    clears and the copies, also with the shooting phase reported as 107 or 114. The S-DISPQ stand-in's swallowing of
    DISPLAY replies to queue 6 is not involved: no asynchronous DISPLAY request is made in camapp mode. So the sync
-   update is not what is missing; what the recording display's items wait for is ?. During the recording the GUI's
-   live-view rec info reads record_movie 2 (offset +12 of the application's rec info, getRecInfo `0x51085db9` copying
-   +4..+208 of the application object) and tft_display 0; writing record_movie 0, 1 or 3 there before each 0xa401
-   changes nothing drawn.
+   update is not what is missing; what the recording display's items wait for is in items 46 and 47. During the
+   recording the GUI's live-view rec info reads record_movie 2 (offset +12 of the application's rec info, getRecInfo
+   `0x51085db9` copying +4..+208 of the application object) and tft_display 0; writing record_movie 0, 1 or 3 there
+   before each 0xa401 changes nothing drawn.
 
 46. **The recording display (X, S-RELSEQ).** The application takes an HLS callback only through its translation
    table (`0x5108226d`: category 33, CBC_SHOOTING_COMMON; a hashed table at `0x613062e0` keyed by the id less 2, each
@@ -890,13 +920,13 @@ S-TAKEOVER); nothing in the lab's behaviour changes. What it shows on E143 v1.9:
    current-bitmap test (`0x5109151b`) never runs either. Item 28 holds 0:59:56 and 0:00:04 after 4 s of recording (read
    back with `0x51090e89`), so the part keeps the text it took when the screen was laid out, and the time left changes
    only when the GUI goes back to screen 10. Posting the mode update 0x940d during the recording changes nothing. Who
-   updates a laid-out part from the database is ?. There is no REC mark and no recording time on the screen: which part
-   draws them, and what it waits for, is ?. Reporting the shooting phase as 107 or 114 while recording (getShootingState
-   then answers 1) changes nothing. The application's GUI notifications during the recording are its timer (0xb0) only
-   (GuiCallerImp::GESetEvent, `0x5115b96b` / `0x5115b9c1`, the CA state id at (a2)).
+   updates a laid-out part from the database, which part draws the REC mark and the recording time, neither of them on
+   the screen here, and what it waits for: item 47. Reporting the shooting phase as 107 or 114 while recording
+   (getShootingState then answers 1) changes nothing. The application's GUI notifications during the recording are its
+   timer (0xb0) only (GuiCallerImp::GESetEvent, `0x5115b96b` / `0x5115b9c1`, the CA state id at (a2)).
 
 47. **The REC mark and the recording time (X, S-RELSEQ, S-GUIOUT).** Two things kept them off the screen.
-   The phase: getMovieState (item 44) is 1 only at shooting phases 113..115, and with no sequence controller in
+   The phase: getMovieState (item 44) is 1 only at shooting phases 113..116, and with no sequence controller in
    camapp 1 the phase query (`0x50ab57e9`, the controller at `*0x6035f024`) answers 100. The shooting component's
    sequence (CmpSqp_SequencePartsBase, phase setter `0x50cc6121`) enters 113 at `0x50c87a17` (MOV_READY, I),
    114 MOV_READY_FINISH (`0x50c87bf7`), 115 MOV_RECORDING (`0x50c87c86`), 116 MOV_SELFTIMER_WAIT and 117 MOV_END
@@ -917,9 +947,9 @@ S-TAKEOVER); nothing in the lab's behaviour changes. What it shows on E143 v1.9:
    between). With the 0x1900 for the root of output 0 not posted (S-GUIOUT, camapp mode only), the TFT root gets its
    database changes and the screen shows `REC 00:04` and `[59:57]` after four seconds, counting each second, and the
    idle shooting screen gains items it never updated before (the image stabiliser, white balance, the aspect ratio).
-   Why a camera's GUI would not have the root of output 0 listening is ? (I: it would be removed, or never created,
-   when no output uses it). The 0x1900 handler (`0x510a271b`) also returns early when its window's child list is
-   empty (`0x510a2772`), skipping the 0x1901 to the current screen; the root of output 0 has an empty one.
+   The root of output 0 was the lab's own: its bring-up created a second GUI beside the application's (item 59, since
+   when there is one GUI and S-GUIOUT is gone). The 0x1900 handler (`0x510a271b`) also returns early when its window's
+   child list is empty (`0x510a2772`), skipping the 0x1901 to the current screen; the root of output 0 has an empty one.
 
 48. **The focus confirmation, continued (X, D).** With S-GUIOUT the GUI's database changes reach the shown root,
    and the focus chain of items 38 and 40 can be followed into the GUI. The live-view app takes message 0x971e
@@ -953,13 +983,15 @@ S-TAKEOVER); nothing in the lab's behaviour changes. What it shows on E143 v1.9:
    byte `0xa3209010` allows, and wakes flag 0x3001 (`0x5002588e`). The task woken is DISP_FRAME (id 0x300d, entry
    `0x5100d05a`, on CPU 3: om1-cores-spec), which takes the data pointers of three settings objects (12417, 61473,
    35185; read as frame bitmaps here before, corrected in the subject spec section 6), waits on the flag (`0x5100d153`), and draws through the display controller (`0x5100d1b8`, `0x501c3b1e`, `0x501c453b`). The
-   lab has no CPU 3 and the AF module does not run, so neither side happens. Called by hand at the end of focusing,
+   lab had no CPU 3 then and the AF module did not run, so neither side happened (item 50 follows it up; CPU 3 and the
+   AF library run natively by default on E143, E146 and E147 since, `docs/hle-gaps/4.6.md` 4.6.15,
+   `docs/hle-gaps/4.4.md` 4.4.19). Called by hand at the end of focusing,
    the upload writes nothing (the flag byte is 0: DISP_FRAME sets its configuration at its own start,
    `0x50025e20(5, ..)`), and one draw of DISP_FRAME stops at the lab's cache-flush guard (K-CFLUSH, `0x5100d2a7`).
    The GUI's own focus paths (items 38, 48) stay as they are: the frame colour at setting 25 in 1 or 4, the AF
    points at setting 682 = 1, both 0 by the firmware's defaults (refs/settings), and Rec_Continuous_Shooting_Viewer's
    Focus_Mark for the continuous-shooting screen only. A focus confirmation drawn natively needs CPU 3's DISP_FRAME
-   (its task, flag and display-controller frame layer) in the lab, and the AF module's data for it: not done.
+   (its task, flag and display-controller frame layer) in the lab, and the AF module's data for it: item 50.
 
 50. **The focus confirmation drawn (X, S-DISPFRAME, S-TAKEFRAME, S-AFOSD, A19).** Item 49's CPU 3 side runs on the lab
    CPU (same image). DISP_FRAME's loop (`0x5100d0a5..0x5100d150`) takes the flag bits, keeps the mode bits of
@@ -975,7 +1007,7 @@ S-TAKEOVER); nothing in the lab's behaviour changes. What it shows on E143 v1.9:
    x 600 at 98, 8, stride 1024, DMAEN bit 3 (the face-frame plane of om1-vsc-spec). Its colours are the eight words at
    +0xD00 (Cr Cb Y), which the display setup converts from DISP_FRAME's colour table (`0x501db1b4`, `0x51016e3e`; black,
    black, grey 102, grey 170, 254, 255, green 0,255,0, orange 255,105,0); the lab's TFT bring-up wrote them while the
-   table was still zero (all 0x808000). The CPU 1 side: the frame display mode (`0x500256d9`, 4 = frames and indicator,
+   table was still zero (all 0x808000). The CPU 0 side: the frame display mode (`0x500256d9`, 4 = frames and indicator,
    from the TAKE module's `0x5039f583`, which maps its request bits 1, 2, 4, 8|16, 32, 128 to the mode) and the AF
    module's upload (`0x500257ce`, upload_af_info `0x508c8554`; the indicator byte is 1 or 9 by the AF status,
    `0x508c9238`). Each post reaches CPU 3 as a remote call of `0x5002587a` on ring [3][0] with the flag bits as argument
@@ -1003,10 +1035,10 @@ S-TAKEOVER); nothing in the lab's behaviour changes. What it shows on E143 v1.9:
    the scene moves, and the live view after it shows the scene moved on; the AF frame and focus mark of item 50 stay on
    during the rec view (whether the AF module clears them at the release is ?). Since 2026-11-02 S-RELSEQ posts
    START_THROUGH_IMAGE_PROCESS (258) with END_RECVIEW: the reactive's handler for notification 1366 (`0x50af4a63`),
-   built by CapThr_ThroughImage and the sequence parts (`0x50af2daf`'s callers `0x50bd2488`, `0x50c87ef1`, `0x50cacf6b`,
-   D), the through image's restart. E143's GUI brings its information back at END_RECVIEW without it (X: its frames
-   unchanged); the GUIs of the E118 family, E142, E140, E130, E133, E145, E129 and E132 leave the rec view's display
-   only on it (`docs/model-survey.md` finding 69).
+   built by CapThr_ThroughImage and the sequence parts (`0x50af2daf`'s callers `0x50bd2488`, `0x50bd4fc5`, `0x50c87ef1`,
+   `0x50cacf6b`, D), the through image's restart. E143's GUI brings its information back at END_RECVIEW without it (X:
+   its frames unchanged); the GUIs of the E118 family, E142, E140, E130, E133, E145, E129 and E132 leave the rec view's
+   display only on it (`docs/model-survey.md` finding 69).
 52. **OK, MENU and PLAY with the application running (X, D).** Three refusals the lab raised, none a firmware fault.
    OK: the application's Super Control Panel request makes the GUI post to CPU 2 while bank 3 still lists a doorbell
    S-CPU3 had already served (DISP_FRAME's flag), and S-CPU2 accepted only a post with no other bank set since its last
@@ -1085,9 +1117,10 @@ S-TAKEOVER); nothing in the lab's behaviour changes. What it shows on E143 v1.9:
    application from its bring-up; S-CAMSEQ (the start request 125 and Q1-Q4), S-KEYMAP (EV name -> GUI index), S-OUTSEQ
    (the display switch's end and re-entry requests), the request input and the page's Camera requests tab are gone, and
    so are the lab's play check (which checked those stand-ins) and
-   `camapp-probe.mjs`. The control op `camapp` now only chooses whether a new session runs the HLS components (2). A
-   long press is the key held: the application decides it (the `long` action that posted the GUI's LONG_ON index is
-   refused). The application's start needs A15: its live-view setup leaves CTRL3 at 0x41.
+   `camapp-probe.mjs`. The control op `camapp` now only chooses whether a new session runs the HLS components (2; since
+   then also 3, with their transactions native, the default on E143, E146 and E147). A long press is the key held: the
+   application decides it (the `long` action that posted the GUI's LONG_ON index is refused). The application's start
+   needs A15: its live-view setup leaves CTRL3 at 0x41.
 
 58. **Pictures on the card played back (X, S-CARD, S-PLAYSEQ, S-PLAYCOMP, S-PLAYVIEW).** S-CARD keeps each picture taken
    (END_SHOOTING_PICTURE) as an image of folder 100, numbered from 1, with S-SCENE's scene and exposure at the capture;
@@ -1125,7 +1158,9 @@ S-TAKEOVER); nothing in the lab's behaviour changes. What it shows on E143 v1.9:
    `+0x2000`, `0x501e2062`) with OlyTaSS(1); on the lab task that sleep never woke, so S-DISPFRAME runs those sleeps on
    the display clock and the VSC latches the address at a frame boundary. Not modelled: the file module's picture
    database (getReserveWifiTransfer's lookups through `0x50874bc9` log 0x10009005, index 0 of 0 entries, for each image
-   shown), the image's date (no clock), the index, zoom and histogram views.
+   shown), the image's date (no clock), the index, zoom and histogram views (all run since: the date from the file or
+   the camera's clock, `docs/hle-gaps/4.8.md` 4.8.11; the index view 4.8.37 and 4.8.47, the enlarged view 4.8.40 and
+   4.8.48; the histogram, `docs/hle-gaps/4.2.md` 4.2.7 and 4.2.15).
 
 59. **One GUI: the EVF's information and bottom bar (X, H-GUIBYAPP; items 47, 55 and 56 resolved).** The GUI
    creator (`0x5108bc37`) is called from CA_MAIN's code (`0x510609ce`, at the application's start), and the lab's
@@ -1147,10 +1182,15 @@ S-TAKEOVER); nothing in the lab's behaviour changes. What it shows on E143 v1.9:
    `0x11`, steps `0x800`): A19 is on for both channels, with nearest-neighbour scaling (vsc spec), and S-DISPFRAME
    sets the face-plane colours of both.
 
-Next steps, in order: why startShootingService's TRA 990 went unanswered in the native run (item 43; the shooting component answers it, hle-gaps/4.1.md 4.1.2); whether a camera's GUI holds a root for output 0 (item 47); the TAKE module's frame mode in place of S-TAKEFRAME (item 50; the AF module's frames come from the AF library with `--take native`, hle-gaps/4.4.md 4.4.19); what the GUI's recording display waits for (item 42); why the GUI keeps the power-on panel (item 41); the module notifications at their own boundary (the HLS event manager, task 166 `0x50abbf0c`,
-receives module event codes through `0x50abc393`, and the TRA notifications reach the components) in place of
-S-RELSEQ's callbacks, now that the components that take them run; the module-ready bits (`0x62a3f148`) the modules
-would set; the REC mark (item 35) and the lens record's layout (item 37).
+Next steps, in order: the TAKE module's frame mode in place of S-TAKEFRAME (item 50; the AF module's frames come from
+the AF library with `--take native`, hle-gaps/4.4.md 4.4.19); why the GUI keeps the power-on panel (item 41); the module
+notifications at their own boundary (the HLS event manager, task 166 `0x50abbf0c`, receives module event codes through
+`0x50abc393`, and the TRA notifications reach the components) in place of S-RELSEQ's callbacks, on the bodies that still
+use them; the module-ready bits (`0x62a3f148`) the modules would set. Closed since: TRA 990's answer (item 43), the
+recording display and the REC mark (items 46 and 47), the root of output 0 (item 59), the lens record's layout (item 60)
+and, on E143, E146 and E147, S-RELSEQ's callbacks, which the native sequence posts under control camapp 3
+(`docs/hle-gaps/4.1.md` 4.1.21).
+
 60. **A real lens and the camera's own exposure plan (X, S-LENS, S-EXPOSE; item 37 superseded).** The lens driver's init
    (`0x502ac2ce`) points `0xa32caa8c` at the static record `0xa3193780` and keeps three current copies (`0x502ac60b`: 0
    STATE `0xa32ca5f4` = record +4, 1 CHARACTER `0xa32caa38` = +1096, 2 the zoom entry `0xa32caa7c` = +1164), committed
@@ -1227,10 +1267,12 @@ would set; the REC mark (item 35) and the lens record's layout (item 37).
    `0x62a74b9e`, X): 0 both clicks, 2 none; any other value stops the session; a release without Standby (S-RELSEQ's
    own) keeps the mechanical shutter, unread (X, `emu/test/test_audio.mjs`: drive 30 no click and the mode 2, back at 0
    the pair and the mode 0, on E143, E146 and E147). That the electronic shutter makes no sound is I (item 61 above).
-   **Open.** Shutter mode 1, at which TAKE sets efs_flg by the lens (`0x503b16e6..0x503b1707`, D), comes from no drive
-   record; which setting gives it (the electronic first curtain, I) and how TAKE's modes map to the mec layer's curtain
-   types (`docs/hle-gaps/7.md` 7.3) are not traced. The lab's SH1 takes a burst since 2026-12-23 (`docs/hle-gaps/4.3.md`
-   4.3.72), and since 2026-12-24 SH2 and Pro Capture SH1 and SH2 take theirs (4.3.78), a mechanical sequential (drive
-   11), silent Sequential (32) and Pro Capture (39) too (`docs/hle-gaps/4.6.md` 4.6.29). Drive 34 records a picture
-   within 14 s of S2's release (4.3.71), and drives 5, 4 and 24 take theirs (4.3.111). Only the single drives' silence
-   is pinned; whether the mechanism's count (H-MECCOUNT) steps at an electronic release is ?.
+   **Open.** Shutter mode 1, at which TAKE sets efs_flg when the halfword at +6 of the shot's exposure record is at most
+   2133 and is neither -32768 nor -32767, and clears it otherwise (`0x503b16cf..0x503b1707`, D; the halfword is the
+   shutter speed as Tv x 256, so up to 1/320 s, I), comes from no drive record; which setting gives it (the electronic
+   first curtain, I) and how TAKE's modes map to the mec layer's curtain types (`docs/hle-gaps/7.md` 7.3) are not
+   traced. The lab's SH1 takes a burst since 2026-12-23 (`docs/hle-gaps/4.3.md` 4.3.72), and since 2026-12-24 SH2 and
+   Pro Capture SH1 and SH2 take theirs (4.3.78), a mechanical sequential (drive 11), silent Sequential (32) and Pro
+   Capture (39) too (`docs/hle-gaps/4.6.md` 4.6.29). Drive 34 records a picture within 14 s of S2's release (4.3.71),
+   and drives 5, 4 and 24 take theirs (4.3.111). Only the single drives' silence is pinned; whether the mechanism's
+   count (H-MECCOUNT) steps at an electronic release is ?.

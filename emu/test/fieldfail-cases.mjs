@@ -17,7 +17,9 @@
 // A case: {id, body, title, sources [url...], camera (what the camera did, with its source), cause (what is known
 // of why, and whether the camera or analysis showed it), detector, needs [capability...], scenario [token...]
 // (host/session.mjs tokens; each build runs them in a fresh session), session (openSession options beyond patch/main),
-// run_needs [capability...] (optional: needs without which the builds are not run, their run saying nothing), mark
+// run_needs [capability...] (optional: needs without which the builds are not run, their run saying nothing), kind
+// (optional, with the detector lab-error: the failure the bad build must stop with, test_fieldfail.mjs classifyError's
+// name for it; any other is a miss), mark
 // (the detector marked-code's: {pc, with, what}, disassembly addresses both traced from the open on: pc, the
 // firmware's own branch for the failure, and with, the code that decides it, which must run on the fixed build too), bad,
 // fixed, control (optional, a synthetic case's: {session, what}, the bad build under other session options, which must
@@ -74,6 +76,7 @@ export const CASES = [
     camera: 'none (synthetic): the case checks the runner, not a camera report',
     cause: "the hook's jmp (d32,pc) lands at 0x30000000, where nothing is mapped: the fetch is a bus error (trap reason 2) at the boot's first pass through the reader",
     detector: 'lab-error',
+    kind: 'bus-error',
     needs: [],
     // the menu reader's return (E143 block offset 0xb4e88a, its 5 bytes up to the reader's ret, test_patch.mjs) runs from the boot on and at
     // each settings read; the cave is the main block's 0xFF tail at 0x1a70c40, which the boot loads (test_patch.mjs)
@@ -92,6 +95,7 @@ export const CASES = [
     camera: 'none (synthetic): the case checks the staged loads, not a camera report',
     cause: "USTART3 calls the init (0x50806fe0, section 4) after its waits for stages 3 and 4, while CPU 2 still copies sections 5 to 10: the cave in section 8 is stale RAM then, the one in section 2 is in",
     detector: 'lab-error',
+    kind: 'unloaded-code',
     needs: ['staged-load'],
     run_needs: ['staged-load'],
     scenario: ['wait:1000', 'menu', 'expect:gui~MENU'],
@@ -157,6 +161,7 @@ export const CASES = [
     // tell the builds apart. With the loads run beside the start, beta2 is refused at fw_897j's first run, in section 8
     // before its load ended, and beta3 goes through
     detector: 'lab-error',
+    kind: 'unloaded-code',
     needs: ['staged-load'],
     run_needs: ['staged-load'],
     // the start (the three 897 writes), the first look at S1, a Creative Dial turn (fw_897j's own path), Picture

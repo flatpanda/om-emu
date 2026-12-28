@@ -5,9 +5,9 @@ import { u32 } from '../util/bytes.mjs';
 import { BODY_BYTES, bodyMatrix } from './compassbody.mjs';
 import { AE_RESULT_IDS, TOUCH_WALK } from './facts-const.mjs';
 import {
-  DETECT_TEST, EXIF_TAG_TYPES, LATER_SPAN, PLAY_START, PLAY_START_NAME, REC_TAG_SPAN, accSteps, accTasks, accelerometer, bytesAt,
+  DETECT_TEST, EXIF_TAG_TYPES, LATER_SPAN, PLAY_START, PLAY_START_NAME, REC_TAG_SPAN, accSteps, accTasks, bytesAt,
   callAt, callsTo, callsWhere, dialScale, entryOf, findBytes, findString, halfLoads, hasString, imageBase, isRet,
-  le32, loadAt, loadsOf, objectNameId, oneAt, runsTo, taskRows, wordsOf,
+  le32, loadAt, loadsOf, objectNameId, oneAt, runsTo, sioRegs, taskRows, wordsOf,
 } from './facts-scan.mjs';
 
 // The SCPU init's two IRQ attaches, the event word's IRQ and then the alarm channels' (board scpu.events.irq and
@@ -1219,7 +1219,7 @@ export function menuViewerRecord(img, setter) {
 // - `mov d1,a3; mov d0,d2; clr d0; mov d0,(4,sp); mov <pin>,d0; call <enable>; cmp 1,d2; bne; clr d0; mov d0,(W)`,
 //   which enables the pin's interrupt first: E144 0x5018a924 (pin 120, W 0x620c662c, the poll 0x5018a972), E148, E137,
 //   E142 and E140 pin 120, E139 and E134 pin 88; the callback (E144 0x5018b191, attached to pin 120 by the driver's
-//   init 0x5018a7e7 at 0x5018a809) stores 1 in W while the word after it (0x620c6630) is 0, the driver waiting, and
+//   init 0x5018a7e7 at 0x5018a814) stores 1 in W while the word after it (0x620c6630) is 0, the driver waiting, and
 //   otherwise disables the pin and sets bit 1 of the touch task's flag.
 // The device open's command list ends in such a wait, 150 ms (E120 0x502d0296, E122 0x50302930, which log "TP INT
 // TIME OUT\n" on the timeout; E144 0x50181efb, E125 0x5022a568, E130 0x5020176c, E133 0x501f24be, E134 0x5021139c,
@@ -1295,11 +1295,7 @@ export function touchIntWait(img) {
 export function touchIntPin(img, preload) {
   const wait = touchIntWait(img);
   if (!wait) return undefined;
-  const { base } = imageBase(img), at = (v) => {
-    for (const [file, len, dst] of preload) if (v >= dst && v < dst + len) return file + (v - dst);
-    return v - base;
-  };
-  const word = (v) => u32(img, at(v)), byte = (v) => img[at(v)], what = (o) => h8(0x50000000 + o);
+  const { base } = imageBase(img), what = (o) => h8(0x50000000 + o);
   const store1 = [0x80, 0x01, 0xfc, 0x81, ...le32(wait.word)], sites = [];
   for (let o = img.indexOf(0x85); o >= 0; o = img.indexOf(0x85, o + 1)) {
     const mode = img[o + 1] === 5 && img[o - 2] === 0x80 ? callAt(img, o + 2) : null;
@@ -1657,6 +1653,15 @@ function shotTurn(img, at, rule) {
   if (getters.size !== 1) throw new Error(`${rule}: the record's orientation +${field} is stored from ${getters.size} functions (${[...getters].map(D).join(', ')}), want one`);
   return { at, field, getter: 0x50000000 + [...getters][0] };
 }
+// The offset in the shot's record of the bulb store's ExposureTime, [n / 10, 100] of a measured time of n ms, for the
+// bodies whose EXIF set the lab runs, which exifShot is not asked on: SHOT_BULB with the measured time beyond 16 bits of
+// offset (E143 0x5042c3a6: +38212, stored at +4152 from 0x5042c3b0)
+const SHOT_BULB_FAR = [...SHOT_BULB.slice(0, 4), 0xfc, 0x00, null, null, 0, 0, ...SHOT_BULB.slice(8)];
+export function exifTimeAt(img) {
+  const o = oneAt(img, SHOT_BULB_FAR, 'exifTimeAt', 'bulb stores of ExposureTime');
+  if (o === null) throw new Error('exifTimeAt: no bulb store of ExposureTime');
+  return img[o + 12] | img[o + 13] << 8;
+}
 export function exifShot(img) {
   const rule = 'exifShot', D = (o) => h8(0x50000000 + o), u16 = (o) => img[o] | img[o + 1] << 8, half = (v) => [v & 0xff, v >> 8];
   const dt = oneAt(img, [0x32, 0x01, 0x02, 0x00, 20, 0, 0, 0], rule, 'EXIF DateTime tag entries');
@@ -1726,11 +1731,13 @@ export function exifShot(img) {
 // The peripheral rails' power control, PER_PCNT, that a body's lens power-on asks for its power (fact 'rail_control',
 // src/lab/rails.mjs; docs/hle-gaps/4.4.md 4.4.21): init, the called function, right after another's end, that names its
 // queue QPERPCONT (E148 0x60070c86 at run time, called by the boot, the load 0x60070d37), task, the static task whose
-// entry is the next after it (0x60070e3e), and sio_regs [table, stride], the serial driver's register addresses by
-// channel index, from its receive enable `extbu d0; udfu01 N,d0; mov d0,a0; add TABLE,a0; mov (a0),a1; mov (a0),a0;
-// mov (a0),d0; or 0x100,d0; mov d0,(a1)` (0x600729c0). undefined without the queue's name
-const RAIL_QUEUE = 'QPERPCONT', RAIL_SPAN = 0x200;
-const SIO_ROW = [[0x14, 0xf9, 0x14], [0xf1, 0xe0, 0xfc, 0xd0], [0xf0, 0x04, 0xf0, 0x00, 0x70, 0xfa, 0xe4, 0x00, 0x01, 0x61]];
+// entry is the next after it (0x60070e3e), sio_regs (sioRegs, facts-scan.mjs), and channel, PER_SIO's channel of the
+// power IC, from the configuration of its driver behind the task, `mov CH,d0; movbu d0,(X); clr d0; movbu d0,(X+1); mov
+// cb,d0; mov d0,(X+16)` (E144 0x50050166: 11; E142 0x5004ca5a: 10; E125 0x500517ee: 6; D), or null where that is no
+// channel PER_SIO has (E134 0x500519d0: 119; its task asks the sub-CPU for the IC, src/lab/scpudev.mjs). undefined
+// without the queue's name
+const RAIL_QUEUE = 'QPERPCONT', RAIL_SPAN = 0x200, RAIL_IC_SPAN = 0x2000, SIO_CHANNELS = 16;
+const RAIL_IC = [0x80, null, 0xfc, 0x82, null, null, null, null, 0x00, 0xfc, 0x82, null, null, null, null, 0xfc, 0xcc, null, null, null, null, 0xfc, 0x81];
 export function railControl(img, kcb) {
   const { base } = imageBase(img), names = findString(img, RAIL_QUEUE, { nul: true }).map((o) => (base + o) >>> 0);
   if (!names.length) return undefined;
@@ -1740,12 +1747,13 @@ export function railControl(img, kcb) {
   const at = loads[0], calls = callsWhere(img, (t) => t < at && at - t <= RAIL_SPAN && isRet(img, t - 3)), init = Math.max(...calls.map((c) => c.to));
   const tasks = taskRows(img, kcb, 'railControl').map((r) => r.entry).filter((e) => e - 0x50000000 > at && e - 0x50000000 - at <= RAIL_SPAN);
   if (!calls.length || tasks.length !== 1) throw new Error(`railControl: ${calls.length} calls of the init before ${h8(0x50000000 + at)} and ${tasks.length} static tasks after it, want some and one`);
-  const rows = [];
-  for (let p = img.indexOf(0x14); p >= 0 && p + 22 <= img.length; p = img.indexOf(0x14, p + 1)) {
-    if (bytesAt(img, p, SIO_ROW[0]) && bytesAt(img, p + 4, SIO_ROW[1]) && bytesAt(img, p + 12, SIO_ROW[2])) rows.push([u32(img, p + 8), img[p + 3]]);
+  const ics = [], from = tasks[0] - 0x50000000;
+  for (let p = img.indexOf(0x80, from); p >= 0 && p - from < RAIL_IC_SPAN; p = img.indexOf(0x80, p + 1)) {
+    const x = bytesAt(img, p, RAIL_IC) ? u32(img, p + 4) : null;
+    if (x !== null && u32(img, p + 11) === x + 1 && u32(img, p + 23) === x + 16) ics.push(img[p + 1]);
   }
-  if (rows.length !== 1) throw new Error(`railControl: ${rows.length} receive enables of the serial driver, want one`);
-  return { init: 0x50000000 + init, task: tasks[0], sio_regs: rows[0] };
+  if (ics.length !== 1) throw new Error(`railControl: ${ics.length} configurations of the power IC's driver behind ${h8(tasks[0])}, want one`);
+  return { init: 0x50000000 + init, task: tasks[0], sio_regs: sioRegs(img, 'railControl'), channel: ics[0] < SIO_CHANNELS ? ics[0] : null };
 }
 
 // The lens driver's entry points and flags that the native lens runs (fact 'lens_driver', src/lab/lens.mjs; docs/
@@ -1775,10 +1783,16 @@ export function railControl(img, kcb) {
 //   (0x121c), does not answer 0; 0x502c0a8f and 0x502c0a29 set and clear it later): its getter and that of the byte
 //   after it, `movhu (L),d0; retf; movbu (L+2),d0; retf` (0x502c0af8, 0x502c0b01), the one such pair of which a caller
 //   goes on to the attach getter for lens 0, `clr d0; call` within LOCK_SPAN bytes (the lens state 0x50127ba2, at
-//   0x50127bd3 and 0x50127bdf)
+//   0x50127bd3 and 0x50127bdf). Where no caller does so (E134, E125: their lens state asks the halfword alone),
+//   the one the lens state asks (lensLock, the same halfword as this rule's on every body both read, X)
+//   Where no predicate follows a ready pair (E142, E140), the byte of the pair that a completion sets right before a call
+//   with 16, `mov 1,d0; movbu d0,(R); mov 16,d0; call` (E142 0x501e3f7a, its pair 0x501e3fb4), as one or more of the
+//   completions of every body of the E144 family do (X)
 // - cache_area [base, size]: the lens data caches' NAND, the rows {u32 base, u32 size, 0, 0} of the flash area
 //   driver's lens-cache table that follow one another from its first, `asl 4,d2; mov d2,a1; add T,a1; mov a1,(abs32)`
-//   (0x501a9597, T 0x602a4a24: 7 areas of 0x40000 from 0x416e0000; a string follows the table)
+//   (0x501a9597, T 0x602a4a24: 7 areas of 0x40000 from 0x416e0000; a string follows the table), or with the size's load
+//   between, `asl 4,d1; mov d1,a1; mov (n,sp),d1; add T,a1; mov a1,(abs32)` (E125 0x50157aaa, 7 areas of 0x40000 from
+//   0x46f20000)
 // On E146 and E147 every one of them reads (X: their code at the places, the boot starts and USTART_L's calls in
 // E143's shapes; the same 15 frames of the lens's start, docs/hle-gaps/4.4.md 4.4.2). Returns {module_init, cache_init,
 // task_vars, tasks, exec_queue, flags, cache_area} (disassembly notation, run-time words), or undefined where a part
@@ -1788,6 +1802,7 @@ const LENS_FLAG_SET = [0x14, 0xfc, 0xdc, null, null, null, null, 0xf4, 0x50, 0xd
 const LENS_READY_PAIR = [0xfc, 0xa8, null, null, null, null, 0xde, 0x00, 0x00, 0x00, 0xfc, 0x82, null, null, null, null, 0xde, 0x00, 0x00];
 const LENS_LOCK_PAIR = [0xfc, 0xac, null, null, null, null, 0xde, 0x00, 0x00, 0xfc, 0xa8, null, null, null, null, 0xde, 0x00, 0x00], LOCK_SPAN = 20;
 const LENS_CACHE_TABLE = [0xf8, 0xc2, 0x04, 0xf1, 0xe9, 0xfc, 0xd1, null, null, null, null, 0xfc, 0x84];
+const LENS_CACHE_TABLE_D1 = [0xf8, 0xc1, 0x04, 0xf1, 0xe5, 0x59, null, 0xfc, 0xd1, null, null, null, null, 0xfc, 0x84];
 const LENS_TASK_SPAN = 0x80, LENS_VARS_SPAN = 0x100, READY_SPAN = 0x80, RECEIVE_WALK = 6;
 // Whether the `movhu (Q),d0` at offset p is a receive: its first call within RECEIVE_WALK instructions is OlyQeRd
 function isReceive(img, p, qerd) {
@@ -1799,7 +1814,7 @@ function isReceive(img, p, qerd) {
   }
   return false;
 }
-export function lensDriver(img, { kcb, taSt, qerd, commandQueue }) {
+export function lensDriver(img, { kcb, taSt, qerd, commandQueue, lock = null }) {
   const { base } = imageBase(img), rows = taskRows(img, kcb, 'lensDriver'), byId = new Map(rows.map((r) => [r.id, r.entry]));
   // the boot's starts: the name's load right after `movhu (W),d0; [mov imm32,a2 or a3;] exth d0; call OlyTaSt`
   const names = ['LENS_MAIN', 'LENS_ASKDATA'], addr = new Map(names.flatMap((n) => findString(img, n, { nul: true, after: true }).map((o) => [(base + o) >>> 0, n])));
@@ -1860,16 +1875,24 @@ export function lensDriver(img, { kcb, taSt, qerd, commandQueue }) {
     const r = u32(img, o + 2), set = [0x80, 0x01, 0xfc, 0x82, ...le32(r)];
     if (callsTo(img, o + LENS_READY_PAIR.length).some((c) => { for (let k = c; k < c + READY_SPAN; k++) if (bytesAt(img, k, set)) return true; return false; })) ready.push(r);
   }
+  if (!ready.length) {
+    for (const o of pairs) {
+      const r = u32(img, o + 2), set = [0x80, 0x01, 0xfc, 0x82, ...le32(r), 0x80, 0x10];
+      for (let k = img.indexOf(0x80); k >= 0; k = img.indexOf(0x80, k + 1)) if (bytesAt(img, k, set) && callAt(img, k + set.length)) { ready.push(r); break; }
+    }
+  }
   if (ready.length > 1) throw new Error(`lensDriver: ${ready.length} lens-ready bytes (${ready.map(h8).join(', ')}), want one`);
   // the lock halfword: the getter pair one of whose callers then asks for lens 0's attach flag
   const locks = lockGets.filter((o) => callsTo(img, o).some((c) => {
     for (let k = c + 1; k < c + LOCK_SPAN; k++) if (img[k] === 0x00 && callAt(img, k + 1)?.to === att) return true;
     return false;
   })).map((o) => u32(img, o + 2));
+  if (!locks.length && lock !== null) locks.push(lock);
   if (locks.length > 1 && later) return undefined;
   if (locks.length > 1) throw new Error(`lensDriver: ${locks.length} lens lock halfwords (${locks.map(h8).join(', ')}), want one`);
   // the lens caches' NAND: the table's rows that follow one another
-  const t = oneAt(img, LENS_CACHE_TABLE, 'lensDriver', 'lens-cache table reads');
+  let t = oneAt(img, LENS_CACHE_TABLE, 'lensDriver', 'lens-cache table reads');
+  if (t === null) { const o = oneAt(img, LENS_CACHE_TABLE_D1, 'lensDriver', 'lens-cache table reads'); t = o === null ? null : o + 2; }
   if (command.length !== 1 || vars.length !== 1 || !flagsHold || ready.length !== 1 || locks.length !== 1 || t === null) return undefined;
   const table = u32(img, t + 7) - base, area = [u32(img, table), 0];
   for (let k = table; u32(img, k) === area[0] + area[1] && u32(img, k + 4) > 0 && !u32(img, k + 8) && !u32(img, k + 12); k += 16) area[1] += u32(img, k + 4);
@@ -2162,6 +2185,59 @@ export function aeLoop(img) {
   return { state, lock };
 }
 
+// EXP's smoothing of the live view's and a movie's exposure (fact 'ae_smooth', src/lab/camapp.mjs S-AESMOOTH;
+// docs/hle-gaps/4.3.md 4.3.116). All D, E143's addresses:
+//   filter    (record a0, the new BV d0, the face's BV d1, the BV the frame was exposed for a1; sp+4 a face's kind, sp+8
+//             the metering's kind; on E146 and E147 a byte of the request before both: smoothMetering) -> the BV of
+//             the next exposure (0x5058a892, called for each frame at 0x5058edc2). It loads its state and the zoom it was set for in one form: movhu (state),d2; cmp 0,d0; bne; movhu (zoom),d0;
+//             cmp 100,d0
+//   state     the BV of the exposure before, -32768 for none (0x62abd0a4); set, its setter (0x5058a867); reset (0x5058a79c)
+//   ctx       the exposure's context in use (0x5058890e), ctx_size bytes, which fill makes (0x50596d19: the block a0, d0
+//             1 at movie) from TAKE_EXPOSE's phase, the one aeLoop reads: its bytes `movie`, and `mode`, the exposure mode
+//             (the caller does not smooth at 88, 0x5058ed7f)
+//   other     the block whose +21 (`other_at`) the record's byte `same` has to equal (0x50588847), else the filter resets
+// Each form once on E143, E146 and E147 (X, a byte scan). No other body has the filter's: undefined (E148 has the loads
+// behind another head, not read). Throws where a part is missing beside it.
+const SMOOTH_LOADS = [0xfc, 0xae, null, null, null, null, 0xa0, 0x00, 0xc9, null, 0xfc, 0xac, null, null, null, null, 0xa0, 0x64, 0xc9];
+const SMOOTH_RESET = [0x80, 0x01, 0xcd, null, null, null, 0x10, 0xf0, null, 0xfc, 0x83, null, null, null, null, 0xca];
+const SMOOTH_SAME = [0xf8, 0x44, null, 0x5c, 0x0c, 0xfa, 0x40, null, null, 0xa1, 0xc8];
+const SMOOTH_MODE = [0xf8, 0x40, null, 0xa0, 0x58, 0xc8, null, 0xf0, 0x43, 0xa0, 0x01];
+const SMOOTH_FILL = [0x43, 0x0c, 0xf1, 0xd1, 0x29, null, 0x46, 0x10, 0xf1, 0xe4, 0xf0, 0x50, 0xfe, 0x02, null, null, null, null, 0x10];
+export function aeSmooth(img, loop = aeLoop(img)) {
+  const one = (pat, what, from, to) => oneAt(img, pat, 'aeSmooth', what, from, to), no = (what) => { throw new Error(`aeSmooth: a filter without ${what}`); };
+  const at = one(SMOOTH_LOADS, 'loads of the filter\'s state');
+  if (at === null || loop === undefined) return undefined;
+  const state = u32(img, at + 2), abs = (o) => 0x50000000 + o;
+  const entry = one([0xf8, 0x97, null, 0xf1, 0xd5, 0xf8, 0x97, null, 0x43, 0x0c], 'heads of the filter', at - 0x30, at);
+  if (entry === null) return undefined;
+  const reset = one(SMOOTH_RESET, 'calls of its reset', at, at + 0x60) ?? no('its reset');
+  const same = one(SMOOTH_SAME, 'tests of the record against its block', at, at + 0xa0) ?? no('its record\'s test');
+  const mode = one(SMOOTH_MODE, 'callers that test the exposure mode') ?? no('its caller\'s exposure mode');
+  const fill = one(SMOOTH_FILL, 'fillers of the exposure\'s context') ?? no('its context\'s filler');
+  const set = one([0xde, 0x00, 0x00, 0xfc, 0x83, ...le32(state), 0xde, 0x00, 0x00], 'setters of its state') ?? no('its state\'s setter');
+  let get = entry + 10;
+  while (get < entry + 16 && callAt(img, get) === null) get++;
+  const ctx = callAt(img, get)?.to ?? no('its context');
+  if (img[ctx] !== 0xfc || img[ctx + 6] !== 0xf9 || img[ctx + 7] !== 0x14) no('the context\'s size');
+  if (u32(img, fill + 14) !== loop.state) no('the phase aeLoop reads');
+  return { filter: abs(entry), reset: abs(callAt(img, reset + 2).to), set: abs(set + 3), state, ctx: abs(ctx), ctx_size: img[ctx + 8], fill: abs(fill), movie: img[fill + 5], mode: img[mode + 2],
+    other: abs((callAt(img, same - 5) ?? no('its record\'s block')).to), other_at: img[same + 2], same: img[same + 7] | img[same + 8] << 8 };
+}
+
+// Where the filter of aeSmooth takes the metering's kind among its stack arguments, as an offset from the caller's sp: 8 on
+// E143, 12 on E146 and E147, whose callers give a byte of the request (+152, +156) before the face's kind and it (E146
+// 0x5056fa7f, E147 0x5057fe57; D). Read in the filter at the address filter: it keeps the kind, `movbu (n,sp),d0; movbu
+// d0,(kept)` (E143 0x5058a90c, E147 0x5057b6ed), and n counts from its own frame, whose size its first `ret` has
+// (0x5058a9b8, 0x5057b7a2). Throws where either is missing.
+export function smoothMetering(img, filter) {
+  const at = filter - 0x50000000, one = (pat, what) => oneAt(img, pat, 'smoothMetering', what, at, at + 0x140);
+  const kept = one([0xf8, 0xb8, null, 0xfc, 0x82, null, null, null, null, 0xca], 'stores of the metering\'s kind'), ret = one([0x18, 0xdf, 0xf0, null], 'returns of the filter');
+  if (kept === null || ret === null) throw new Error('smoothMetering: a filter that keeps no kind of metering');
+  const n = img[kept + 2] - img[ret + 3];
+  if (n !== 8 && n !== 12) throw new Error(`smoothMetering: the metering's kind at ${n} of the caller's stack`);
+  return n;
+}
+
 // The metering job of the 16 bodies aeMeter knows nothing of (fact 'ae_meter_old', src/lab/camapp.mjs S-METER;
 // docs/model-survey.md 201). They have no request ring and no job address in a message: a task waits on an event flag
 // and calls the job, which takes no argument and reads its request through pointers in uncached statics. Read in this
@@ -2196,6 +2272,8 @@ export function aeLoop(img) {
 //             the function `BV = word - reference + std + correction` (0x5040b32f)
 //   target    the level the exposure aims at, of 4095, or of 1023 where it is 161: the factor of the shutter ratio
 //             (0x5041ea11, E118 0x5059c218)
+//   place     how TAKE places the spot (oldPlace below)
+//   movie     the read-outs with 14 rows, a movie's (oldMovie below)
 // Returns the values, or undefined where no such loop calls such a job (E143, E146, E147); throws where a part is
 // missing or found twice.
 const OLD_WAIT = [0x80, 0xff, 0x42, 0x04, 0xfc, 0xac, null, null, null, null, null, 0x18];
@@ -2203,6 +2281,71 @@ const OLD_TARGETS = [[0x1d, 0xf6, 0x07, 0xea, 0xf1, 0x0b, 0x8e, 0xf8, 0xc6, 0x02
   [0xef, 0xf6, 0x04, 0xf2, 0xd0, 0x85, 0x04, 0xf2, 0x64, 0xfb, 0x00, null, null, 0xf1, 0xe2]];
 const OLD_LOG = [0xf1, 0x11, 0xe1, 0xf1, 0xd4, 0xe4, 0x18, 0xde, 0x80, 0x04];           // the function `linear` is told by
 const OLD_JOB_SPAN = 0xe00, OLD_CELLS_SPAN = 0x40000;                                     // the job with its helpers; the cells' library lies before it
+// How TAKE of these bodies places the spot (docs/hle-gaps/4.3.md 4.3.88; docs/model-survey.md, finding 222), {on, mode, spot,
+// fn, at, user, points}: the readers of the metering mode and of the spot's kind (E144 0x5044374b, 0x5044378c: the settings 0x80a1 and
+// 0x9699 behind the question whether the camera is at its movie position, `on` 0x50579cec), one of each on the 16 bodies;
+// the function to ask, and where in its block (a0) the place's 8 bytes go, asked with the mode in d0 and the kind in d1.
+// On E118, E122, E130 and E133 that is the placer itself (E130 0x50416dff), which reads the AF target by itself; on E125,
+// E134, E137, E139, E140, E142, E144 and E148 the one filler of its exposure block (E144 0x5044216e), which hands it the
+// AF block (the call 0x50442296). The placer is the one function that takes the AF target of a picture of 640 x 480 to
+// percent and back (`udf00 480,d1` behind `add 100,d1`). user: the place the user interface gives, which goes before the AF
+// target (E144 0x62134de8, as the placer loads it, 0x50442fec). points: where the AF points lie in the picture of 640 x
+// 480, {table, stride, at, count}, the table its bounds-checked reader indexes with a point's number (E144 0x506bb56f:
+// 121 points, x and y at +8 of 12 bytes; E118 0x503fe975: 81, of 4 bytes). The last four are null on E120, E129, E132 and E145, which have none (X, a byte
+// scan): there the settings that link the spot are the menu's alone, and E120's job has no place for it either.
+const OLD_READER = [0xfc, 0xcc, 0x51, 0x85, 0x00, 0x00, 0xfc, 0xa0, null, null, null, null, 0x04, 0xdd, null, null, null, null, null, null, 0x14, 0xa0, 0x01, 0xc8, 0x0e,
+  0xdd, null, null, null, null, null, null, 0x14, 0xa0, 0x00, 0xc9, 0x19, 0xfc, 0xcc];
+const OLD_PLACERS = [[0x43, 0x04, 0xf8, 0x96, 0x0b, 0xf8, 0x92, 0x09, 0x2c, 0x61, 0x67], [0x47, null, 0xf8, 0x96, null, 0xf8, 0x92, null, 0x93]], OLD_TO_PIXELS = [0xfb, 0x01, 0xe0, 0x01, 0xf2, 0xd1, 0x2c, 0xc8, 0x00];
+const OLD_USER = [0xfc, 0xdd, null, null, null, null, 0x3c, 0x20, 0x10], OLD_BAD_POINT = [0xfc, 0xcc, 0x01, 0x10, 0x81, 0x0f];
+const OLD_POINTS = [{ pat: [0x00, 0x14, 0x54, 0xf1, 0xe1, 0xfc, 0xd1], at: 0, stride: () => 4 }, { pat: [0x00, 0x14, 0xf9, 0x14, null, 0xfc, 0xc0, null, null, null, null, 0x95, 0x08], at: 8, stride: (img, o) => img[o + 4] },
+  { pat: [0x00, 0x14, 0xf8, 0xc0, null, 0xfc, 0xc0, null, null, null, null, 0x95, 0x08], at: 8, stride: (img, o) => 1 << img[o + 4] }];
+const OLD_FILLER = [0x86, 0x2d, null, 0x00, 0x83, 0x00, 0x93, 0x3c, 0x20, 0x08, 0x43, 0x04, 0xdd], OLD_FILL_CALL = [0xfa, 0xd3, null, 0x00, 0x9d, 0x8c, 0xcd];
+function oldPlace(img) {
+  const rule = 'aeMeterOld', D = (o) => 0x50000000 + o, no = (what) => { throw new Error(`${rule}: the spot's placer without ${what}`); };
+  const mode = oneAt(img, [...OLD_READER, 0xa1, 0x80], rule, 'readers of the metering mode') ?? no('the reader of its mode');
+  const spot = oneAt(img, [...OLD_READER, 0x99, 0x96], rule, 'readers of the spot\'s kind') ?? no('the reader of its kind');
+  const on = callAt(img, mode + 25).to, pixels = oneAt(img, OLD_TO_PIXELS, rule, 'placers of the spot');
+  if (callAt(img, spot + 25).to !== on) no('one test of the movie position');
+  const out = { on: D(on), mode: D(mode), spot: D(spot), fn: null, at: null, user: null, points: null };
+  if (pixels === null) return out;
+  const heads = OLD_PLACERS.map((pat) => oneAt(img, pat, rule, 'heads of the spot\'s placer', pixels - 0x180, pixels));
+  if (heads.filter((h) => h !== null).length !== 1) no('one head');
+  const head = heads[0] ?? heads[1], user = oneAt(img, OLD_USER, rule, 'loads of the user\'s place', head, head + 0x40) ?? no('the user\'s place');
+  // the readers of the points: what follows the report of a number past the last, `cmp N,d1; blt` before it
+  const points = OLD_POINTS.flatMap(({ pat, at, stride }) => findBytes(img, pat).flatMap((o) => {
+    let bad = false, count = null;
+    for (let p = o - 0x60; p < o; p++) { if (bytesAt(img, p, OLD_BAD_POINT)) bad = true; else if (img[p] === 0xa5 && Math.sqrt(img[p + 1]) % 1 === 0 && img[p + 1] > 1 && img[p + 2] >> 4 === 0xc) count = img[p + 1]; }
+    return bad && count !== null ? [{ table: u32(img, o + pat.indexOf(0xfc) + 2), stride: stride(img, o), at, count }] : [];
+  }));
+  if (new Set(points.map((v) => JSON.stringify(v))).size !== 1) no(`one table of the AF points (${points.length})`);
+  Object.assign(out, { user: u32(img, user + 2), points: points[0] });
+  if (heads[0] !== null) return { ...out, fn: D(heads[0]), at: 0 };
+  const calls = findBytes(img, OLD_FILL_CALL).filter((p) => callAt(img, p + 6)?.to === heads[1]);
+  if (calls.length !== 1) no(`one caller (${calls.length})`);
+  const filler = oneAt(img, OLD_FILLER, rule, 'fillers of the exposure block', calls[0] - 0x180, calls[0]) ?? no('its filler');
+  return { ...out, fn: D(filler), at: img[calls[0] + 2] };
+}
+// The movie's read-outs of these bodies (docs/model-survey.md, finding 222), {full, grids}: the pixels [width, height] of
+// the picture whose grid has 18 x 14 cells, in the order of the job's `rows14`, and of the whole sensor, the largest one of
+// 4:3. EXP fills one row of its grid table for each kind of read-out in a function of its own (E144 0x5041d777 on), as
+// constants: `mov W,d0; movhu d0,(..); mov H,d0; movhu d0,(..)`, then `mov 18,d0; movbu ..; mov 14,d0; movbu ..`. E118, E120
+// and E122 have one, E129, E132 and E145 two, the others three (D: 2296 x 1326, 4088 x 2348 and 5192 x 2800; E130 and E133
+// 2312 x 1330), E148 three more behind them, which its table of capture modes does not name. The third of E130 and E133 is
+// wider than their sensor of 4624 x 3472 and left out.
+const OLD_ROWS14 = [0x82, 0x92].map((m) => [0x80, 0x12, 0xf8, m, null, 0x80, 0x0e, 0xf8, m, null]), OLD_ROWS_SPAN = 0xa00;
+function oldMovie(img, modes) {
+  const u16 = (o) => img[o] | img[o + 1] << 8, no = (what) => { throw new Error(`aeMeterOld: the movie's read-outs without ${what}`); };
+  // (the sizes are followed by two of an offset, 241 each: a picture is less than 2.5 times as wide as high)
+  const size = (p) => (img[p] === 0x2c && img[p + 3] === 0xf8 && (img[p + 4] & 0xef) === 0x83 && img[p + 6] === 0x2c && img[p + 9] === 0xf8 && img[p + 10] === img[p + 4] && img[p + 11] === img[p + 5] + 2 && u16(p + 1) < 2.5 * u16(p + 7)
+    ? [u16(p + 1), u16(p + 7)] : null);
+  const at = OLD_ROWS14.flatMap((pat) => findBytes(img, pat)).sort((a, b) => a - b);
+  if (!at.length) no('one of 14 rows');
+  const grids = at.slice(0, modes).map((o) => { for (let p = o - 12; p > o - 0x40; p--) if (size(p)) return size(p); return no(`its size at ${h8(0x50000000 + o)}`); });
+  let full = null;
+  for (let p = at[0] - 0x100; p < at[0] + OLD_ROWS_SPAN; p++) { const v = size(p); if (v && Math.abs(v[0] * 3 - v[1] * 4) < 100 && v[0] > (full?.[0] ?? 0)) full = v; }
+  if (full === null || full[0] < grids[0][0]) no('the whole sensor\'s');
+  return { full, grids: grids.filter((g) => g[0] <= full[0]) };
+}
 export function aeMeterOld(img) {
   const rule = 'aeMeterOld', u16 = (o) => img[o] | img[o + 1] << 8, D = (o) => h8(0x50000000 + o), s16 = (o) => u16(o) << 16 >> 16;
   const uncached = (v) => v >>> 28 === 0xa, bit = (o) => (bytesAt(img, o, [0x85, 0x01, 0x95, 0x01]) ? 1 : bytesAt(img, o, [0xfc, 0xcd, 0, 0, 0, 0xff, 0x95, 0x01]) ? 0x01000000 : null);
@@ -2288,7 +2431,7 @@ export function aeMeterOld(img) {
   const targets = OLD_TARGETS.flatMap((pat) => findBytes(img, pat).map((p) => u16(p + pat.indexOf(null))));
   if (targets.length !== 1) no(`one target level (${targets.length})`);
   return { loop: 0x50000000 + loop, job: 0x50000000 + job, flag: u32(img, w + 6), bit: mask, kind: k.word, request, record: pair - grids[0], grids: grids[0], frame, ...out,
-    areas, state: areas - 4 - state_size, state_size, rows14: c.map((t) => t.mode), frames2: two[0]?.mode ?? null, low: [...low][0], linear: !findBytes(img, OLD_LOG).some((p) => p > cells && p < job), target: targets[0] };
+    areas, state: areas - 4 - state_size, state_size, rows14: c.map((t) => t.mode), frames2: two[0]?.mode ?? null, low: [...low][0], linear: !findBytes(img, OLD_LOG).some((p) => p > cells && p < job), target: targets[0], place: oldPlace(img), movie: oldMovie(img, c.length) };
 }
 
 // The event that ends a GUI animation (fact 'gui_events.animation_end', src/lab/camapp.mjs S-ANIMATION; docs/hle-gaps/

@@ -725,7 +725,6 @@ function ballStrip(n, Y, spacing) {
 // The strips by pattern, as scene.mjs drawLayer asks them: the colour and opacity of points x[from..to) at Y, s apart,
 // times their opacity into the planes at o + from and on. same: the points are the last call's, at another Y
 const STRIPS = { sky: skyStrip, trees: treesStrip, post: postStrip, rider: riderStrip, ball: ballStrip };
-export const isPark = (pattern) => Object.hasOwn(STRIPS, pattern);
 export function parkStrip(pattern, x, from, to, Y, s, [lr, lg, lb, la], o, same = false) {
   const n = to - from;
   if (!same) {
@@ -736,15 +735,15 @@ export function parkStrip(pattern, x, from, to, Y, s, [lr, lg, lb, la], o, same 
   STRIPS[pattern](n, Y, s);
   for (let i = 0, j = o + from; i < n; i++, j++) { const full = A[i] > FULL; lr[j] = R[i]; lg[j] = G[i]; lb[j] = B[i]; la[j] = full ? 1 : A[i]; }
 }
-// ... and as PATTERNS has them: one point, its colour not yet times its opacity
-const point = (strip) => (x, y, o, s = 0) => {
+// ... and as PATTERNS has them: one point, its colour not yet times its opacity; `strip`: parkStrip for it
+const point = (name, strip) => Object.assign((x, y, o, s = 0) => {
   room(1);
   X[0] = x; rising = false;
   strip(1, y, s);
   const a = A[0] > FULL ? 1 : A[0], k = a > 0 ? 1 / a : 0;
   o[0] = R[0] * k; o[1] = G[0] * k; o[2] = B[0] * k; o[3] = a;
-};
-export const PARK = Object.fromEntries(Object.entries(STRIPS).map(([name, strip]) => [name, point(strip)]));
+}, { strip: parkStrip.bind(null, name) });
+export const PARK = Object.fromEntries(Object.entries(STRIPS).map(([name, strip]) => [name, point(name, strip)]));
 
 // Where each can be opaque (scene.mjs EXTENTS): rectangles [X0, Y0, X1, Y1] (m), a pixel's edge at the widest s included
 export const PARK_EXTENTS = {
@@ -753,3 +752,9 @@ export const PARK_EXTENTS = {
   rider: [[-0.91, -1.61, 0.91, 0.3], [-INF, PATH_END - 0.01, INF, -EYE]],
   ball: [[-0.12, -0.16, 0.12, 0.08]],
 };
+
+// for the other drawings (scenedraw.mjs, scenerace.mjs)
+// lane: the noise at x, y by the row k of ROWS, for points asked along a strip
+const noiseAt = (x, y) => { if (lattice === null) makeLattice(); return noise(x, y); };
+const lane = (k, x, y) => { if (rowY[k] !== y) { if (lattice === null) makeLattice(); row(k, y); } return on(k, x); };
+export { noiseAt as noise, lane, clamp01, smooth, hash, cover, left, GLYPHS, EYE };

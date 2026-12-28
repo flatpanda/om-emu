@@ -9,11 +9,11 @@
 //                         rotate (or at the rotated and closed monitor), no-outputoff at the monitor turned to the body
 //   monitorClosedSession  the monitor turned to the body, under the body's own control camapp (3 on E143, E146 and E147,
 //                         where the firmware opens each display itself; else 1, where S-TRAACK's request has it opened):
-//                         no output is a black TFT; MENU and PLAY show their screen on the EVF, a picture with no error,
+//                         no output is a black TFT of its own size; MENU and PLAY show their screen on the EVF, a picture with no error,
 //                         and go back to no output; the eye at the finder and away; the TFT's picture when the monitor is
 //                         turned back; the monitor turned to the body in the menu, then PLAY; on E148, the monitor open,
 //                         the menu's EVF Adjust on the EVF and back.
-//                         Control: output-unfollowed ends in a storm, or keeps the TFT (camapp 3)
+//                         Control: output-unfollowed keeps the TFT, with no error (camapp 3: the TFT, and the EVF opened)
 //   node emu/test/test_monitorrotate.mjs [units|session|closed ...]
 import fs from 'node:fs';
 
@@ -21,6 +21,8 @@ export const REQUEST = { E118: 12963, E120: 12963, E122: 12963, E125: 12963, E12
   E137: 588, E139: 588, E140: 588, E142: 588, E143: 588, E144: 588, E145: 588, E146: 588, E147: 588, E148: 588 };
 // the bodies whose monitor turns to the body: rotated and not lifted (closed) getOutputDisplay answers 1, no output
 const OFF = new Set(['E118', 'E122', 'E125', 'E134', 'E137', 'E139', 'E143', 'E144', 'E146', 'E147', 'E148']);
+// the bodies whose UI_IN tables lack a switch of the monitor (0x2401, 0x2402; D): the steps with it are left out there
+const NO_ROTATE = new Set(['E120', 'E129', 'E130', 'E132', 'E145']), NO_LIFT = new Set(['E129', 'E132', 'E133', 'E142', 'E145']);
 // with no output the application leaves the menu and playback for the shooting screen (X: under control camapp 3 too)
 const SHOOTING = 0x0108;
 // and so it does with the output kept where the rotated monitor is the self portrait's (MONITOR_POSITION 3, X)
@@ -63,7 +65,7 @@ async function open(mutant, camapp = '1') {
       const seq = pl.submit(x.type === 'wait' ? { type: 'token', token: `WAIT:${x.ms}` } : x);
       pl.tick();
       const r = pl.pop_result(seq);
-      if (r?.error) return r.error;
+      if (!r || r.error) return r?.error ?? 'no result after its tick';
     }
     return null;
   };
@@ -79,6 +81,7 @@ export async function monitorRotateSession() {
   const x = await open(null);
   if (x.s().camapp.native_tra) { ok(false, `${MODEL}: the session is under control camapp 3`); return t; }
   const uiin = (id) => (BY_ID.get(id).status === 'wired' ? BY_ID.get(id).uiin[5] : null), rot = uiin('rotate'), lift = uiin('monitor');
+  ok((rot === null) === NO_ROTATE.has(MODEL) && (lift === null) === NO_LIFT.has(MODEL), `${MODEL}: rotate ${rot === null ? 'not ' : ''}wired, lift ${lift === null ? 'not ' : ''}wired`);
   const at = (id, state) => `switch:${id}=${state === 0 ? (id === 'rotate' ? rot : lift) : 1 - (id === 'rotate' ? rot : lift)}`;
   const steps = [
     ...(rot === null ? [] : [['rotated', at('rotate', 0)], ['back', at('rotate', 1)]]),
@@ -125,12 +128,13 @@ export async function monitorRotateSession() {
 
 export async function monitorClosedSession() {
   const t = tester(), { ok } = t;
-  const { MODEL } = await import('../src/fw/model.mjs');
+  const { MODEL, MODEL_INFO } = await import('../src/fw/model.mjs');
   const { BY_ID } = await import('../src/lab/play.mjs');
   const { OPENED_WORD, DEVICE } = await import('../src/lab/display.mjs');
   if (!OFF.has(MODEL)) { ok(false, `${MODEL}: its monitor turns to the body at no position`); return t; }
-  const rot = BY_ID.get('rotate').uiin[5], lift = BY_ID.get('monitor').uiin[5], steps = ['s1', 'wait:1000', `switch:monitor=${1 - lift}`, `switch:rotate=${rot}`, 'wait:300'];
   const x = await open(null, null);
+  // (the polarities once the session has laid out the body's own switches: E125's monitor is not as E143's)
+  const rot = BY_ID.get('rotate').uiin[5], lift = BY_ID.get('monitor').uiin[5], steps = ['s1', 'wait:1000', `switch:monitor=${1 - lift}`, `switch:rotate=${rot}`, 'wait:300'];
   const now = () => { const s = x.s(), [w, h, raw] = s.frame('boundary', true); return { shown: s.output_off() ? 'none' : s.device, size: `${w}x${h}`, colours: new Set(new Uint32Array(raw.buffer, raw.byteOffset, w * h)).size }; };
   const native = x.s().camapp.native_tra, opened = () => (native ? x.lab().sim.u32(OPENED_WORD) >>> 0 : null);
   const go = (token, shown, gui) => {
@@ -139,7 +143,7 @@ export async function monitorClosedSession() {
     let at;
     try { at = now(); } catch (e) { at = { shown: e.message.slice(0, 200) }; }
     const mask = native ? (shown === 'none' ? 0 : DEVICE[shown].mask) : null;
-    ok(err === null && at.shown === shown && (shown === 'none' ? at.colours === 1 : at.colours > 5) && opened() === mask && (gui === undefined || (x.lab().state() === SHOOTING) === (gui === SHOOTING)),
+    ok(err === null && at.shown === shown && (shown === 'none' ? at.colours === 1 && at.size === MODEL_INFO.panels[x.s().device].join('x') : at.colours > 5) && opened() === mask && (gui === undefined || (x.lab().state() === SHOOTING) === (gui === SHOOTING)),
       `${MODEL}, closed, ${token}: ${JSON.stringify(at)}, want ${shown}; opened ${opened()}, GUI ${x.lab().state().toString(16)} ${err ?? ''}`);
     return true;
   };
@@ -170,14 +174,17 @@ export async function monitorClosedSession() {
   const c = await open('output-unfollowed', null);
   let err = null;
   for (const token of [...steps, 'menu']) if ((err = c.step(token)) !== null) break;
-  ok(native ? c.s().device === 'tft' && (c.lab().sim.u32(OPENED_WORD) >>> 0) === DEVICE.evf.mask : err !== null || c.s().device === 'tft', `${MODEL}: control output-unfollowed: ${err?.slice(0, 160) ?? c.s().device}`);
+  ok(native ? c.s().device === 'tft' && (c.lab().sim.u32(OPENED_WORD) >>> 0) === DEVICE.evf.mask : err === null && c.s().device === 'tft', `${MODEL}: control output-unfollowed: ${err?.slice(0, 160) ?? c.s().device}`);
   return t;
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const which = process.argv.slice(2);
+  const parts = [['units', monitorRotateUnits], ['session', monitorRotateSession], ['closed', monitorClosedSession]];
+  const { partNamed } = await import('./testrun.mjs');
+  partNamed(which, parts.map(([name]) => name));
   let failed = 0;
-  for (const [name, fn] of [['units', monitorRotateUnits], ['session', monitorRotateSession], ['closed', monitorClosedSession]]) {
+  for (const [name, fn] of parts) {
     if (which.length && !which.includes(name)) continue;
     if (!which.length && fn === monitorClosedSession && !OFF.has(process.env.OM_EMU_MODEL ?? 'E143')) continue;
     const r = await fn();

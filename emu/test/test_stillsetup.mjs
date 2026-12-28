@@ -36,19 +36,19 @@
 //                       failed build's path) and freed after the shot, the picture is written, S-PIPETEX is in
 //                       use and S-PROCOPY is not (the texture lies in REC's work pool, on the bus's memory: the
 //                       copies move their bytes); control: the start's picture mode written back (E147's ART: Pop Art,
-//                       100), the next shot never calls the builder. Once with the whole NAND from the .BIN and once
-//                       with the extract, which keeps the resource 0x8001 the build reads (src/fw/nand.mjs
+//                       100), the next shot never calls the builder. With the whole NAND from the .BIN; the next
+//                       one reads the resource 0x8001 the build needs from the extract (src/fw/nand.mjs
 //                       KEPT_RESOURCES)
 //   grainyDetentSession (E143, E146 and E147, the extract) Grainy Film by the camera's own controls: E143 and E146 OK
 //                       and the main dial on the Super Control Panel's Picture Mode cell, E147 the sub dial at ART;
 //                       the shot writes its picture with the texture built
-//   grainAfterShotSession (E143; the .BIN) Grainy Film after a normal shot of the session, chosen by keys: the first
+//   grainAfterShotSession (E143; the extract) Grainy Film after a normal shot of the session, chosen by keys: the first
 //                       shot runs REC's pool decision (MM's mode 2); OK opens the Super Control Panel on its Picture
 //                       Mode cell and the main dial goes to Grainy Film, each detent's settings callback running the
 //                       decision, which sets mode 1 at the first art filter; the Grainy Film shot then builds its
-//                       texture and writes the session's second picture (with the .BIN and with the extract). Control:
-//                       the raw settings write runs no decision, and the shot ends in the error that names MM's retried
-//                       request (4.3.54, 4.3.66)
+//                       texture and writes the session's second picture. Control: the raw settings
+//                       write runs no decision, and the shot ends in the error that names MM's retried request (4.3.54,
+//                       4.3.66)
 //   mmRetryForms      (the main blocks of E143, E146 and E147; with --grain-after) the rule's mode word and retry sleep
 //   node emu/test/test_stillsetup.mjs [--session] [--grain] [--grain-detent] [--grain-after] [--caduceus]
 //                       (OM_EMU_MODEL=E147; --grain and --grain-detent also E143 and E146; --grain-after E143 only)
@@ -245,8 +245,9 @@ export async function caduceusSetupSession() {
 // picture mode set to Grainy Film through the firmware's own settings write (a call the summary lists), S2; the stock
 // set-up asks the cached texture builder for its texture, whose build runs the pipeline block's texture program
 // (S-PIPETEX) a column at a time and copies the first band down the texture with the imgpro unit, and the
-// picture is written. The build reads the resource 0x8001, a large-data record of 2359296 bytes: once from the whole
-// NAND of the .BIN (openSession's nand 'bin'), once from the extract, which keeps it by its id (4.8.md 4.8.43).
+// picture is written. The build reads the resource 0x8001, a large-data record of 2359296 bytes, here from the whole
+// NAND of the .BIN (openSession's nand 'bin'); grainyDetentSession builds it from the extract, which keeps it by its id
+// (4.8.md 4.8.43).
 // Control: with the start's picture mode written back (E147's ART: Pop Art, 100) the next shot never calls the builder.
 // Each body's points (D, read on each): the stock set-up, its call of the cached texture builder and the return there,
 // the builder, its build, the build's request issue (one a column) and its band copy calls; the builder after the
@@ -285,36 +286,34 @@ export async function grainyFilmSession() {
   };
   const c = (counts, a) => counts[h8(a)] ?? 0;
   const mode = (st) => Number(st(`call:${h8(GET)}:d0=38017,d1=0,a0=0`).regs?.d0 ?? -1) & 0xff;
-  for (const nand of ['bin', 'extract']) {
-    const s = await openSession({ model: MODEL, nand, say: () => {} });
-    let failed = null;
-    const st = (tok) => { if (failed) return {}; const r = s.step(tok); if (!r.ok) failed = { tok, error: String(r.error) }; return r; };
-    try {
-      ['wait:1500', ...(G.dial === null ? [] : [`switch:creative_dial=${G.dial}`, 'wait:800'])].forEach(st);
-      const m0 = mode(st);
-      st(`call:${h8(PUT)}:d0=38017,d1=0,a0=0,a1=${GRAINY}`);
-      const m1 = mode(st);
-      ok(m1 === GRAINY, `the settings write gave the art filter Grainy Film: setting 38017 reads ${m1}, want ${GRAINY}`);
-      const c1 = shoot(s, st);
-      ok(!failed && c(c1, SETUP) === 1 && c(c1, TXGET) === 1 && c(c1, BUILD) === 1 && c(c1, SETUP_BACK) === 1,
-        `Grainy Film: the stock set-up asks the texture builder once, it builds once and comes back to the set-up: ${JSON.stringify(c1)} ${failed ? JSON.stringify(failed).slice(0, 600) : ''}`);
-      ok(c(c1, BUILD_ISSUE) === 4 && c(c1, BUILD_COPY) === 2,
-        `Grainy Film: the build's requests, one a 1536-pixel column of the 5184-pixel texture, 4, and its band copies down its 3888 rows, 2: ${c(c1, BUILD_ISSUE)}, ${c(c1, BUILD_COPY)}`);
-      ok(c(c1, TEX_READY) === 1 && c(c1, TEX_FAILED) === 0 && c(c1, TEX_FREED) === 1,
-        `Grainy Film: the build succeeds (the object made ready once, the failed build's release never) and the object is freed once after the shot: ${c(c1, TEX_READY)}, ${c(c1, TEX_FAILED)}, ${c(c1, TEX_FREED)}`);
-      const ex = st('exif:DCIM/100OMSYS/*.JPG');
-      ok(ex.ok && /OM-[13]/.test(ex.exif?.Model ?? ''), `Grainy Film: S2 wrote its picture: ${JSON.stringify(ex.exif?.Model)} ${failed ? JSON.stringify(failed).slice(0, 300) : ''}`);
-      // the control, after (E143: a Grainy Film shot after another shot, the mode written raw, stalls in MM's allocation,
-      // docs/hle-gaps/4.3.md 4.3.54, 4.3.66): the picture mode the start had, the builder never called
-      st(`call:${h8(PUT)}:d0=38017,d1=0,a0=0,a1=${m0}`);
-      const m2 = mode(st), c2 = shoot(s, st);
-      ok(!failed && m2 === m0 && (G.dial === null ? m0 !== GRAINY : m0 === POPART) && c(c2, TXGET) === 0 && c(c2, BUILD) === 0,
-        `${G.dial === null ? 'the start\'s picture mode' : 'ART at its own art filter'} again (setting 38017 ${m2}, the start's ${m0}${G.dial === null ? '' : `, want Pop Art ${POPART}`}): the texture builder never: ${JSON.stringify(c2)} ${failed ? JSON.stringify(failed).slice(0, 300) : ''}`);
-    } finally {
-      const sum = s.close();
-      ok(['S-PIPETEX', 'A-IMGPIPE-1', 'A-IMGPRO-1'].every((l) => sum.stand_ins.includes(l)) && !sum.stand_ins.includes('S-PROCOPY'), `Grainy Film: the stand-ins in use name the texture program, and the copies move their bytes: ${JSON.stringify(sum.stand_ins.filter((l) => /PIPE|PRO/.test(l)))}`);
-      ok(sum.pokes.length === 0 && sum.harness_inputs.length === 0, `no poke and no harness input (the settings write is a call): ${JSON.stringify({ pokes: sum.pokes, harness: sum.harness_inputs })}`);
-    }
+  const s = await openSession({ model: MODEL, nand: 'bin', say: () => {} });
+  let failed = null;
+  const st = (tok) => { if (failed) return {}; const r = s.step(tok); if (!r.ok) failed = { tok, error: String(r.error) }; return r; };
+  try {
+    ['wait:1500', ...(G.dial === null ? [] : [`switch:creative_dial=${G.dial}`, 'wait:800'])].forEach(st);
+    const m0 = mode(st);
+    st(`call:${h8(PUT)}:d0=38017,d1=0,a0=0,a1=${GRAINY}`);
+    const m1 = mode(st);
+    ok(m1 === GRAINY, `the settings write gave the art filter Grainy Film: setting 38017 reads ${m1}, want ${GRAINY}`);
+    const c1 = shoot(s, st);
+    ok(!failed && c(c1, SETUP) === 1 && c(c1, TXGET) === 1 && c(c1, BUILD) === 1 && c(c1, SETUP_BACK) === 1,
+      `Grainy Film: the stock set-up asks the texture builder once, it builds once and comes back to the set-up: ${JSON.stringify(c1)} ${failed ? JSON.stringify(failed).slice(0, 600) : ''}`);
+    ok(c(c1, BUILD_ISSUE) === 4 && c(c1, BUILD_COPY) === 2,
+      `Grainy Film: the build's requests, one a 1536-pixel column of the 5184-pixel texture, 4, and its band copies down its 3888 rows, 2: ${c(c1, BUILD_ISSUE)}, ${c(c1, BUILD_COPY)}`);
+    ok(c(c1, TEX_READY) === 1 && c(c1, TEX_FAILED) === 0 && c(c1, TEX_FREED) === 1,
+      `Grainy Film: the build succeeds (the object made ready once, the failed build's release never) and the object is freed once after the shot: ${c(c1, TEX_READY)}, ${c(c1, TEX_FAILED)}, ${c(c1, TEX_FREED)}`);
+    const ex = st('exif:DCIM/100OMSYS/*.JPG');
+    ok(ex.ok && /OM-[13]/.test(ex.exif?.Model ?? ''), `Grainy Film: S2 wrote its picture: ${JSON.stringify(ex.exif?.Model)} ${failed ? JSON.stringify(failed).slice(0, 300) : ''}`);
+    // the control, after (E143: a Grainy Film shot after another shot, the mode written raw, stalls in MM's allocation,
+    // docs/hle-gaps/4.3.md 4.3.54, 4.3.66): the picture mode the start had, the builder never called
+    st(`call:${h8(PUT)}:d0=38017,d1=0,a0=0,a1=${m0}`);
+    const m2 = mode(st), c2 = shoot(s, st);
+    ok(!failed && m2 === m0 && (G.dial === null ? m0 !== GRAINY : m0 === POPART) && c(c2, TXGET) === 0 && c(c2, BUILD) === 0,
+      `${G.dial === null ? 'the start\'s picture mode' : 'ART at its own art filter'} again (setting 38017 ${m2}, the start's ${m0}${G.dial === null ? '' : `, want Pop Art ${POPART}`}): the texture builder never: ${JSON.stringify(c2)} ${failed ? JSON.stringify(failed).slice(0, 300) : ''}`);
+  } finally {
+    const sum = s.close();
+    ok(['S-PIPETEX', 'A-IMGPIPE-1', 'A-IMGPRO-1'].every((l) => sum.stand_ins.includes(l)) && !sum.stand_ins.includes('S-PROCOPY'), `Grainy Film: the stand-ins in use name the texture program, and the copies move their bytes: ${JSON.stringify(sum.stand_ins.filter((l) => /PIPE|PRO/.test(l)))}`);
+    ok(sum.pokes.length === 0 && sum.harness_inputs.length === 0, `no poke and no harness input (the settings write is a call): ${JSON.stringify({ pokes: sum.pokes, harness: sum.harness_inputs })}`);
   }
   return t;
 }
@@ -388,9 +387,9 @@ export async function grainAfterShotSession() {
   const SHOT = 's1:down wait:300 s2:down wait:300 s2:up s1:up wait:5000'.split(' ');
   const watch = [G.setup, G.builder, G.build, G.issue, G.copy, G.back, G.ready, G.failed, G.freed, M.decide, M.setter, M.sleep, M.changed].map(h8);
   const c = (counts, a) => counts[h8(a)] ?? 0;
-  for (const [keys, nand] of [[true, 'bin'], [true, 'extract'], [false, 'extract']]) {
-    const s = await openSession({ model: MODEL, nand, say: () => {} });
-    const who = keys ? `Grainy Film by keys after a shot (${nand})` : 'control, the raw settings write';
+  for (const keys of [true, false]) {
+    const s = await openSession({ model: MODEL, nand: 'extract', say: () => {} });
+    const who = keys ? 'Grainy Film by keys after a shot' : 'control, the raw settings write';
     let failed = null;
     const st = (tok) => { if (failed) return {}; const r = s.step(tok); if (!r.ok) failed = { tok, error: String(r.error) }; return r; };
     const shoot = () => {
@@ -441,7 +440,8 @@ export async function grainAfterShotSession() {
         const ex = st('exif:DCIM/100OMSYS/*.JPG');
         ok(jpgs.length === 2 && ex.ok && /OM-1/.test(ex.exif?.Model ?? ''), `${who}: the session's two pictures are written: ${JSON.stringify(jpgs.map((e) => e.path))} ${JSON.stringify(ex.exif?.Model)}`);
       } else {
-        ok(failed && c(c2, M.sleep) >= 100 && c(c2, G.back) === 1 && c(c2, G.freed) === 0 && sel() !== 1,
+        // (a failed step ends the session: MM's mode at the stall is the error's, which mmRetry reads from the mode word)
+        ok(failed && c(c2, M.sleep) >= 100 && c(c2, G.back) === 1 && c(c2, G.freed) === 0,
           `${who}: the Grainy Film shot after a normal one stalls in MM's allocation (its retry sleep ${c(c2, M.sleep)} times, want 100 or more) after the set-up, the texture never freed, the step failed: ${JSON.stringify(c2)} ${failed ? JSON.stringify(failed).slice(0, 300) : 'not failed'}`);
         ok(/S-RECREQ: MM's still allocation retries for REC_IMAGE/.test(failed?.error ?? '') && /0x0fff6000 bytes, 3647 blocks of 0x11f80, asked by 0x[0-9a-f]+ \(disasm 0x5054b094\)/.test(failed.error) && /has 676 of its 4096 free \(MM's mode 2\)/.test(failed.error) && !/event storm/.test(failed.error),
           `${who}: the error names the request MM retries, not the event storm: ${failed?.error.slice(0, 600)}`);

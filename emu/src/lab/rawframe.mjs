@@ -8,7 +8,8 @@
 // the buffer unwritten, with the reason (geometry() returns {skip}). So does a body whose MM block for the Bayer is no
 // memory of the lab's: E143's bank 0 starts at 0xb8000000, where the lab's DRAM ended at 384 MiB until 2026-11-23;
 // since then the E143 family's DRAM is 512 MiB (src/fw/board.mjs dram_size, src/fw/facts.mjs mmDramSize) and the fill
-// runs by default on E143, E146 and E147 (X, docs/hle-gaps/4.3.md 4.3.14 and 4.3.17).
+// runs by default on E143, E146 and E147 (X, docs/hle-gaps/4.3.md 4.3.14 and 4.3.17). A still with a RAW file gets the
+// scene in the pattern's place (rec.mjs orf_scene, S-ORFSCENE; 4.3.114).
 //
 // Where each value comes from (E143):
 //   the buffer    the shot entry's +2, the handle TAKE's Bayer lookup gives (0x503af9de: the entry's flag 1, `movhu
@@ -44,7 +45,7 @@
 import { A, isUnmapped } from '../fw/model.mjs';
 import { runtime, FirmwareError } from './hle.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
-import { u16 } from '../util/bytes.mjs';
+import { u16, giveBack } from '../util/bytes.mjs';
 
 // a Bayer buffer or MM block the fill cannot use, found on the body at run time
 class RawFrameError extends FirmwareError {}
@@ -139,22 +140,23 @@ export function viewParts(address, size) {
   return [[address, n, 0], [address + n, size - n, n]].filter(([, k]) => k > 0);
 }
 
-// the packed frame (A-RAWFRAME-1), made once per geometry
-let cached = null;
+// the packed frame (A-RAWFRAME-1), an array of the caller's own (32 MB on the three: made for each shot, not kept). Its
+// even rows are all one row, and an odd row is one group of ten pixels over and over
 export function pattern(G) {
-  const key = `${G.bits}:${G.stride}:${G.width}:${G.height}`;
-  if (cached?.key === key) return cached.data;
   if (G.bits !== 12 || G.stride % 10 !== 0 || G.width > G.stride) throw new RangeError(`S-RAWFRAME: no packing for ${G.bits} bits, stride ${G.stride}, width ${G.width}`);
   const row = rowBytes(G), data = new Uint8Array(row * G.height);
+  const put = (q, p0, p1) => { data[q] = p0 & 0xFF; data[q + 1] = p0 >> 8 | (p1 & 0xF) << 4; data[q + 2] = p1 >> 4; };
   for (let y = 0; y < G.height; y++) {
-    const B = Math.round(4095 * y / (G.height - 1)), o = y * row;
-    for (let x = 0; x < G.width; x += 2) {
-      const p0 = y & 1 ? 2048 : Math.round(4095 * x / (G.width - 1)), p1 = y & 1 ? B : 2048;
-      const q = o + pairAt(x);
-      data[q] = p0 & 0xFF; data[q + 1] = p0 >> 8 | (p1 & 0xF) << 4; data[q + 2] = p1 >> 4;
+    const o = y * row;
+    if (!(y & 1)) {
+      if (y) data.copyWithin(o, 0, row); else for (let x = 0; x < G.width; x += 2) put(pairAt(x), Math.round(4095 * x / (G.width - 1)), 2048);
+      continue;
     }
+    const B = Math.round(4095 * y / (G.height - 1)), end = Math.floor(G.width / 10) * 16;
+    for (let x = 0; x < Math.min(10, G.width); x += 2) put(o + pairAt(x), 2048, B);
+    for (let n = 16; n < end; n *= 2) data.copyWithin(o + n, o, o + Math.min(n, end - n));
+    for (let x = end / 16 * 10; x < G.width; x += 2) put(o + pairAt(x), 2048, B);
   }
-  cached = { key, data };
   return data;
 }
 // one pixel of a packed frame (for checks)
@@ -200,25 +202,27 @@ export function handleAddress(sim, handle, G) {
 // frame does not fit MM's block. A block past the bus's 0xc0000000 (bank 0's fifth on: a series' fifth frame, a burst's
 // fifth shot) is outside the CPU's view of the DRAM (docs/hle-gaps/4.3.md 4.3.17): without a bus nothing is written,
 // the record has outside true, and the caller refuses what reads the frame (a RAW file)
-// data: another packed frame in place of the pattern (S-RAWSCENE), or null: the buffer keeps what it holds (a multiple
+// frame: another packed frame in place of the pattern (S-RAWSCENE), or null: the buffer keeps what it holds (a multiple
 // exposure's sum, docs/hle-gaps/4.3.md 4.3.89)
 // bus: om1.bus (src/dev/bus.mjs), where the frame is read by its bus address alone (the DSP's sources, 4.3.97; the RAW
 // codec's, 4.3.105): a block past the view is then written there, where the bus has memory (the board's raw_bank)
-export function rawFrame(lab, shot, G, data = pattern(G), bus = null) {
+export function rawFrame(lab, shot, G, frame = undefined, bus = null) {
   const sim = lab.sim, { handle, address } = bayerAt(lab, shot, G);
   const { n, count, block, base } = poolOf(sim, handle, G);
-  if (n > count || address !== (base + block * (n - 1)) >>> 0) throw new RawFrameError(`S-RAWFRAME: MM's address ${h8(address)} of the handle 0x${handle.toString(16)} is not block ${n} of its pool's first region (base ${h8(base)}, block 0x${block.toString(16)}, ${u16(count, 0)} blocks)`);
-  const size = frameBytes(G);
+  if (n > count || address !== (base + block * (n - 1)) >>> 0) throw new RawFrameError(`S-RAWFRAME: MM's address ${h8(address)} of the handle 0x${handle.toString(16)} is not block ${n} of its pool's first region (base ${h8(base)}, block 0x${block.toString(16)}, ${count} blocks)`);
+  const size = frameBytes(G), data = frame === undefined ? pattern(G) : frame, own = frame === undefined ? data : null;
   if (data !== null && data.length !== size) throw new RangeError(`S-RAWFRAME: a frame of ${data.length} bytes, want ${size}`);
   if (address + size > DRAM_VIEW_END) {
     const parts = bus ? viewParts(address, size) : [];
-    if (!parts.length || size > block || !parts.every(([a, n]) => bus.span(a, n))) return { handle, address, size, block, base, outside: true };
+    if (!parts.length || size > block || !parts.every(([a, n]) => bus.span(a, n))) { giveBack(own); return { handle, address, size, block, base, outside: true }; }
     if (data !== null) for (const [a, n, at] of parts) bus.write(a, data, at, n);
+    giveBack(own);
     return { handle, address, size, block, base, bus: true };
   }
   if (!mapped(sim, address) || !mapped(sim, address + size - 1)) throw new RawFrameError(`S-RAWFRAME: MM's block ${h8(address)}..${h8(address + size)} of the handle 0x${handle.toString(16)} lies outside the lab's DRAM`);
   if (size > block) throw new RawFrameError(`S-RAWFRAME: the frame's ${size} bytes do not fit MM's block of 0x${block.toString(16)}`);
   if (data !== null) sim.write(address, data);
+  giveBack(own);
   return { handle, address, size, block, base, geometry: { src: G.src, bits: G.bits, stride: G.stride, width: G.width, height: G.height, crop: G.crop } };
 }
 
@@ -298,6 +302,33 @@ export function thumbGeometry(sim, R = THUMB_E143) {
   if (!s) return { skip: `the white-balance computation's size choice ${h8(A(R.size))} has another form on this body` };
   if (p < 0) return { skip: `the white-balance computation's plane pointers are not found within 0x${PLANES_SPAN.toString(16)} bytes after ${h8(A(R.size))} on this body` };
   return { thumb: A(R.thumb), mode: u32le(w, WORK_MODE), t0: u32le(s, SIZE_T0), t1: u32le(s, SIZE_T1) };
+}
+
+// How the evaluation scales a 14-bit level to the thumbnail's (scenelight.mjs S-SCENEWB; E143 0x503913a2..0x50391435, D), in
+// the same function after its size choice: with +37 at 1 three halfword tables by +36's low four bits, else three others,
+// `mov T,a0; movhu (d3,a0),Dn` each, then the record's level `movhu (BLACK,a3),d0; asr PRE,d0; udf01 MUL,d0; lsr SHIFT,d0`,
+// whose registers say which table is which (E143 the multiplier first, E146 and E147 the shift). Returns {sizes: [T0, T1],
+// tables: [{mul, shift, pre}, ..], black: the record's four levels}, or {skip: reason}
+const SCALE_FORM = [0xa0, 0x01, 0xc9, null, 0x5b, 0x08], SCALE_SPAN = 0x500;
+export function thumbScale(sim, R = THUMB_E143) {
+  const at = runtime(A(R.size)), b = sim.read(at, SCALE_SPAN), size = sim.read(at, SIZE_FORM.length), skip = (what) => ({ skip: `the white-balance computation's ${what} has another form on this body (after ${h8(A(R.size))})` });
+  if (!matches(size, SIZE_FORM)) return skip('size choice');
+  const p = b.findIndex((_, i) => i > SIZE_FORM.length && matches(b.subarray(i, i + SCALE_FORM.length), SCALE_FORM));
+  if (p < 0) return skip('choice of a scale');
+  // from i: up to three loads of a table's address, each with the register its halfword goes to (null: after the branch's end)
+  const tables = (i) => {
+    const out = [];
+    for (; out.length < 3 && i < b.length - 8; i++) if (b[i] === 0xfc && b[i + 1] === 0xdc) { const q = b[i + 6] === 0xf4 ? i + 6 : b[i + 7] === 0xf4 ? i + 7 : -1; out.push([u32le(b, i + 2), q < 0 ? null : b[q + 1] >> 4 & 3]); i += 5; }
+    return out;
+  };
+  const one = tables(p), other = tables(p + 3 + b[p + 3] - 1);
+  const k = b.findIndex((x, i) => i > p && x === 0xfc && b[i + 1] === 0x63 && b[i + 6] === 0xf2 && b[i + 8] === 0xf6 && b[i + 10] === 0xf2);
+  if (one.length < 3 || other.length < 3 || k < 0) return skip('scale');
+  const pre = b[k + 7] >> 2 & 3, mul = b[k + 9] >> 2 & 3, shift = b[k + 11] >> 2 & 3;
+  const named = (list) => { const of = (r) => list.find(([, x]) => x === r)?.[0]; return { mul: of(mul), shift: of(shift), pre: of(pre) ?? list[2][0] }; };
+  const [t1, t0] = [named(one), named(other)];
+  if ([t0, t1].some((t) => !t.mul || !t.shift || new Set(Object.values(t)).size !== 3)) return skip('tables of a scale');
+  return { sizes: [u32le(size, SIZE_T0), u32le(size, SIZE_T1)], tables: [t0, t1], black: u32le(b, k + 2) };
 }
 
 // the four planes (A-RAWTHUMB-1) of a w x h thumbnail of the frame G, made once per geometry

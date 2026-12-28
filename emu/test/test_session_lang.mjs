@@ -12,6 +12,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { UsageError } from '../checks/lib/args.mjs';
 import { validateLang, TokenError } from '../host/session.mjs';
+import { notRun } from './testrun.mjs';
 
 const EMU = path.resolve(new URL('..', import.meta.url).pathname);
 const BIN = path.join(EMU, 'bin/session.mjs');
@@ -63,13 +64,13 @@ export function sessionLangUnits() {
   return t;
 }
 
-// ---- firmware session (skipped if model firmware blocks are absent) --------------------------------------------
+// ---- firmware session (named as NOT RUN without the model's firmware blocks) ----------------------------------
 export async function sessionLangSession() {
   const t = tester(), { ok } = t;
   const { MODEL, MODEL_INFO } = await import('../src/fw/model.mjs');
   const { blocksPresent } = await import('../host/blobs.mjs');
   if (!blocksPresent(MODEL_INFO)) {
-    console.log(`session lang (${MODEL}): firmware blocks not present, skipping session checks`);
+    notRun(`session --lang in play (${MODEL})`, 'its blocks are not unpacked');
     return t;
   }
   const { loadImage, loadBlock } = await import('../checks/lib/env.mjs');

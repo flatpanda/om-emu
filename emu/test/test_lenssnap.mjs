@@ -7,8 +7,9 @@
 //   lenssnapSession  (firmware, the body of OM_EMU_MODEL: E143 by default, E146, E147) pictures by S1 and S2, each file's
 //                    Exif read back with refs/exif.mjs: with the 12-50 on the native lens at 25, 50 and 12 mm the
 //                    FocalLength is the zoom step's, the snapshot was asked for once a picture, and asking logged
-//                    no error; the same at 50 mm with S-LENS (its copy), and with the default
-//                    lens at the scene's 25 mm; the control (the mutant no-lenssnap): at 50 mm the file says 12
+//                    no error that the same three pictures have not without it; the same at 50 mm with S-LENS (its copy),
+//                    and with the default lens at the scene's 25 mm; the control (the mutant no-lenssnap): at each of the
+//                    three the file says 12
 //   node emu/test/test_lenssnap.mjs [--units]     (OM_EMU_MODEL=E143 | E146 | E147)
 import { LensMcu } from '../src/lab/lensmcu.mjs';
 import { lensOf } from '../src/lab/lenses.mjs';
@@ -77,9 +78,9 @@ export async function lenssnapSession() {
   const want = (list) => J(list.map((mm) => [mm, 1]));
   const a = await shoot({ lens: 'native', lens_model: ZOOM }, [25, 50, 12]);
   ok(!a.error && a.native && a.fills && J(a.focal) === want([25, 50, 12]) && a.asked === 3, `${MODEL}: the 12-50 at 25, 50 and 12 mm: FocalLength ${J(a.focal)}, ${a.asked} frames for the snapshot, ${a.error ?? ''}`);
-  const c = await shoot({ lens: 'native', lens_model: ZOOM }, [50], 'no-lenssnap');
-  ok(!c.error && J(c.focal) === want([12]) && c.asked === 0, `${MODEL}: the control, no snapshot: at 50 mm FocalLength ${J(c.focal)}, ${c.asked} frames for it, ${c.error ?? ''}`);
-  ok(a.logged.length === 3 && J(a.logged[0]) === J(c.logged[0]), `${MODEL}: the snapshot logs no error of its own: the first picture's ${J(a.logged[0])}, without it ${J(c.logged[0])}`);
+  const c = await shoot({ lens: 'native', lens_model: ZOOM }, [25, 50, 12], 'no-lenssnap');
+  ok(!c.error && J(c.focal) === want([12, 12, 12]) && c.asked === 0, `${MODEL}: the control, no snapshot: at 25, 50 and 12 mm FocalLength ${J(c.focal)}, ${c.asked} frames for it, ${c.error ?? ''}`);
+  ok(a.logged.length === 3 && c.logged.length === 3 && J(a.logged) === J(c.logged), `${MODEL}: the snapshot logs no error of its own: the three pictures' ${J(a.logged)}, without it ${J(c.logged)}`);
   const b = await shoot({ lens: 'stand-in', lens_model: ZOOM }, [50]);
   ok(!b.error && !b.native && J(b.focal) === want([50]), `${MODEL}: S-LENS at 50 mm: FocalLength ${J(b.focal)}, ${b.error ?? ''}`);
   const d = await shoot({ lens: 'native', lens_model: '' }, [null]);

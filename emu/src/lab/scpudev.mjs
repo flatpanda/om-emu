@@ -65,18 +65,19 @@
 // PC5, and another port is refused) and the power manager's 0x12 {5}, which the sub-CPU answers with its own message
 // 0x12 {5} (below, PWR_SYNC; the MN's power manager waits for it, docs/hle-gaps/4.7.md 4.7.4) and its 0x14, the notice of
 // its power sources (below, PWR_SOURCES), and the battery check's 0x11, which it answers with its message 0x11 (below,
-// BAT_INFO). The words a body uses are its
-// fact scpu.words, [index, byte], and a request for another is refused (no caller sends one); a body's fact
-// scpu.quiet lists writes taken without an effect (E134's 0x21: what it means is ?). Every other command stops the
-// session naming it and its handler: the MN's sessions send none, and an answer the sub-CPU makes from its hardware
-// (0x82 of another port, 0x80, ...) is not known.
+// BAT_INFO). The words a body uses are its fact scpu.words, [index, byte], and a request for another is refused (on
+// E143 one other is used, index 4, by the debug command that switches the sub-CPU's command trace, D:
+// docs/hle-gaps/4.7.md 4.7.1); a body's fact scpu.quiet lists writes taken without an effect (E134's 0x21: what it
+// means is ?). Every other command stops the session naming it and its handler: the MN's sessions send none, and an
+// answer the sub-CPU makes from its hardware (0x82 of another port, 0x80, ...) is not known.
 // The power states (the system-control task, sys_ctrl_task.c: its table 0x8008804, 6 states x 14 events, the state
 // names it prints at 0x16d40..0x16db0, D): 0 steady (after a reset), 1 steady_wait, 2 bkground, 3 pwr_save,
 // 4 hibernation, 5 standby. The messages 0x85 posts move it so (D): from steady, 5 (modes 2, 5) stays steady; 6 (mode
 // 1) goes to bkground when PC13 reads low (0x80166d0), else to pwr_save when mode 1's second byte was 1, else to
 // standby (0x80163a3); 9 (mode 3) to pwr_save (0x801648d); 7 (mode 4) to hibernation (0x80163ed). From steady_wait and
-// bkground, 5 goes to steady; every other pair of these is the task's illegal message (0x8016373: logged, the state
-// kept). Leaving steady, the task stops the link: PC3 drops (below, sysctrl).
+// bkground, 5 goes to steady; every other pair of the messages 0x85 posts (the task takes others too,
+// docs/om1-scpu-spec.md 3.4) is the task's illegal message (0x8016373: logged, the state kept). Leaving steady, the
+// task stops the link: PC3 drops (below, sysctrl).
 // The sleep's wake (docs/hle-gaps/4.7.md 4.7.62, D and X on both images): entering hibernation the task arms the
 // edges of PA0 (the MN's pin 100), PC13 and, not on E147, PC5 (0x801665a(1)) and wakes at once when PA0 is high
 // (event 11) or PC13 low (event 12). An edge wakes it (events 11, 12 and 13, 0x8016535, 0x8016539, 0x801653d): the
@@ -160,7 +161,9 @@
 // (I, from its writer: a switch of the audio input). The ports 21, 17 and 40 (PB5, PB1 and PC8, rows of the same
 // table, D) are E147's wireless module's: its supply on and off writes the first two (E147 0x518043cb, 0x518043e1,
 // 0x5180444c, 0x51804458), the Bluetooth's the third (0x51804401, 0x518044fb, 0x5180442f, 0x51804538;
-// docs/hle-gaps/4.10.md 4.10.15). Another port, and a body whose image has no gio entry in
+// docs/hle-gaps/4.10.md 4.10.15). E134's and E139's drivers write such a pin too at the start of a sound memo (X,
+// docs/hle-gaps/4.5.md 4.5.11): E134's port 21, PB5 (the table 0x800a9f8, 110 rows; 0x800a9ce -> 0x800a7da), and
+// E139's port 50, PD2 (0x80065ac, 83 rows; 0x8006582 -> 0x800638e), both to 0. Another port, and a body whose image has no gio entry in
 // SCPU_IMAGES, is refused.
 import { FirmwareError } from './hle.mjs';
 import { bytesHex } from '../util/bytes.mjs';
@@ -173,7 +176,7 @@ export const RX_BYTES = 10, CONTEXT_BYTES = 20;
 const SET_DATE = 0x01, GET_DATE = 0x81, WRITE_WORD = 0x06, READ_WORD = 0x86, SYSCTRL = 0x85;
 export const POLL = 0x8f, CHUNK = 0x0f;
 const GIO_WRITE = 0x02;
-const PORT_SCAN = 0x88, SCAN_REPORT = 0x08, GIO_READ = 0x82, PWR_WRITE = 0x12, PWR_SOURCES = 0x14;
+const PORT_SCAN = 0x88, SCAN_REPORT = 0x08, GIO_READ = 0x82, PWR_WRITE = 0x12, PWR_SOURCES = 0x14, RAIL_IC = 0x10, RAIL_SWITCH = 0x91;
 export const BAT_INFO = 0x11;
 // the battery information's answer for kinds 0..2 (0x8019d38..0x8019d4a): its form byte 0x33 (the record's 51 bytes
 // follow the result), the result of an exchange no pack answered (0x80143d8), and the message's size (0x8019cf0)
@@ -212,6 +215,18 @@ const SOURCE_SLOTS = ['body', 'PBH'], SOURCE_UNKNOWN = 0xff;
 // adapter (0x50044393) so that they charge (message 20, 0x801a688), {1} for another start (message 27), refused: the MN
 // sends it without a battery, where the supply never starts. In bkground, the camera off with the cable in, the PD
 // profile starts the charging in place of the supply (message 6, 0x801a38e)
+// The peripheral rails (E134: its MN's PER_PCNT asks the sub-CPU, not a power IC of its own; D, E134's image, whose handlers
+// are found by the command's two halves, 0x80319c4..0x80319d4, the tables' pointers at 0x8031bec). 0x10 {0 or 1, 7 bytes}
+// (0x802002c) is the power IC's task's message 5 or 6 (its table 0x8004fbc: 0x801ff16 and 0x801ff1c), whose driver
+// (0x8031d48) writes the IC a table of registers, and posts the MN nothing. 0x10 {2, 1, value, 0, u32 register} is its
+// message 7, one register's write (0x801ff22), at whose end it posts the MN 0x10 {3, 1, value, ...} (0x801ff5a), all of
+// which the MN's handler ignores (0x50050d06: it only sets the event PER_PCNT waits for). Byte 3 is not stored, and bytes
+// 4 to 7 are the word at +8 of the IC driver's request record 0x20028fec (0x801ff76, 0x801ff78), which the write's own
+// code 0x801ff22 does not set and whose content is ?: both are 0 here, I. 4 is refused. What the registers do is ?. 0x91
+// {channel, 0xff on or 0 off} (0x8011f70) answers {channel, the byte, result}: channels 7, 8 and 9 count their users
+// (0x8012224 and the table 0x801222c), the first drives the channel's GIO port high and the last low, and 8 holds 7 too
+// (0x801201c, 0x801206a); result 3 beyond the count's bound, 4 off at none, 2 another byte. The count of another
+// channel under 10 is read behind the table (0x80120b0: index 3): refused here
 // 0xa1: E134's and E139's. joystick: its handler and how many selectors it answers for, a byte each. gio: the 0x02's
 // handler and the ports whose writes are known to end at the pin. The hibernation's wakes: the function that arms the
 // edges (handler), and their ports (E143's PC5 from hardware phase 4 on, which the lab's board has, X; E147's image arms
@@ -225,8 +240,11 @@ export const SCPU_IMAGES = new Map([
     battery: { handler: 0x8014349, task: 0x80185b1 }, sources: { handler: 0x80145e9, message: 0x80256c4, slots: 0x2000a67c, pbh: null },
     supply: { handler: 0x8014603, start: 0x8025842, notice: 0x8014554 },
     gio: { handler: 0x800c511, ports: { 17: 'PB1', 21: 'PB5', 40: 'PC8', 50: 'PH1' } }, wakes: { handler: 0x801585e, ports: ['PA0', 'PC13'] } }],
-  ['dbe849ba727d546f2cb56f3d3b05a3d8d046090caf8a7375328a3510f7d473f0', { body: 'E134', joystick: { handler: 0x801195a, selectors: 2 } }],
-  ['0f0f90933d52df1e7fccc410b5b3f3a34ebfcebd385c94a4f960d599b43a0d09', { body: 'E139', joystick: { handler: 0x800d0fc, selectors: 1 } }],
+  ['dbe849ba727d546f2cb56f3d3b05a3d8d046090caf8a7375328a3510f7d473f0', { body: 'E134', joystick: { handler: 0x801195a, selectors: 2 },
+    rails: { ic: 0x802002c, handler: 0x8011f70, channels: { 7: { gio: 0x52, max: 4 }, 8: { gio: 0x09, max: 2, holds: 7 }, 9: { gio: 0x73, max: 2 } } },
+    gio: { handler: 0x800a9ce, ports: { 21: 'PB5' } } }],
+  ['0f0f90933d52df1e7fccc410b5b3f3a34ebfcebd385c94a4f960d599b43a0d09', { body: 'E139', joystick: { handler: 0x800d0fc, selectors: 1 },
+    gio: { handler: 0x8006582, ports: { 50: 'PD2' } } }],
 ]);
 // the read 0xa1 (the joystick init's) and a selector's byte at rest
 const JOYSTICK = 0xa1, JOYSTICK_REST = 0x1f;
@@ -336,12 +354,21 @@ const HANDLERS = new Map([[0x01, 0x80116ab], [0x81, 0x8011709], [0x02, 0x800cfe7
   [0x06, 0x8017b05], [0x86, 0x8017b27], [0x07, 0x80125a1], [0x87, 0x80125a7], [0x80, 0x8015ec3], [0x85, 0x8016217], [0x88, 0x80126d7],
   [0x11, 0x80150a5], [0x12, 0x801570b], [0x13, 0x801535f], [0x14, 0x8015345], [0x40, 0x8015b81], [0x90, 0x8021aed]]);
 
+// What only a whole boot sends (the option `boot`, bin/boot.mjs; docs/hle-gaps/4.6.md 4.6.40; the MN's side D, E143):
+// - 0x40, PC_PD_COM's request {u8 request, u8 sequence, u16} (0x5102b8f7): the sender waits 5000 ms for the flag of its
+//   sequence (0x5102b9c5), which only the sub-CPU's own message 0x40 sets (0x5000441b, by the byte +1), so it is answered with
+//   one. A-SCPUPD: its halfword +2, which the requests 8 (the state) and 3 (the supply) take, is 0, no partner, and it comes at
+//   the sub-CPU's next step; the sub-CPU's USB PD side is not modelled. The other requests are refused
+// - 0x80, read as the build time the MN prints. A-SCPUBUILD: it is 0; the image's own is not read
+const PD_REQUEST = 0x40, PD_ASKED = [3, 8], BUILD_TIME = 0x80;
+
 export class ScpuDev {
   // memory: an ScpuMemory; body: {words: the backup words the body uses, [index, byte]; quiet: its writes without
   // an effect (facts scpu.words, scpu.quiet); image: its sub-CPU image's sha256, without which, or with one whose entry
   // in SCPU_IMAGES does not give them, the power manager's 0x14, the battery check's 0x11 and the 0xa1 are refused}
   // battery: the percent the body's battery pack answers the 0x11 with (S-BATTERY), or null for a pack that does not
-  constructor(memory, { words, quiet, image = null, scan = SCAN_IDLE, battery = null }) {
+  constructor(memory, { words, quiet, image = null, scan = SCAN_IDLE, battery = null, boot = false }) {
+    this.boot = boot;                                    // takes PD_REQUEST and BUILD_TIME too (bin/boot.mjs)
     this.memory = memory;
     this.words = words;
     if (battery !== null && !(Number.isInteger(battery) && battery >= 0 && battery <= 100)) throw new ScpuError(`S-BATTERY: a pack of ${battery} percent: 0 to 100`);
@@ -380,6 +407,7 @@ export class ScpuDev {
     this.scanReport = false;                 // the scan's report enabled (by a 0x88 read)
     this.selectors = Array(this.image?.joystick?.selectors ?? 0).fill(JOYSTICK_REST);   // the multi-selectors' bytes
     this.sources = blankSources();           // the power manager's two slots: the two bytes it keeps of each
+    this.railIc = null; this.rails = {};     // the power IC's last request (0x10), and the rails' users by channel (0x91)
     this.gio = {};                           // the output pins the MN's 0x02 drove, by name: 0 or 1
     this.log = [];                           // the sub-CPU's own events: messages, power states (text)
   }
@@ -415,13 +443,17 @@ export class ScpuDev {
     if (this.adapter === null || this.scan.PC13 || (ask !== 1 && ask !== 2)) { this.log.push(`USB power: request ${bytesHex(data)}, nothing to start`); return; }
     if (this.supply) return;
     if (body.inserted !== 1 || body.second !== 0) { this.log.push('USB power: no battery that answered, no supply (0x801a9cc)'); return; }
+    this.settle();
     this.supply = true;
     const { mv, ma } = this.adapter;
     this.log.push(`USB power: the supply starts, ${mv} mV ${ma} mA (S-USBCHARGER)`);
     this.post(SUPPLY, [0, 1, mv & 255, mv >> 8, ma & 255, ma >> 8]);
   }
+  // the pack's percent up to now, before the supply changes (battery.mjs now takes the time since its last call as one)
+  settle() { this.batteryNow?.(); }
   supplyStop(why) {
     if (!this.supply) return;
+    this.settle();
     this.supply = false;
     this.log.push(`USB power: the supply stops, ${why}`);
     this.post(SUPPLY, new Uint8Array(SUPPLY_BYTES));
@@ -676,7 +708,7 @@ export class ScpuDev {
     if (from === 'steady' && to !== 'steady') { this.later('ready', 0); this.log.push('the link stopped: PC3 low'); }
     this.power = to;
     this.charging = to === 'bkground' && this.adapter !== null && !this.scan.PC13 && this.sources[0].inserted === 1;
-    if (this.charging) { this.supply = false; this.log.push(`USB power: the camera is off and charges, ${this.adapter.mv} mV ${this.adapter.ma} mA (S-USBCHARGER)`); }
+    if (this.charging) { this.settle(); this.supply = false; this.log.push(`USB power: the camera is off and charges, ${this.adapter.mv} mV ${this.adapter.ma} mA (S-USBCHARGER)`); }
     if (from === 'steady_wait') this.report();
     if (to === 'hibernation') { if (this.input.wake) this.edge('PA0', 1); else if (!this.scan.PC13) this.edge('PC13', 0); }
   }
@@ -709,12 +741,12 @@ export class ScpuDev {
   size(cmd, data, n, name) { if (data.length !== n) this.fail(`${name} (${hx(cmd)}) with ${data.length} data bytes: its senders send ${n}`); }
   unknown(cmd, data) {
     const h = HANDLERS.get(cmd);
-    return this.fail(`command ${hx(cmd)} (data ${bytesHex(data)}): not modelled (${h ? `the sub-CPU's handler ${hx(h, 7)}; ` : 'no handler in the sub-CPU\'s table; '}only 0x85, 0x01 / 0x81, 0x06 / 0x86, 0x88, 0x82 of the scan's ports${this.image?.sources ? ', 0x12 {5}, 0x14 and 0x11 of slot 0' : ' and 0x12 {5}'}${this.quiet.size ? ` and the body's quiet ${[...this.quiet].map((c) => hx(c)).join(', ')}` : ''} are${this.selectors.length ? ', and 0xa1' : ''}${this.image?.gio ? `, and 0x02 of port ${Object.keys(this.image.gio.ports).join(', ')}` : ''})`);
+    return this.fail(`command ${hx(cmd)} (data ${bytesHex(data)}): not modelled (${h ? `the sub-CPU's handler ${hx(h, 7)}; ` : 'no handler in the sub-CPU\'s table; '}only 0x85, 0x01 / 0x81, 0x06 / 0x86, 0x88, 0x82 of the scan's ports${this.image?.sources ? ', 0x12 {5}, 0x14 and 0x11 of slot 0' : ' and 0x12 {5}'}${this.quiet.size ? ` and the body's quiet ${[...this.quiet].map((c) => hx(c)).join(', ')}` : ''} are${this.selectors.length ? ', and 0xa1' : ''}${this.image?.rails ? ', and the rails\' 0x10 and 0x91' : ''}${this.image?.gio ? `, and 0x02 of port ${Object.keys(this.image.gio.ports).join(', ')}` : ''})`);
   }
   // the register a word request {index, ..., byte} names, refused unless the body uses it
   word(data) {
     const index = data[0], byte = data[data.length - 1];
-    if (!this.words.some(([i, b]) => i === index && b === byte)) this.fail(`backup word index ${index} byte ${byte}: no caller uses it (only ${this.words.map(([i, b]) => `index ${i} byte ${b}`).join(', ')})`);
+    if (!this.words.some(([i, b]) => i === index && b === byte)) this.fail(`backup word index ${index} byte ${byte}: not modelled (only ${this.words.map(([i, b]) => `index ${i} byte ${b}`).join(', ')})`);
     return index + byte;
   }
   write(cmd, data) {
@@ -728,6 +760,11 @@ export class ScpuDev {
       return;
     }
     if (cmd === BAT_INFO) return this.batteryInfo(data);
+    if (cmd === PD_REQUEST && this.boot && PD_ASKED.includes(data[0])) {
+      this.size(cmd, data, 4, 'PD request');
+      this.post(PD_REQUEST, [data[0], data[1], 0, 0]);
+      return;
+    }
     if (cmd === SUPPLY && this.image?.supply && this.adapter !== null && (data[0] === SUPPLY_STOP || data[0] === SUPPLY_TAKEN)) {
       this.size(cmd, data, 1, 'USB supply');
       if (data[0] === SUPPLY_STOP) this.supplyStop('the main CPU asks for it'); else this.log.push('USB power: the main CPU took the supply');
@@ -739,6 +776,19 @@ export class ScpuDev {
       if (pin === undefined) this.fail(`GIO write of port ${data[0]} = ${data[1]}: only the ports ${Object.entries(this.image.gio.ports).map(([n, p]) => `${n} ${p}`).join(', ')} are known to end at their pin (docs/hle-gaps/4.5.md 4.5.6)`);
       this.gio[pin] = data[1] ? 1 : 0;
       this.log.push(`GIO write: port ${data[0]} ${pin} ${this.gio[pin]}`);
+      return;
+    }
+    if (cmd === RAIL_IC && this.image?.rails) {
+      this.size(cmd, data, 8, 'power IC');
+      if (data[0] === 2) {
+        const reg = new DataView(data.buffer, data.byteOffset + 4, 4).getUint32(0, true);
+        this.log.push(`power IC: register ${hx(reg)} = ${hx(data[2])}`);
+        this.post(RAIL_IC, [3, 1, data[2], 0, 0, 0, 0, 0]);
+        return;
+      }
+      if (data[0] > 1) this.fail(`power IC (${hx(cmd)}) request ${data[0]}: only its start, its stop and a register's write, 0, 1 and 2, are modelled`);
+      this.railIc = data[0] ? 'stop' : 'start';
+      this.log.push(`power IC: ${this.railIc}`);
       return;
     }
     if (this.quiet.has(cmd)) return;
@@ -790,7 +840,24 @@ export class ScpuDev {
     this.log.push(`battery information: slot ${slot} kind ${kind}, ${pack === null ? `no pack answering (result ${BAT_NO_ANSWER})` : `the pack at ${pack} percent (S-BATTERY)`}`);
     this.post(BAT_INFO, msg);
   }
+  // a rail's switch (0x8011faa): its result
+  rail(ch, on) {
+    const { channels } = this.image.rails, c = channels[ch];
+    if (ch >= 10) return 1;
+    if (!c) this.fail(`rail ${ch}: only ${Object.keys(channels).join(', ')} have a count and a port in the sub-CPU's table`);
+    if (on !== 0xff && on !== 0) return 2;
+    const n = (k) => this.rails[k] ?? 0, step = (k, by) => {
+      const was = n(k);
+      this.rails[k] = was + by;
+      if (!was || !this.rails[k]) this.log.push(`rail ${k} ${this.rails[k] ? 'on' : 'off'} (GIO port ${channels[k].gio})`);
+    };
+    if (on ? n(ch) >= c.max : !n(ch)) return on ? 3 : 4;
+    if (c.holds !== undefined) step(c.holds, on ? 1 : -1);
+    step(ch, on ? 1 : -1);
+    return 0;
+  }
   read(cmd, data) {
+    if (cmd === BUILD_TIME && this.boot) { this.size(cmd, data, 0, 'build time'); return new Uint8Array(4); }
     if (cmd === GET_DATE) { this.size(cmd, data, 0, 'get date'); return this.memory.date(); }
     if (cmd === READ_WORD) {
       this.size(cmd, data, 2, 'read backup word');
@@ -812,6 +879,10 @@ export class ScpuDev {
       this.size(cmd, data, 0, 'port scan');
       this.scanReport = true;
       return new Uint8Array([this.scanResult(), 0]);
+    }
+    if (cmd === RAIL_SWITCH && this.image?.rails) {                         // {channel, on} -> {channel, on, result}
+      if (data.length < 2) this.fail(`rail switch (${hx(cmd)}) with ${data.length} data bytes`);
+      return new Uint8Array([data[0], data[1], this.rail(data[0], data[1])]);
     }
     if (cmd === JOYSTICK && this.selectors.length) {                        // the selectors' bytes, at rest
       this.size(cmd, data, 0, 'multi-selectors');

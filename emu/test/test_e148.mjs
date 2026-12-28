@@ -1,7 +1,9 @@
 // The OM-5 II's (E148) ART and SCN positions and viewfinder switch in the lab with S-LENS (docs/hle-gaps/4.4.md 4.4.13,
 // 4.9.md 4.9.7), one in-process session each (its dials: test_dials.mjs):
 //   pick     ART and SCN: the GUI on its choice screens (0x040f, 0x0419, 0x0411), the plan following the scene's
-//            brightness and the lens's zoom there; the dials move the ART choice's picture; OK to the shooting screen
+//            brightness there; the dials move the ART choice's picture; OK to the shooting screen
+//   zoom     the same three screens with a lens whose widest aperture varies (the 12-50 F3.5-6.3) at EV 12: the plan
+//            following the zoom, 12 mm, 50 mm and back
 //   nopick   the control, the mutant no-exposepick: on the choice screen the plan stays
 //   eye      the eye sensor, EVF and TFT twice: the device, the GUI's state and the plan kept, running after
 //   node emu/test/test_e148.mjs [CASE...]   (run alone, it sets the model; e148Case wants OM_EMU_MODEL=E148 before the
@@ -12,11 +14,11 @@ import { createHash } from 'node:crypto';
 const J = JSON.stringify, SHOOTING = 0x0108, ART = 0x040F, SCN_TOP = 0x0419, SCN = 0x0411;
 const POS = { ART: 2, SCN: 3, P: 5 };
 
-async function session(mutant) {
+async function session(mutant, lens = {}) {
   const { loadImage, loadBlock, loadNand, createHash: labHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
-  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash: labHash, deflate: (b, l) => new Uint8Array(zlib.deflateSync(b, { level: l })), wallClock: () => performance.now() / 1000 };
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash: labHash, deflate: (b, l) => new Uint8Array(zlib.deflateSync(b, { level: l })), wallClock: () => performance.now() / 1000, ...lens };
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, ...(mutant ? { x_mutant: mutant } : {}) }, env);
   pl.open_session();
   const s = pl.session, lab = s.lab, idle = (ms) => { s.camapp.pump(); s.idle_slice(lab.lab_time() + ms * 1e6); };
@@ -54,6 +56,18 @@ const CASES = {
     follows('SCN, the scenes');
     ok(key('ok') === SHOOTING, `OK: the shooting screen: 0x${lab.state().toString(16)}`);
     follows('SCN, shooting');
+  },
+  async zoom(ok) {
+    const { lab, idle, plan, mode, key, scene } = await session(undefined, { lens_model: 'olympus-12-50-3.5-6.3' });
+    // (the lens tells the camera its zoom step 100 ms after it moves, play.mjs lens_moved)
+    const at = (mm) => { scene({ ev: 12, focal_mm: mm }); idle(300); return plan(); };
+    const follows = (what, screen) => {
+      const a = at(12), b = at(50), c = at(12);
+      ok(lab.state() === screen && !same(a, b) && same(a, c), `${what} (0x${lab.state().toString(16)}): the plan follows the zoom and back: 12 mm ${J(a)}, 50 mm ${J(b)}, 12 mm ${J(c)}`);
+    };
+    mode('ART'); follows('ART, choosing', ART);
+    mode('SCN'); follows('SCN, the groups', SCN_TOP);
+    key('ok'); follows('SCN, the scenes', SCN);
   },
   async nopick(ok) {
     const { mode, scene } = await session('no-exposepick');

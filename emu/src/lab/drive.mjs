@@ -19,13 +19,14 @@ export const SHUTTER_BULB = -32768, SHUTTER_TIME = 32767, SHUTTER_COMP = -32767;
 const MODE_EXPOSE = 24, EXPOSE_MANUAL = 6;
 const OPEN_MODES = new Map([[58, 'BULB'], [210, 'LIVE TIME'], [200, 'LIVE COMP'], [204, 'LIVE COMP'], [209, 'LIVE COMP']]);
 const OPEN_SHUTTERS = new Map([[SHUTTER_BULB, 'BULB'], [SHUTTER_TIME, 'LIVE TIME'], [SHUTTER_COMP, 'LIVE COMP']]);
-// {kind, what: its name with the setting that makes it one}, or null; get: a setting's value by its id
+// {kind, what: its name with the setting that makes it one, plan: whether its mode sets the exposure}, or null; get: a
+// setting's value by its id
 export function openExposure(get) {
   const mode = get(MODE_EXPOSE), tv = (get(MODE_SHUTTER) << 16) >> 16, special = OPEN_MODES.get(mode);
   const kind = special ?? (mode === EXPOSE_MANUAL ? OPEN_SHUTTERS.get(tv) : undefined);
   if (!kind) return null;
   const by = special ? `MODE_EXPOSE, setting ${MODE_EXPOSE}, ${mode}` : `MODE_SHUTTER, setting ${MODE_SHUTTER}, ${tv}`;
-  return { kind, what: `a ${kind} shot (${by})` };
+  return { kind, what: `a ${kind} shot (${by})`, plan: !!special };
 }
 // MODE_RECVIEW's values: 0 none, 3 to 200 its time in 0.1 s (MODE_RECVIEW_0_3S .. _20S), 255 MODE_RECVIEW_AUTO (the
 // playback opens). MODE_DRIVE's in the group: 0 MODE_DRIVE_NORMAL, 1 _SELF, 5 _SELF_CUSTOM (D, the value names)
@@ -56,7 +57,7 @@ export const HDR_BRACKET = 'MODE_BRACKET_HDR';
 const PROPERTY_ROWS = [[0, 32897], [5, 33409], [87, 36449]], PROPERTY_IDS = 2300;
 // of the drive's members: MODE_ELECTRIC_SHUTTER_ONOFF, MODE_PIXSHIFT_SR (High Res Shot), MODE_ZERO_TIME_LAG (Pro
 // Capture)
-const MEMBER = { silent: 61697, highres: 61633, procap: 21489 };
+const MEMBER = { silent: 61697, highres: 61633, procap: 21489 }, HANDHELD = 7729;   // (HANDHELD: MODE_PIXSHIFT_SR_HANDHELD)
 // The frames a second x 10 of a sequential drive, mechanical and electronic: MODE_CONTINUE_TAKE_SPEED_LOW / _HIGH and
 // MODE_ELECTRIC_SHUTTER_SPEED_LOW / _HIGH, the four TAKE's own choice reads (E144 0x502a5448, E143 0x503b96ff; D; the
 // value names: 100 CONTINUE_TAKE_SPEED_10FPS), and the frame limiters, _LIMIT_LOW / _HIGH with their _ONOFF
@@ -71,22 +72,25 @@ export const CONTINUE_LOW = 0, CONTINUE_HIGH = 2;              // MODE_CONTINUE_
 const BRACKET_MENU = 37873;                                    // MODE_BRACKET_MENU
 const BULB_LIMIT = 39586;                                      // MODE_BULB_LIMITTER, in minutes (E144 0x502a4856)
 const HDR_PROPERTY = 56785;
+// Multiple Exposure's Auto Gain (E144 0x502a77d7), and whether the application has one on (0x502a8585; X: 1 with the
+// frames set at 2, on E129, E132 and E145, whose menus have no row for it, 0)
+export const MULTI_AUTO = 6225, MULTI_ON = 10401, MULTI_SET = 6209;
 // Focus BKT: its switch, its number of shots, MODE_BRACKET_MF, where the application puts that number as the bracket
 // goes on (read by the AF library's plan on E144, which on E148 reads the switch itself; D), and its charge time (ms)
-export const FOCUS_BRACKET = 'MODE_BRACKET_MF_ONOFF';
+export const FOCUS_BRACKET = 'MODE_BRACKET_MF_ONOFF', MULTI_FRAMES = 'MODE_MULTI_EXPOSURE_FRAME';
 const FOCUS = { onoff: 36241, shots: 36274, taken: 38626, charge: 62274 };
 // The other settings that make S2 more than one picture: [name, property, the property of its row in the bracket menu]
 const OTHERS = [['MODE_BRACKET_WB', 35217, 59777], ['MODE_BRACKET_WB_G', 38737, 59825], ['MODE_BRACKET_ISO', 40401, 59745],
   ['MODE_BRACKET_FL', 38593, 59873], ['MODE_BRACKET_PICT_ONOFF', 53649, 59905], [HDR_BRACKET, HDR_PROPERTY, null],
-  [FOCUS_BRACKET, FOCUS.onoff, null], ['MODE_FOCUS_STACKING_ONOFF', 37665, null], ['MODE_MULTI_EXPOSURE_FRAME', 6209, null]];
+  [FOCUS_BRACKET, FOCUS.onoff, null], ['MODE_FOCUS_STACKING_ONOFF', 37665, null], [MULTI_FRAMES, MULTI_SET, null]];
 // REC_IMAGE's own loop makes the frames of these three from one shot (docs/hle-gaps/4.3.md 4.3.70)
 export const REC_BRACKETS = ['MODE_BRACKET_WB', 'MODE_BRACKET_WB_G', 'MODE_BRACKET_ISO'];
 // What a refusal calls three of them. The ART bracket counts with the bracket's switch on, where the body has one (X: the
 // BKT sign on E130 and E144 with it on, no change of the screen with it off); the HDR bracket (X: E130, the BKT sign and
 // a quarter of the shots left with the switch off; HDR1 on E148) and Multiple Exposure (X: its sign on E118, E144 and
-// E148; none on E130 and E133, where what the setting does is not read) count without it
+// E148; none on E130 and E133, where it counts at the dial's AP alone: camapp.mjs multi_unasked) count without it
 export const ART_BRACKET = 'MODE_BRACKET_PICT_ONOFF';
-export const REFUSED_AS = { [ART_BRACKET]: 'an ART bracket', [HDR_BRACKET]: 'an HDR bracket', MODE_MULTI_EXPOSURE_FRAME: 'a multiple exposure' };
+export const REFUSED_AS = { [ART_BRACKET]: 'an ART bracket', [HDR_BRACKET]: 'an HDR bracket', [MULTI_FRAMES]: 'a multiple exposure' };
 
 // The setting id of a property (index 0) by the image's table, or null
 export function settingIds(image, base = IMAGE_BASE) {
@@ -104,13 +108,15 @@ export function settingIds(image, base = IMAGE_BASE) {
 // the custom self timer's count id (interval and timer follow it); bulb_limit: the bulb limit's id or null; speed:
 // {low, high}, the ids [mechanical, electronic]; limit: the same, each [switch, count] or null; procap: {low, high},
 // Pro Capture's {speed, limit, buffer}, ids or null; highres: the setting that has High Res Shot in effect, the
-// drive's member or, on E148, which has no such drive, MODE_PIXSHIFT_SR_MENU's alone; the bracket's ids, menu
+// drive's member or, on E148, which has no such drive, MODE_PIXSHIFT_SR_MENU's alone; handheld: its handheld form's
+// switch, or null (E125, E137); the bracket's ids, menu
 // and auto null where the AE group alone decides, and its values' {count, step (EV x 256)}; hdr: MODE_BRACKET_HDR's id,
-// its bracketings by their value, {count, step, hdr: true}, and merges, the values of HDR1 and HDR2 with their names;
-// focus: Focus BKT's ids (FOCUS); others: [name, id, the bracket menu's id or null]. image: the body's main block, base
-// its address. Throws for no drive group, a value of two different records, no or two custom timers, no member list of
-// the drive's group, an AE bracket elsewhere than its property's setting, or an HDR bracket that MODE_AUTOBKT holds
-// otherwise
+// its bracketings by their value, {count, step, hdr: true}, merges, the values of HDR1 and HDR2 with their names, and
+// merged, their records, {count, step, hdr: true, merge: the name}; multi_auto, multi_on: Multiple
+// Exposure's Auto Gain and its switch; focus: Focus BKT's ids (FOCUS); others: [name, id, the bracket menu's id or
+// null]. image: the body's main block, base its address. Throws for no drive group, a value of two different records,
+// no or two custom timers, no member list of the drive's group, an AE bracket elsewhere than its property's setting, or
+// an HDR bracket that MODE_AUTOBKT holds otherwise
 export function driveIds(image, base = IMAGE_BASE, at = DESCRIPTORS) {
   const inImage = (a) => a >= base && a - base < image.length;
   const u16 = (a) => image[a - base] | image[a - base + 1] << 8, u32 = (a) => (u16(a) | u16(a + 2) << 16) >>> 0;
@@ -151,9 +157,10 @@ export function driveIds(image, base = IMAGE_BASE, at = DESCRIPTORS) {
   const pair = (l) => { const p = l.map(id); return p.includes(null) ? null : p; };
   return { drive, records, custom: custom[0], bulb_limit: id(BULB_LIMIT), speed: { low: SPEED.low.map(id), high: SPEED.high.map(id) },
     limit: { low: LIMIT.low.map(pair), high: LIMIT.high.map(pair) },
-    highres: idOf(MEMBER.highres),
+    highres: idOf(MEMBER.highres), handheld: idOf(HANDHELD),
     procap: Object.fromEntries(Object.entries(PROCAP).map(([row, [speed, limit, buffer]]) =>
       [row, { speed: idOf(speed), limit: limit.map(idOf), buffer: idOf(buffer) }])),
+    multi_auto: idOf(MULTI_AUTO), multi_on: idOf(MULTI_ON),
     bracket: { ae, menu: auto ? menu : null, auto: auto ? MODE_AUTOBKT : null, frames, hdr },
     focus: Object.fromEntries(Object.entries(FOCUS).map(([k, p]) => [k, idOf(p)])),                      // (two have no descriptor)
     others: OTHERS.map(([name, p, m]) => [name, id(p), auto ? id(m) : null]).filter(([, x]) => x !== null) };
@@ -162,15 +169,15 @@ export function driveIds(image, base = IMAGE_BASE, at = DESCRIPTORS) {
 // bracket.hdr of driveIds: MODE_BRACKET_HDR's records (its id, rows the groups' records), or null without the setting
 function hdrBracket(id, rows, auto) {
   if (id === null || !rows.has(id)) return null;
-  const frames = new Map(), merges = new Map();
+  const frames = new Map(), merges = new Map(), merged = new Map();
   for (const [value, [count, step, kind]] of rows.get(id)) {
     if (kind === HDR_BRACKETING) frames.set(value, { count, step, hdr: true });
-    else if (count) merges.set(value, `HDR${kind}`);
+    else if (count) { merges.set(value, `HDR${kind}`); merged.set(value, { count, step, hdr: true, merge: `HDR${kind}` }); }
     if (auto && count && String(new Map(rows.get(MODE_AUTOBKT)).get(value)?.slice(0, 4)) !== String([count, step, AUTO_HDR, kind])) {
       throw new FirmwareError(`S-RELSEQ: MODE_AUTOBKT (setting ${MODE_AUTOBKT}) does not hold the HDR bracket ${value} (setting ${id}) under its value`);
     }
   }
-  return { id, frames, merges };
+  return { id, frames, merges, merged };
 }
 
 // The places in the drive's records of the members of MEMBER, null for one the group has not: from the group's row of

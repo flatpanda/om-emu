@@ -303,8 +303,8 @@ export function resTables(img, loader) {
 // - each interrupt attach `mov <irq>,d0; mov 5,d1; mov <handler>,a0` (E143 0x50000ddb and three more) after an enable
 //   `mov 4,d0; mov d0,(<base + 0x108>); mov (0x8050),d2`: one IRQ and handler
 // - the access's dispatch (E143 0x500022cd: `mov 0x300,d1; mov d3,d0; and d1,d0; cmp 0x100,d0; bne; ..; call <write>`)
-//   names the write function, whose third call (E143 0x5003f097, 0x10 into it) is the kernel's cache flush, between the
-//   interrupts' save and restore: {fn, ret} its function and return address
+//   names the write function, whose second call (E143 0x5003f097, 0x10 into it) is the kernel's cache flush, between
+//   the interrupts' save and restore: {fn, ret} its function and return address
 // Returns {table, blocks, spares: [first, end], sum, sum_set (its function), base, irq, handler, flush}; undefined where the
 // head has neither the spare search nor the sum (every body but E143, E146 and E147: E144's, E148's and five more have
 // the page read alone, in another driver, X); throws where one is missing or there are two answers.
@@ -393,7 +393,7 @@ export const listMenu = (img) => hasString(img, 'Menu_ListMenu_Tab_Menu_');
 // are 4 higher (E143 0x511bd15d: slot 12, 1881, 1882, the tab index stored at (86,a3), D). Found once on E143 (1881,
 // 1882), E146 (1881, 1882, at 0x511cbf58) and E147 (1909, 1910, at 0x511ddabc, D), the bodies with ListMenu, and on none
 // of the 16 others (X, a byte scan of each expanded image); E148, the second ListMenu build of the E144 family, reads
-// the getter at slot 8 (0x50e77adb: 1909, 1910, the page at 0x50e77afb, D), so the slot is tried at both 12 and 8, the
+// the getter at slot 8 (0x50e56abb: 1909, 1910, the page at 0x50e56adb, D), so the slot is tried at both 12 and 8, the
 // tab and the page at the same one. Returns {tab_memory, page_memory}, or undefined where no such pair is found;
 // throws for two.
 const memRead = (sp, slot) => [0x3d, 0xf8, 0x2a, slot, 0x21, sp, 0x2c, null, null, 0xf0, 0xf2, 0x58, sp, 0x85, 0x01, 0xf1, 0x04];
@@ -410,6 +410,32 @@ export function menuMemory(img) {
   if (found.length > 1) throw new Error(`menuMemory: tab and page memory reads at ${found.map((x) => h8(0x50000000 + x.o)).join(', ')}, want one`);
   const id = (o) => img[o + 7] | img[o + 8] << 8;
   return { tab_memory: id(found[0].o), page_memory: id(found[0].o + MEM_GAP) };
+}
+
+// The two tables a ListMenu page's value column looks a menu mode up in (facts 'menu.custom_values', 'menu.mode_alias';
+// src/lab/menudata.mjs custom_value_handlers, mode_alias), each with the bound its look-up loop compares its counter to:
+// - the custom-value handlers, {u16 mode, u16, u32 handler} x count: `add TABLE,a0; movhu (a0),d0; cmp dN,d0; bne; mov
+//   (4,a0),d0; mov d0,(a2); bra; inc; ..; cmp count,dN; lcs` (E143 0x511bebb1, 36 entries; E146 0x511cdad2, 37; E147
+//   0x511df66b and E148 0x50e58654, 39, D). A second loop of the form reads a table of one entry whose handler is null
+//   (E143 0x511bcb21, E146 0x511cb91c, E147 0x511dd478, E148 0x50e56479, D): it is told apart by that handler
+// - the mode aliases of one of those handlers, {u16 mode, u16 store mode} x count, after its default 3200 for a mode not
+//   listed: `mov 3200,a1; clr d1; clr d3; exthu d0; setlb; ..; add TABLE,a0; movhu (a0),d1; ..; cmp count,d3; lcs`
+//   (E143 0x511bf0bc, 14 entries; E146 0x511cdfdd, E147 0x511dfbe0 and E148 0x50e58b5f, 15, D)
+// Each found once on the four bodies with ListMenu (X, a byte scan of each expanded image). Returns {custom_values,
+// mode_alias}, each {table (run-time), count}; throws where either is not found once.
+const CUSTOM_LOOP = [0xfc, 0xd0, ...N4, 0xf0, 0x60, null, 0xc9, 0x08, 0xf8, 0x00, 0x04, 0x62, 0xca, 0x08, null, null, null, null, null, 0xd4];
+const ALIAS_LOOP = [0x25, 0x80, 0x0c, 0x04, 0x0c, 0x1c, 0xdb, 0x1d, 0x55, 0xf1, 0xe4, 0xfc, 0xd0, ...N4, 0xf0, 0x64, 0xa4, 0xc9, 0x09, 0xf8, 0x60, 0x02, 0xf1, 0xe1, 0xca, 0x08,
+  0x4c, 0x8d, 0x1f, 0xaf, null, 0xd4];
+export function menuTables(img) {
+  const { base } = imageBase(img), loops = (pat, at) => findBytes(img, pat).map((o) => ({ o, table: u32(img, o + at), count: img[o + pat.length - 2] }));
+  const inside = (a) => a >= base && a < base + img.length;
+  const handlers = ({ table, count }) => count > 0 && inside(table) && inside(table + 8 * count - 1)
+    && Array.from({ length: count }, (_, i) => u32(img, table - base + 8 * i + 4)).every(inside);
+  const one = (found, what) => {
+    if (found.length !== 1) throw new Error(`menuTables: ${found.length} look-ups of ${what} (${found.map((x) => h8(0x50000000 + x.o)).join(', ')}), want one`);
+    return { table: found[0].table, count: found[0].count };
+  };
+  return { custom_values: one(loops(CUSTOM_LOOP, 2).filter(handlers), 'the custom-value handlers'), mode_alias: one(loops(ALIAS_LOOP, 13), 'the mode aliases') };
 }
 
 // The GUI task's take of a message (fact 'menu.take', and through bin/port.mjs the place of E143's take GUI_TAKE_E143
@@ -759,7 +785,7 @@ export function scpuWatchdog(img) {
 
 // Whether the display's device changes run in a task of their own, E143's DISPLAY_CHANGE (fact
 // 'display.change_task'): the image holds that task's start trace "[CHG] CHG MAIN S", which its loop loads after
-// each receive from the CHANGE queue (E143 0x501c6dc2, D). E143, E146 and E147 hold it, the 15 other bodies not (X,
+// each receive from the CHANGE queue (E143 0x501c6dc2, D). E143, E146 and E147 hold it, the 16 other bodies not (X,
 // a string count over each expanded image), the same split as the ports' places of E143's change task 0x501c6d8c
 // (placed on E146 and E147 only, X). A build whose DISPLAY task runs the changes itself logs them as "[CHG] START" ..
 // "[CHG] END" (E144 0x501711a4..0x50171cc6, D); E125, E129, E132 and the E118 family hold no "[CHG]" string at all,
@@ -1347,7 +1373,7 @@ export function modeDial(img) {
   return { table, names: [...new Set(codes)].filter((c) => names.has(c)).sort((x, y) => x - y).map((c) => [c, names.get(c)]) };
 }
 
-// The property store's module init (fact 'prop_store', src/lab/menu.mjs H-STOREINIT): the fifth init of the settings
+// The property store's module init (fact 'prop_store', src/lab/menu.mjs H-STOREINIT): the sixth call of the settings
 // init chain (E143 0x503dae30, called once from the boot at 0x501e9060, before the settings-DB init at 0x501e907b), at
 // E143 0x503ee2d6 (the chain's call 0x503dae75). It clears the store's object caches, sets id 6000's cell and keeps the
 // data pointers of three objects in three words at P, P + 4, P + 8: `mov imm32,d0; call R; mov a0,(abs32)` three times
@@ -2394,7 +2420,8 @@ export function powerCut(img, library) {
 //   0x50044ed7, called by the boot at 0x50024d43; 0x50044f8b in 0x50044f7d, called at 0x501e9943). late is the one
 //   that ends `mov 1,d0; call c_set; mov 1,d0; call a_set; ret` (0x50044fcf..0x50044fdd), after it posts event 9 to
 //   the power manager's queue (`mov 9,d0; mov d0,(24,sp)`, 0x50044fa2); early is the other (E143's also asks UI_IN
-//   and the timer API, E147's sends the check only, D)
+//   and ends with the GIO driver's configuration, handler registration and enable of pin 8, E147's sends the check
+//   only, D)
 // - a, c: the bytes the setters write, each `movbu d0,(abs); retf` (A 0x50043c63 -> 0xa32bfb58, C 0x50043c6c ->
 //   0xa32bfb59), which the task's tick reads (4.7.6)
 // Read the same on E146 and E147 (test/test_facts.mjs POWER_LATER_FOUND). Throws where a part is missing or found

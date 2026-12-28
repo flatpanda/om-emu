@@ -44,8 +44,8 @@ export function setNavPri(v) { NAV_PRI = v; }
 export function setWaitSliceMs(v) { WAIT_SLICE_MS = v; }
 const SHOW_PANEL = A(0x5124F726), VAR_SET = A(0x51090EA1), VAR_MENU = 226, VAR_SIZE = 2428, MENU_PANEL = M.MENU_PANEL;
 // sendEvent's indices of the keys (on; on + 1 long; on + 2 off), INFO, the dials ([index, the dial's UI_IN code]),
-// the menu's open and close: E143's (D: its event map EV_MAP). A session posts each at its build's index of E143's
-// message (MESSAGES; NavSession.index_of, the rule of S-TOUCHMAP, src/lab/play.mjs): the event maps of E137, E142,
+// the menu's open and close: E143's (D: its event map EV_MAP). A session posts OPEN and CLOSE at its build's index of
+// their message (MESSAGES; NavSession.index_of, the rule of S-TOUCHMAP, src/lab/play.mjs): the event maps of E137, E142,
 // E140, E125, E130, E133 and the E118 family lack E143's 107 and 108, so from there on each message sits two indices
 // lower (OPEN's 0x9624 at 0x85, E143's 0x87 being 0x9628 there; X, each image's map, docs/model-survey.md findings 75
 // and 160), while the keys', INFO's and the dials' indices are E143's on every body (X)
@@ -55,11 +55,9 @@ export const DIALS = { MAIN: [59, 0x02031902], SUB: [60, 0x02031903] };
 export const OPEN = 0x87, CLOSE = 0x88;
 const NO_MESSAGE = 0x7FFF;
 export const STATE_CLOSED = 0x0104;
-// E143's message of each index above
-const MESSAGES = new Map([[8, 0x9004], [9, 0x9036], [10, 0x9005], [11, 0x9006], [12, 0x9037], [13, 0x9007],
-  [14, 0x9008], [15, 0x9034], [16, 0x9009], [17, 0x900A], [18, 0x9035], [19, 0x900B], [20, 0x900C], [21, 0x903E],
-  [22, 0x900D], [23, 0x900E], [24, 0x9040], [25, 0x900F], [37, 0x9014], [38, 0x9015], [59, 0x9032], [60, 0x9031],
-  [OPEN, 0x9624], [CLOSE, 0x9625]]);
+// Below 107 every body has E143's indices (X; src/lab/playui.mjs SHIFTED_FROM); E143's messages of the two above
+const SHIFTED_FROM = 107;
+const MESSAGES = new Map([[OPEN, 0x9624], [CLOSE, 0x9625]]);
 const REDISPLAY = A(0x510BD84B), HELP_FLAG = 2421;
 
 // H-GUICONNECT (NavSession gui_connect): the TFT's lOutput in the connect message (the application's start's, X on
@@ -508,9 +506,8 @@ export class NavSession {
     const gate = connect_gate(this.lab.image);
     if (gate === null && ON_LAB_MODEL) return;
     const message = gate ?? CONNECT_MESSAGE;
-    let index = 1;
-    for (; index <= 334 && this.message(index) !== message; index++);
-    if (index > 334) throw new NavError(`H-GUICONNECT: no sendEvent index for the ${gate === null ? '' : 'GUI\'s gate '}connect message 0x${fx(message, 4)} in the build's event map`);
+    const index = this.lab.index_for(message);
+    if (index === null) throw new NavError(`H-GUICONNECT: no sendEvent index for the ${gate === null ? '' : 'GUI\'s gate '}connect message 0x${fx(message, 4)} in the build's event map`);
     const evf = this.device === 'evf', loutput = evf ? MM.CONNECT_LOUTPUT : CONNECT_TFT;
     if (evf) this.gui_takeover();
     const layout0 = this.lab.sim.read(MM.LAYOUT_BYTE, 1)[0];
@@ -588,16 +585,17 @@ export class NavSession {
   }
   // ---- primitives
   message(index) { return this.lab.message_for(index); }
-  // The build's sendEvent index of E143's index e143 (KEYS, INFO, DIALS, OPEN, CLOSE): the first index whose message in
-  // the build's event map is E143's message of it (MESSAGES); refused where the map has none
+  // The build's sendEvent index of E143's index e143: itself for KEYS, INFO and DIALS, which are the same on every body;
+  // for OPEN and CLOSE the first index whose message in the build's event map is theirs, refused where the map has none
   index_of(e143) {
+    if (e143 < SHIFTED_FROM) return e143;
     this._indices ??= new Map();
     let i = this._indices.get(e143);
     if (i !== undefined) return i;
     const m = MESSAGES.get(e143);
     if (m === undefined) throw new NavError(`sendEvent index ${e143}: not one of the session's events`);
-    for (i = 1; i <= 334 && this.message(i) !== m; i++);
-    if (i > 334) throw new NavError(`no sendEvent index for message 0x${fx(m, 4)} (E143's index ${e143}) in the build's event map`);
+    i = this.lab.index_for(m);
+    if (i === null) throw new NavError(`no sendEvent index for message 0x${fx(m, 4)} (E143's index ${e143}) in the build's event map`);
     this._indices.set(e143, i);
     return i;
   }
@@ -605,7 +603,7 @@ export class NavSession {
   post_hooks() { return this._post_hooks ?? POST_HOOKS; }
   // sendEvent(index) from the lab task (priority 50): GESetEvent posts, the GUI must not run.
   post(index, data = 0, kind = 0) {
-    if (!(index >= 1 && index <= 334)) throw new NavError(`sendEvent index ${index}: outside 1..334 (0x5115b2a5/0x5115b2af return)`);
+    if (!(index >= 1 && index <= this.lab.event_last)) throw new NavError(`sendEvent index ${index}: outside 1..${this.lab.event_last} (0x5115b2a5/0x5115b2af return)`);
     if (this.message(index) === NO_MESSAGE) throw new NavError(`sendEvent index ${index} maps to 0x7fff, which has no message name: refused`);
     const lab = this.lab;
     lab.harvest();
@@ -684,8 +682,8 @@ export class NavSession {
   // menu's open sets the touch panel's gesture mask (ctrlTouchPanelEvent, E146 0x50b839b0, E143's 0x50b76b93), whose
   // driver wakes the controller and sleeps 1 ms (OlyTaSS(1) at E146 0x501eaacd, read by touchWake); a settle runs the
   // firmware at one lab time, so OPEN ended at ID_ST_MENU_ENTRY (0x0b01) with the GUI task asleep there, until a WAIT
-  // (X, E146 and E147). The step's record gets {ns, slices, asleep} (chain_rest) where it ran; a GUI still asleep at
-  // the bound is an error. A play session (H-GUIBYAPP) runs play's own and not this
+  // (X, E146 and E147). The step's record gets chain_rest, a list of {ns, slices}, one per rest, where it ran;
+  // a GUI still asleep at the bound is an error. A play session (H-GUIBYAPP) runs play's own and not this
   gui_rest(label) {
     const lab = this.lab;
     if (lab.gui_by_app || !lab.time_mode || !this.chain_sleeps()) return null;
@@ -723,7 +721,7 @@ export class NavSession {
     const callers = {};
     for (const [k, v] of lab.set_callers.entries()) callers[k] = v;
     const rec = { n: this.steps.length, token, kind, indices,
-      messages: indices.filter((i) => i >= 1 && i <= 334).map((i) => h4(this.message(i))),
+      messages: indices.filter((i) => i >= 1 && i <= lab.event_last).map((i) => h4(this.message(i))),
       state_before: lab.state_name(this.state0), state_after: lab.state_name(lab.state()),
       events: lab.events.slice(m.events), panels: lab.panels.slice(m.panels).map(([, p]) => p),
       var226: lab.var226_steps.length > m.var,
@@ -828,7 +826,7 @@ export class NavSession {
       while (lab.lab_time() < t_ns) {
         const target = Math.min(t_ns, lab.lab_time() + slice_ms * 1000000);
         const ms_left = Math.ceil((target - lab.lab_time()) / 1000000);
-        log = log.concat(lab.lt.elapse_until(target, () => lab.lab_time(), (x) => lab.run_to_event(x), STEP_HOOKS * 4 + ms_left * WAIT_HOOKS_PER_MS));
+        log = log.concat(this.elapse_to(target, STEP_HOOKS * 4 + ms_left * WAIT_HOOKS_PER_MS));
         slices += 1;
         if (between !== null && lab.lab_time() < t_ns) between();
         if (stop !== null && stop()) break;
@@ -845,14 +843,23 @@ export class NavSession {
     }
     return this.end(tag, kind, [], [[0, lab.log.length - n0]], { wait: { start: t0, target: t_ns, end: lab.lab_time(), slices, log: counts }, ...(extra ? extra() : {}) });
   }
+  // one slice of a wait, lab time to target (PlaySession's stops on the way where a movie frame is due); its log
+  elapse_to(target, limit) {
+    const lab = this.lab;
+    return lab.lt.elapse_until(target, () => lab.lab_time(), (x) => lab.run_to_event(x), limit);
+  }
   // SWITCH:<tft|evf>: DISPLAY cmd 2 OPEN of the other device, H-RESEND, H-UPDATE (the GUI's re-display wrapper
-  // 0x510bd84b from the lab task), then a capture; the GUI is not told.
+  // 0x510bd84b from the lab task), then a capture; the GUI is not told. No H-RESEND on kind 3, as in play: its palette
+  // request takes a device type, not E143's mask (display.mjs DEVICE's note; docs/hle-gaps/4.9.md 4.9.4).
+  // And no switch to the TFT there: its open powers the touch panel up by a synchronous send to the touch task's queue
+  // (E118, X), which a play session answers (S-TPSEND, play.mjs) and this one does not, so the open would never end.
   switch(device, tag = null) {
     if (!Object.hasOwn(D.DEVICE, device) || device === this.device) throw new ValueError(`SWITCH:${device}: the other device (tft or evf) of the current ${this.device}`);
     if (this.evf_layout) throw new ValueError('SWITCH with --evf-layout: the EVF layout inputs are not defined for a switch');
+    if (D.K3 && device === 'tft') throw new NavError('SWITCH:tft: on this body the TFT\'s open waits for the touch task\'s answer, which only a play session gives (S-TPSEND)');
     if (tag === null) this.begin(`${String(this.steps.length).padStart(2, '0')}-SWITCH:${device}`);
     this.lab.open(device);
-    const sends = this.lab.resend_palettes(device);
+    const sends = D.K3 ? [] : this.lab.resend_palettes(device);
     this.lab.step(`H-UPDATE re-display 0x510bd84b (gpiUpdateDisplay(1)) on ${device} after the switch (lab task)`, () => this.lab.call(REDISPLAY, null, null, null, 300000));
     this.device = device;
     const png = this.screenshot(device, `${this.out}/${String(this.steps.length).padStart(2, '0')}-SWITCH-${device}`);

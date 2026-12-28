@@ -78,6 +78,35 @@ const LENS_BOARD_E144 = {
   mec: { base: 0x9BA00000, size: 0x1000, regs: { 0x000: 'reset', 0x004: 'power mask', 0x030: 'fields 0', 0x034: 'fields 1', 0x038: 'fields 2' } },
 };
 
+// The lens's controller on E118 (4.1; D, disassembly notation): 0x9bb00000 with IRQ 3 at level 3 (open 0x5014a53d) in the
+// E118 family's layout (src/dev/lensssc.mjs), whose DMA word is the address as it is (0x5014b3c9), the detect pin 77
+// (0x50125e66; its word 0x9b800954 by the pin table 0x6002b1e8 of 0x50001bf1) and the FCS unit's two words (0x5014a587)
+const LENS_BOARD_E118 = {
+  lens: {
+    ssc: 0x9BB00000, irq: 3, dma: 'address', layout: 'E118', detect: { pin: 77, word: 0x9B800954, init: true },
+    units: [{ name: 'fcs', base: 0x9BF00000, size: 0x770, words: [0x000, 0x068] }],
+  },
+  // the shutter mechanism's unit, which the lens's attach powers (0x50113c2c; its fields 0x50113c7a..0x50113c9e)
+  mec: { base: 0x9BA00000, size: 0x1000, regs: { 0x000: 'reset', 0x004: 'power mask', 0x010: 'fields 0', 0x014: 'fields 1', 0x018: 'fields 2', 0x254: 'cleared at the power-on' } },
+};
+// Its driver (4.1; D), which src/fw/facts.mjs lensDriver does not read: USTART's module init (its call 0x50020f5e) and
+// the four static tasks, LENS_MAIN and LENS_ASKDATA started there and the two others at 0x50176bb0 and 0x50176bcb. The
+// start's second lens call (0x50176110) loads 0x50130bf5's data and sets the byte 0x6182d04b, without which the lens's
+// start parks its last job (0x50124464): cache_init here. There is no task-variables call before LENS_MAIN's entry
+const LENS_DRIVER_E118 = {
+  module_init: 0x50123BEA, cache_init: 0x501270A3, task_vars: null,
+  tasks: [0x50123D46, 0x50129621, 0x5014A062, 0x50128CF2], exec_queue: 0x600410E8,
+  flags: { valid: 0x6182D0CC, attach: 0xA1C00364, ready: 0x6182DE1E, lock: 0x6182DCD6 },
+  cache_area: [0x40140000, 0xE0000], cache_read: 0x101,          // the area table 0x603437ec, the read 0x50280cdc
+  // PER_PCNT, which the lens's power-on asks (0x501554d7), and the transfer to the power chip it queues (S-PWRSIO):
+  // the packet's op at +1 (0x30 a write), the chip's word at +4, the data at +12 and the completion at +24
+  power: { init: 0x5006AC81, task: 0x5006AE52, transfer: 0x5006C1F2 },
+  // the lens's state for a picture, which the shutter module asks (0x5016dfdc): it posts 0x5012c863, whose command 75
+  // (0x5012c8e2) the driver parses into the capture snapshot 0x6182d730 (0x50142a10, 0x5013322d)
+  snapshot: 0x5012C850,
+  focus_margin: 1 / 8,         // the travel past infinity and the nearest focus (src/lab/lensmcu.mjs A-LENSMCU-5)
+};
+
 // FACE_BEAUTY, a CPU 1 task of E143's (src/lab/cpu1.mjs CPU1_STARTS), which E146 and E147 have not (D: no start in the
 // block logs the name "TSK_FACE_BEAUTY", src/fw/facts.mjs taskStarts; their CPU 1 has 96 static tasks to E143's 97): its
 // addresses have no place there, where the map pairs them with the start next to FCS_IP_RANGING_SUB's
@@ -1733,7 +1762,11 @@ export const MODELS = {
     // REC_FILE records S2's file natively, its header the header maker's (X: test_storage's S2 file, its Exif Model
     // 'E-M5MarkII', the firmware's count and directory entry; docs/model-survey.md finding 146)
     rec_native: true,
-    board: { family: 'E118' },
+    board: { family: 'E118', ...LENS_BOARD_E118 },
+    lens_native: true, lens_driver: LENS_DRIVER_E118,
+    // UI_IN's port init (called at 0x50167457): it takes the board's group-0 key table into 0x6182fe9c (0x5016a6da),
+    // which the dispatch of a code to its callbacks reads (0x5016a847), and registers the port callback (0x5016a7e8) (D)
+    uiin_port_init: 0x5016A6BE,
     // the image engine, as E122's (D; X: test/test_fenykl.mjs --copy); its init loads ten programs (0x5045f6a5..)
     engine: {
       bank: 0x43e60020, entries: 18, irq: 106,

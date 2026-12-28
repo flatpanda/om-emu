@@ -81,7 +81,7 @@
 // subject
 // detection's frames on E143
 // (test_subject.mjs), CPU 3's MDET_DL natively with the DML engine's model on E143 (test_mdet.mjs),
-// the lens on the mount natively on E143, E144, E146, E147 and E148 (test_lens.mjs), play's WAIT:ms in slices on the same three
+// the lens on the mount natively on E118, E143, E144, E146, E147 and E148 (test_lens.mjs), play's WAIT:ms in slices on the same three
 // (test_waitslice.mjs), the resource tables loaded
 // natively from the NAND on E143 (test_resnand.mjs), the SCPU's Cortex-M4 core
 // (test_m4.mjs: hand-written vectors, QEMU's recorded vectors, the SCPU image from reset to its first unmodelled
@@ -4612,7 +4612,7 @@ if (take("EXIF FNumber and ISO")) {
 // lens, against pictures without the driver's snapshot; E143, E146 and E147, each in a process of its own
 if (take("the lens at a capture")) {
   const { lenssnapUnits } = await import('../test/test_lenssnap.mjs');
-  const runs = ['E143', 'E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_lenssnap.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const runs = ['E143', 'E146', 'E147', 'E118'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_lenssnap.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
   const u = lenssnapUnits(), done = [];
   for (const [m, run] of runs) done.push([m, await run]);
   const failed = done.filter(([, r]) => r.status !== 0);
@@ -5206,10 +5206,10 @@ if (take("SSG1's command unit (S-CAMFE) in play")) {
   bad += r.bad.length;
 }
 // the lens on the mount natively: the serial controller, the deferred-call triggers, S-LENSMCU, the driver's start:
-// E143 here, E144, E146, E147 and E148 each in a process of its own (the model is fixed when the lab is imported)
+// E143 here, E118, E144, E146, E147 and E148 each in a process of its own (the model is fixed when the lab is imported)
 if (take("the native lens")) {
   const { lensUnits, lensSession } = await import('../test/test_lens.mjs');
-  const othersRun = Promise.all(['E144', 'E146', 'E147', 'E148'].map(async (m) => {
+  const othersRun = Promise.all(['E118', 'E144', 'E146', 'E147', 'E148'].map(async (m) => {
     const r = await spawnPool(process.execPath, [new URL('../test/test_lens.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } });
     return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
   }));

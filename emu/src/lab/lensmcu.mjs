@@ -74,6 +74,9 @@
 // other end a magnification of 1/4 (LAF_DIS_M[7]; the six between them evenly spaced). A pulse is 1 um of it, or as
 // many um as keep a longer lens's range in 16 bits. LAF_TH_PLS is a tenth of the depth of focus N x 15 um at the widest
 // aperture (so the setting's 10 is about one depth of focus), LIFT_K_M 255 (the factor 1). A drive ends at once.
+// A-LENSMCU-5 (A; the E118 family, constructor's margin): two lenses read on an E-M5 Mark II (X, docs/hle-gaps/4.4.md
+// 4.4.23) report infinity as LAF_DIS_M[1] and their nearest focus as [6]; [0] and [7] are travel past both, the same at
+// each end (63 % of the range on one, 12 % on the other: an eighth here). Without a margin the table is A-LENSMCU-4's.
 import { FirmwareError } from './errors.mjs';
 import { lensOf, stepOf, apertures, focalOf, fnumberOf } from './lenses.mjs';
 
@@ -112,9 +115,10 @@ const s16 = (lo, hi) => ((lo | hi << 8) << 16) >> 16;
 const CHECKED = (cls) => (cls & 0xf0) === 0xc0 || (cls & 0xf0) === 0x80;
 
 export class LensMcu {
-  constructor(lens = lensOf()) {
+  constructor(lens = lensOf(), { margin = 0 } = {}) {
     this.lens = lens;
-    this.um = Math.max(1, Math.ceil(Math.max(...this.lens.zoom) * 1000 * NEAR_MAGNIFICATION / RANGE_MAX));   // um a pulse
+    this.margin = margin;          // the travel past each end of the focus range, a part of it (A-LENSMCU-5)
+    this.um = Math.max(1, Math.ceil(Math.max(...this.lens.zoom) * 1000 * NEAR_MAGNIFICATION * (1 + margin) / RANGE_MAX));   // um a pulse
     this.position = 0;             // the focus group, pulses from infinity (A-LENSMCU-4)
     this.asked = null;             // the last setFocus's {focus_m, position}
     this.stuck = false;            // a lens that takes the focus drives and does not move (a test's control)
@@ -135,6 +139,12 @@ export class LensMcu {
   }
   // the near end of the focus range at this zoom step, pulses (LAF_DIS_M[7]; [0] is 0)
   near() { return Math.round(this.focal() * 1000 * NEAR_MAGNIFICATION / this.um); }
+  // the travel past each end, pulses, and LAF_DIS_M[0..7]
+  past() { return Math.round(this.near() * this.margin); }
+  range() {
+    const near = this.near(), past = this.past();
+    return this.margin ? [-past, 0, 1, 2, 3, 4, 5, near + past].map((v, i) => (i > 1 && i < 7 ? Math.round(near * v / 5) : v)) : Array.from({ length: 8 }, (_, i) => Math.round(near * i / 7));
+  }
   // the focus group where the thin lens is focused at focus_m (the AF's result, S-SCENE's focus distance); true when it
   // moved
   setFocus(focus_m) {
@@ -157,8 +167,8 @@ export class LensMcu {
   }
   // a focus drive to the target pulse; a target outside the range the lens reported is refused
   focusTo(f) {
-    const to = s16(f.p1, f.p2);
-    if (to < 0 || to > this.near()) throw new LensError(`S-LENSMCU: the focus drive ${frameName(f)} asks for the position ${to}, outside the lens's range 0..${this.near()}`);
+    const to = s16(f.p1, f.p2), past = this.past();
+    if (to < -past || to > this.near() + past) throw new LensError(`S-LENSMCU: the focus drive ${frameName(f)} asks for the position ${to}, outside the lens's range ${-past}..${this.near() + past}`);
     if (!this.stuck) this.position = to;
   }
   focal() { return this.lens.zoom[this.zoom]; }
@@ -191,6 +201,7 @@ export class LensMcu {
     if (cls === 0xc1 && code === 0x2f) return () => new Out().zeros(2).done();            // id 89: 2 bytes
     if (cls === 0x81 && code === 0x10 && !p1 && !p2) return () => new Out().zeros(4).done();   // id 83: 2 bytes, a u16
     if (cls === 0x60 && code === 0xf0 && f.tx.length === 5) return () => null;             // type 3, command 101
+    if (cls === 0x60 && code === 0x80 && f.tx.length >= 6) return this.exposureDrive;      // the E118 family's aperture and focus in one
     if (cls === 0xc1 && code === 0x80) return this.state;                                  // id 69, 75
     if (cls === 0xa0 && ((code === 0xb0 && p1 === 0xfe) || (code === 0xb1 && !p1 && !p2))) return () => null;   // type 1
     if ((cls === 0xb0 || cls === 0xb1) && DRIVE_CODES.has(code)) {                   // ids 0, 1, 33, 34, 36, 37
@@ -199,6 +210,7 @@ export class LensMcu {
     if (cls === 0xb2 && code === 0xd1) return this.drive;                                  // type 4, command 7
     if (cls === 0xa0 && code === 0xb9) return (x) => { this.focusTo(x); return null; };    // type 4, command 4
     if ((cls === 0xb0 || cls === 0xb1) && code === 0xa2) return (x) => { this.focusTo(x); return new Out().zeros(2).done(); };   // type 3, command 96
+    if ((cls === 0xb0 || cls === 0xb1) && code === 0xa3) return this.distanceDrive;        // type 3, command 3: to a distance
     if (cls === 0xc1 && code === 0xfa) return () => new Out().zeros(32).done();            // id 4: 16 u16
     return null;
   }
@@ -227,6 +239,22 @@ export class LensMcu {
   apact() { return this.stopped ?? apertures(this.lens, this.zoom)[0]; }
   fnumber() { return fnumberOf(this.apact()); }
   drive() { return new Out().u16(0).u8(0).u8(0).done(); }
+  // the E118 family's live-view command (docs/hle-gaps/4.4.md 4.4.23): p1 the focus
+  // action, the data u16 the aperture, u16, two bytes, then u16 the target pulse for action 3 (D). Action 0xfe leaves the
+  // focus as it is (X with one lens on a camera, 4.4.23); an action the driver was not seen to send stops the session
+  exposureDrive(f) {
+    if (f.p1 === 0xfe || f.p1 === 0) return null;
+    if ((f.p1 & 0x1f) === 3 && f.tx.length >= 8) { this.focusTo({ ...f, p1: f.tx[6], p2: f.tx[7] }); return null; }
+    throw new LensError(`S-LENSMCU: the focus action ${f.p1} of ${frameName(f)} is not modelled`);
+  }
+  // type 3, command 3 (E118: LENS_FOCUS_MODE_DST_ABS): the focus to a distance, 5 mm a unit, 0xffff infinity (D: the
+  // body's own log text). The reply's first u16 is the position it stands at then (X: the RESULT the shell's `lens focus 3`
+  // prints on a camera, 4.4.23)
+  distanceDrive(f) {
+    const v = f.p1 | f.p2 << 8;
+    if (!this.stuck) this.setFocus(v === INFINITY_U16 ? FAR_M : v * DISTANCE_MM / 1000);
+    return new Out().u16(this.position).done();
+  }
   version() { return new Out().u16(MCU_VERSION).u16(MCU_CLOCK_KHZ).done(); }
   blockMode() { return new Out().u16(0).u16(0).done(); }
   identity() { return new Out().bytes(this.lens.id, 6).zeros(12).u16(0).done(); }
@@ -253,7 +281,10 @@ export class LensMcu {
     const ap = (i, k) => apertures(L, i)[k];                  // the step's widest (0) and narrowest (1)
     col((i) => ap(i, 0)); col((i) => ap(i, 1));               // +2, +4
     col((i) => ap(i, 0)); col((i) => ap(i, 1));               // +6, +8
-    col(() => 0); col(() => 0); col(() => 0);                 // +10, +12, +14
+    // +10; +12 the whole travel LAF_DIS_M[7] - [0], +14 the nearest focus in mm (X: 2631 and 300 on the zoom read,
+    // A-LENSMCU-5; without a margin 0, A-LENSMCU-1)
+    const um = (i) => L.zoom[i] * 1000 * NEAR_MAGNIFICATION, travel = (i) => { const k = Math.round(um(i) / this.um); return k + 2 * Math.round(k * this.margin); };
+    col(() => 0); col((i) => (this.margin ? travel(i) : 0)); col((i) => (this.margin ? Math.round(L.zoom[i] * (1 + 1 / NEAR_MAGNIFICATION)) : 0));
     o.zeros(65).u8(0).u16(0).u16(0).u16(0);
     col((i) => Math.max(1, Math.round(fnumberOf(ap(i, 0)) * CIRCLE_UM * TH_PART / this.um)));   // +1776 LAF_TH_PLS (A-LENSMCU-4)
     if (f.p2 & 1) col(() => 0); else o.zeros(n);              // +1840
@@ -282,7 +313,7 @@ export class LensMcu {
   state(f) {
     if (f.p1 !== 0 || (f.p2 !== 6 && f.p2 !== 2)) throw new LensError(`S-LENSMCU: the state frame ${frameName(f)} is not decoded (only [00 06] and [00 02])`);
     const o = new Out().u32(0x8000).u8(this.zoom).u8(0).u16(this.distance()).u16(this.apact()).u8(0).u8(0);
-    for (let i = 0; i < 8; i++) o.u16(Math.round(this.near() * i / 7));   // the parameter's bit 1: 8 u16
+    for (const v of this.range()) o.u16(v);   // the parameter's bit 1: 8 u16
     o.u16(this.position);                                 // the list: one entry
     return o.done();
   }

@@ -1,8 +1,8 @@
-// The lens on the mount, natively (models.mjs lens_native: E143, E146, E147, E144 and E148; the default, play.mjs lens_option:
+// The lens on the mount, natively (models.mjs lens_native: E143, E146, E147, E144, E148 and E118; the default, play.mjs lens_option:
 // env.lens 'stand-in', node's OM_EMU_LENS=stand-in, takes S-LENS instead; docs/hle-gaps/4.4.md 4.4.2, 4.4.3): the firmware's
 // lens tasks, its lens driver, its serial driver LENS_SSC and its interrupt run natively against the lens serial
 // controller (src/dev/lensssc.mjs) with the lens's microcontroller at the far end (S-LENSMCU, src/lab/lensmcu.mjs). The
-// driver's entry points, queue, flags and cache area are the body's, read by src/fw/facts.mjs lensDriver (fact
+// driver's entry points, queue, flags and cache area are the body's, E118's from models.mjs lens_driver, the others' read by src/fw/facts.mjs lensDriver (fact
 // lens_driver; E143's addresses below, LENS_DRIVER_E143 there); the deferred-call init is fact dpc's, the NAND read
 // operation the card's (fact storage) and LLPSW's bit the body's UI_IN tables' (play.mjs CONTROLS). What the lab does in
 // the boot's and the other modules' place:
@@ -22,7 +22,8 @@
 //               session (since 2026-12-04: before, only reads were modelled and nothing wrote); the cache load then
 //               finds no lens cached (0x50125e24 checks the block's sum, X)
 //   H-RAILSTART (a body with fact rail_control: E144, E148) the task that switches the peripheral rails started, which
-//               the lens's power-on asks there for its power, and S-PWRIC behind it (src/lab/rails.mjs)
+//               the lens's power-on asks there for its power, and S-PWRIC behind it (src/lab/rails.mjs); E118 its own
+//               such task, with S-PWRSIO behind it (its driver's `power`, src/fw/models.mjs)
 //   H-LENSON    TAKE_FUNC's lens request at the camera's start (0x502cd9c7..0x502cd9f2: to LENS_EXEC, word 2 the
 //               command 1, word 3 a 12-byte buffer), posted by the lab with no reply queue (word 0 is 0: LENS_MAIN
 //               replies only to a queue it is given, 0x502a5ec0, and TAKE_FUNC, which would take the reply, does not run)
@@ -43,7 +44,7 @@ import * as K from './kernel.mjs';
 import * as N from './nav.mjs';
 import { LensMcu, frameName } from './lensmcu.mjs';
 import { touchScene } from './scene.mjs';
-import { startRails } from './rails.mjs';
+import { startRails, startPower } from './rails.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 import { pack32 } from '../util/bytes.mjs';
 
@@ -73,14 +74,14 @@ export class NativeLens {
   // (play.mjs CONTROLS)
   constructor(session, llpsw) {
     this.s = session;
-    this.f = fact('lens_driver', LENS_DRIVER_E143);
+    this.f = MODEL_INFO.lens_driver ?? fact('lens_driver', LENS_DRIVER_E143);
     this.rails = ON_LAB_MODEL ? null : FACTS[MODEL]?.rail_control ?? null;   // (the E143 family's lens has a power pin)
     this.dpc_init = fact('dpc', DPC_E143).init;
     ({ read: this.nand_read, write: this.nand_write } = fact('storage', STORAGE_E143).nand);
-    this.nand_reads = nandReads(this.nand_read);
+    this.nand_reads = this.f.cache_read ? [this.nand_read, this.f.cache_read] : nandReads(this.nand_read);
     this.nand_erase = MODEL_INFO.res_nand?.erase ?? null;   // the flash area driver's erase (S-RESNAND's too)
     this.llpsw = llpsw;
-    this.mcu = new LensMcu(session.lens_model);
+    this.mcu = new LensMcu(session.lens_model, { margin: MODEL_INFO.lens_driver?.focus_margin });
     this.mcu.stuck = session.opts.mutant === 'lens-stuck';
     this.given = null;                   // the scene's focus distance the focus group was last put to
     this.ssc = null;
@@ -105,10 +106,11 @@ export class NativeLens {
     // (where H-ADINIT runs, the play bring-up ran H-DPCINIT before it: src/lab/play.mjs)
     if (!s.dpc_init) lab.step('H-DPCINIT the deferred-call init 0x50050279 (pre-kernel)', () => lab.call(this.dpc_init, null, null, null, 200000));
     if (this.rails) s.rails = startRails(s, this.rails, (e, label) => this.start_task(e, label));
+    if (f.power) s.power_chip = startPower(s, f.power, (e, label) => this.start_task(e, label));
     lab.step('H-LENSINIT the lens module init 0x502a5d10 (boot call 0x50024ab6)', () => lab.call(f.module_init, null, null, null, 2000000));
     after_init?.();
     lab.step('H-LENSINIT the lens data cache load 0x502a6371 (USTART_L)', () => lab.call(f.cache_init, null, null, null, 2000000));
-    lab.step('H-LENSINIT the lens task variables 0x502a5dff (USTART_L)', () => lab.call(f.task_vars, null, null, null, 200000));
+    if (f.task_vars) lab.step('H-LENSINIT the lens task variables 0x502a5dff (USTART_L)', () => lab.call(f.task_vars, null, null, null, 200000));
     this.tids = [];
     for (const e of f.tasks) this.tids.push(this.start_task(e, 'H-LENSINIT'));
     s.settle('H-LENSINIT lens tasks');

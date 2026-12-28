@@ -1,5 +1,5 @@
 // The camera's own screens with a lens asked for (src/lab/lenses.mjs, OM_EMU_LENS_MODEL) against the same walk with no
-// lens asked for (docs/hle-gaps/4.4.md 4.4.12), on E118 (S-LENS) and E143 (the native lens, S-LENSMCU):
+// lens asked for (docs/hle-gaps/4.4.md 4.4.12), on E118 and E143 (both the native lens, S-LENSMCU):
 //   the walk     at EV 8: MENU, DOWN, MENU, the zoom to the lens's wide end, its tele end and back, OK (the Super
 //                Control Panel), MENU, PLAY, PLAY, four positions of the mode dial and, on E143, the EVF and back to
 //                the monitor
@@ -57,7 +57,13 @@ export async function walk(lens, keep = false) {
     };
     const step = (name, act, ms) => { what = name; act(); idle(ms); mark(); };
     const key = (name, k) => step(name, () => { s.key(k, 'down'); idle(100); s.key(k, 'up'); }, 1000);
-    const focal = (name, focal_mm) => step(name, () => { s.scene_input({ focal_mm }); s.camapp.expose(); }, 500);
+    // (the camera shows the focal length for a while after a zoom, longer on E118: there until 3 s change nothing)
+    const settled = () => {
+      if (MODEL !== 'E118') return;
+      for (let i = 0, n = 0, last = null; i < 12; i++) { const now = sha(Uint32Array.from(s.frame()[2])); n = now === last ? n + 1 : 0; if (n === 3) return; last = now; idle(1000); }
+      throw new Error('the shooting screen does not settle in 12 s after a zoom');
+    };
+    const focal = (name, focal_mm) => step(name, () => { s.scene_input({ focal_mm }); s.camapp.expose(); settled(); }, 500);
     idle(1500);
     // (at the tele end first, so that the step to the wide end moves a zoom; the plan after an input, as the player's)
     s.scene_input({ ev: 8, focal_mm: zoom.at(-1) }); s.camapp.expose(); idle(500);
@@ -89,7 +95,7 @@ export async function lensguiSession(model) {
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(`${model}: ${what}`); };
   const [none, ...lenses] = await Promise.all(WALKS.map((l) => child(model, l)));
-  ok(!none.error && none.steps.length === (model === 'E143' ? 16 : 14) && none.native === (model === 'E143'), `no lens asked for: the walk runs: ${none.error ?? J([none.steps.length, none.native])}`);
+  ok(!none.error && none.steps.length === (model === 'E143' ? 16 : 14) && none.native, `no lens asked for: the walk runs: ${none.error ?? J([none.steps.length, none.native])}`);
   ok(none.mount === null && J(none.free) === J([150, 1.4, false, false]) && none.record === '12-40mm F2.8 PRO', `no lens asked for: no mount, 150 mm and f/1.4 free, the lab's record name: ${J([none.mount, none.free, none.record])}`);
   for (const r of lenses) {
     const at = (w) => r.steps.find((x) => x.what === w), rows = none.steps.map((a, i) => [a, r.steps[i]]);

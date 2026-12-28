@@ -1519,7 +1519,7 @@ const LENS_FOCUS = fact('lens.focus', LENS_FOCUS_E143) ?? null;
 // and S-LENS skips. While it is 0 with the ready byte 1 the driver's lens state (0x50127ba2) is 1, not 0, and the
 // sequence of control camapp 3 refuses S1 on any state but 0 (0x50cabba9, in phase 101's guard; docs/hle-gaps/4.4.md
 // 4.4.14)
-const LENS_LOCK = MODEL_INFO.lens_native ? fact('lens_driver', LENS_DRIVER_E143)?.flags.lock ?? null : null;
+const LENS_LOCK = MODEL_INFO.lens_native ? (MODEL_INFO.lens_driver ?? fact('lens_driver', LENS_DRIVER_E143))?.flags.lock ?? null : null;
 // The lens as a capture finds it (lens_snapshot). TAKE's lens fill takes the picture's focal length, and the maker
 // note's zoom fields, from the lens driver's capture snapshot 0x6296c8dc (its getter 0x502afee4, called at 0x5011fcf4's
 // kinds 0 and 4; the EXIF set stores FocalLength from the record it fills), not from the current state. The snapshot is
@@ -2383,6 +2383,9 @@ export class CamApp {
     const s = this.s, lab = s.lab, P = LENS_SNAPSHOT;
     if (s.opts.mutant === 'no-lenssnap') return;
     if (!s.lens) { if (this.slens()) lab.call(P.copy, null, null, null, 200000); return; }
+    // (E118, whose driver has that request as an entry of its own: src/fw/models.mjs lens_driver snapshot)
+    const own = MODEL_INFO.lens_driver?.snapshot;
+    if (own) { lab.call(own, null, null, null, 200000); s.settle('S-TAKEPIC: the lens\'s state at the capture'); return; }
     const block = new Uint8Array(P.block);
     block.set(pack('<H', P.kind[1]), P.kind[0]);
     lab.call(P.aperture, { a0: lab.alloc(block, 4) }, null, null, 2000000);

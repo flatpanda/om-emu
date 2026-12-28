@@ -4,12 +4,12 @@
 // native lens, and of S-LENS on the same bodies, had the wide end's FocalLength.
 //   lenssnapUnits    (firmware-free) S-LENSMCU's answer to the capture's frame is its answer to the poll's, field by field,
 //                    at both ends of the 12-50; another second parameter is refused by its name
-//   lenssnapSession  (firmware, the body of OM_EMU_MODEL: E143 by default, E146, E147) pictures by S1 and S2, each file's
+//   lenssnapSession  (firmware, the body of OM_EMU_MODEL: E143 by default, E146, E147, E118) pictures by S1 and S2, each file's
 //                    Exif read back with refs/exif.mjs: with the 12-50 on the native lens at 25, 50 and 12 mm the
 //                    FocalLength is the zoom step's, the snapshot was asked for once a picture, and asking logged
 //                    no error; the same at 50 mm with S-LENS (its copy), and with the default
 //                    lens at the scene's 25 mm; the control (the mutant no-lenssnap): at 50 mm the file says 12
-//   node emu/test/test_lenssnap.mjs [--units]     (OM_EMU_MODEL=E143 | E146 | E147)
+//   node emu/test/test_lenssnap.mjs [--units]     (OM_EMU_MODEL=E143 | E146 | E147 | E118)
 import { LensMcu } from '../src/lab/lensmcu.mjs';
 import { lensOf } from '../src/lab/lenses.mjs';
 
@@ -39,6 +39,7 @@ export function lenssnapUnits() {
 async function shoot(env, focals, mutant) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
+  const { MODEL_INFO } = await import('../src/fw/model.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { openVolume } = await import('../refs/volume.mjs');
   const { readExif } = await import('../refs/exif.mjs');
@@ -52,7 +53,10 @@ async function shoot(env, focals, mutant) {
     const run = (inp) => { pl.apply({ ...inp, seq: ++seq, t_wall: 0 }); if (pl.error || pl.input_error) throw pl.error ?? new Error(pl.input_error); };
     const wait = (ms) => run({ type: 'token', token: `WAIT:${ms}` }), key = (id, action) => run({ type: 'key', id, action });
     const s = pl.session, ca = s.camapp;
-    if (s.lens) { const f = s.lens.mcu.frame.bind(s.lens.mcu); s.lens.mcu.frame = (x) => { if (x.cls === 0xc1 && x.code === 0x80 && x.p2 === 2) r.asked += 1; return f(x); }; }
+    // (E118's driver has an entry of its own for it, whose frame is the poll's: the entry's runs are counted)
+    const own = MODEL_INFO.lens_driver?.snapshot;
+    if (s.lens && own) s.lab.observe(own, () => { r.asked += 1; }, 'test-lenssnap');
+    else if (s.lens) { const f = s.lens.mcu.frame.bind(s.lens.mcu); s.lens.mcu.frame = (x) => { if (x.cls === 0xc1 && x.code === 0x80 && x.p2 === 2) r.asked += 1; return f(x); }; }
     r.native = !!s.lens;
     r.fills = !!s.storage?.rec?.fills;
     wait(500);
@@ -64,6 +68,7 @@ async function shoot(env, focals, mutant) {
       key('s1', 'down'); wait(300); key('s1', 'up');                                // (the application frees the shot)
       if (ca.images.length !== n + 1) throw new Error(`${mm} mm: ${ca.images.length - n} pictures, want 1`);
       const v = openVolume((lba, k) => s.storage.card.read(lba, k)), e = v.find(ca.images[n].file.path.split('\\').slice(1).join('/'));
+      r.fills ||= s.storage.rec.take_fill_runs > 0;                                  // (the E118 family's, take_fills_old)
       r.focal.push(readExif(v.data(e)).exif?.get(FOCAL_TAG) ?? null);
       r.logged.push([...new Set(s.lab.kernel.errors.slice(e0).map(([c]) => (c >>> 0).toString(16)))].sort());
     }

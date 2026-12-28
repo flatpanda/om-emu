@@ -3109,7 +3109,10 @@ export class PlaySession extends N.NavSession {
     }
     if (!this.uiin_init) {                          // (H-UIININIT: UI_IN's init registered it, its observer stays)
       lab.observe(register, (l, r2) => this.scpu_callback_check(r2), 'obs-scpu-callback');
-      lab.call(register, { a0: runtime(callback) }, null, null, 20000);
+      // a body whose model entry gives UI_IN's port init (uiin_port_init: E118) runs it, which sets the group's key
+      // table for the dispatch to the codes' callbacks (the lens lock's 0x121c) and registers the callback itself
+      const init = MODEL_INFO.uiin_port_init;
+      if (init) lab.call(init, null, null, null, 200000); else lab.call(register, { a0: runtime(callback) }, null, null, 20000);
     }
     lab.call(old_state, null, null, null, 2000);
     const old = lab.sim.read(g0.old, 1)[0];

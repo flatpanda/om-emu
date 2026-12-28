@@ -13,8 +13,9 @@
 export const row = (model, kind, script, owner, text) => ({ model, kind, owner, text,
   script: script.split(' ').flatMap((x) => { const [t, n = 1] = x.split('*'); return Array(Number(n)).fill(t); }) });
 export const STOPS = [
-  // Level Adjust's Adjust waits for the accelerometer's samples, which the lab does not have on these bodies
-  ...[['E118', 3], ['E120', 2], ['E122', 2]].map(([m, n]) => row(m, 'frozen', `menu down*3 right down*10 ok down*${n} ok down ok wait:1000 menu s1`,
+  // Level Adjust's Adjust waits for the accelerometer's samples, which the lab does not have on these bodies (E118 with
+  // the native lens: one DOWN more to reach it than with S-LENS, X)
+  ...[['E118', 4], ['E120', 2], ['E122', 2]].map(([m, n]) => row(m, 'frozen', `menu down*3 right down*10 ok down*${n} ok down ok wait:1000 menu s1`,
     'model-survey.md finding 212', 'MENU and S1 leave SS_MENU/ID_ST_MENU')),
   // the display changed (LV or the eye) on the ART or SCN selection or in Live Guide: the GUI takes no connect message
   // in these states, and what the application does there on the camera is not read

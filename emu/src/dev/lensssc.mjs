@@ -54,7 +54,15 @@
 // low while a lens is on the mount (D: the detect poll 0x502c0b1f takes a change of the level read by 0x502c0b0a to
 // 1 as the lens leaving, 0x502c0b94..0x502c0bf0, and the power-on 0x502c0a8f starts the lens only with it at 0,
 // 0x502c0ad4); +4 and +8 are storage (the GIO init that would configure the pin does not run), and a store to +0
-// (an input) is UNKNOWN. The lab sets whether a lens is on the mount (mount()).
+// (an input) is UNKNOWN, but where that init runs (detect.init: the E118 family's H-DRVINIT, 0x50001c45, writes every
+// pin's output latch and configuration): there it changes no level. The lab sets whether a lens is on the mount (mount()).
+//
+// The E118 family's controller (board lens.layout 'E118'; D, E118 4.1, disassembly notation: the start 0x5014a78f,
+// the handler 0x5014a9c3, the packet's loads 0x5014b0f3..0x5014b7da) is the same engine with one word fewer before the
+// DMA count and one fewer before each FIFO: +0x014..+0x050 are E143's +0x018..+0x054, the transmit FIFO is at +0x054,
+// the receive FIFO at +0x0d8 and +0x158..+0x1ac are +0x164..+0x1b8. Its status and enable words hold E143's bits at
+// other places: errors 0, 1, 8 and 12 (0x5014ab04), callbacks 4 and 5 (0x5014ad67), a frame's end 20, its DMA's 24
+// (0x5014aa33) and the stop 28 (0x5014a9e5). No bit for reply data: the copy runs on bits 20 and 24 (0x5014aa13).
 import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';
 import { hex8 } from '../util/hex.mjs';
 
@@ -74,6 +82,15 @@ const STORAGE = [0x000, 0x004, 0x010, 0x014, 0x030, 0x03c, 0x164, 0x168, 0x16c, 
   0x218, 0x21c];
 const WORDS = new Set([...STORAGE, STATUS, ENABLE, DMA_COUNT, DMA_ABORT, DMA_ADDR, MODE, START, RX_COUNT, TX_COUNT, HEADER, COUNT]);
 const READ_ONLY = new Set([RX_COUNT]);
+// a body's offset as E143's (null: no register there), and where its status keeps the bits the model sets
+const LAYOUTS = {
+  E143: { offset: (o) => o, done: DONE, dma_done: DMA_DONE, stopped: STOPPED, rx_data: RX_DATA },
+  E118: {
+    offset: (o) => (o < 0x14 ? o : o < 0x54 ? o + 4 : o < 0x54 + FIFO_BYTES ? o + 8 : o < 0xd8 ? null : o < 0x1b0 ? o + 12 : null),
+    storage: [0x1b0],   // +0x1a4 (0x5014b2b5), which E143's driver has no word for
+    done: 1 << 20, dma_done: 1 << 24, stopped: 1 << 28, rx_data: 0,
+  },
+};
 
 export class LensSsc {
   // cfg: the board's lens {ssc, irq, units, detect}; bus: the DMA bus (src/dev/bus.mjs)
@@ -82,6 +99,7 @@ export class LensSsc {
     this.intc = intc;
     this.bus = bus;
     this.cfg = { ...cfg };
+    this.layout = LAYOUTS[cfg.layout ?? 'E143'];
     this.reg = new Uint32Array(SIZE / 4);
     this.rx = new Uint8Array(FIFO_BYTES);
     this.status = 0;
@@ -91,7 +109,7 @@ export class LensSsc {
     this.mounted = false;                // a lens on the mount: the detect pin low
     this.detectWords = [0, 0];           // the pin's +4, +8
     addRegion({ base: cfg.ssc, size: SIZE, kind: K_MMIO, name: 'om1.lens-ssc',
-      dev: { read: (a, w, dbg) => this.read(a - cfg.ssc, w, dbg), write: (a, v, w, dbg) => this.write(a - cfg.ssc, v, w, dbg) } });
+      dev: { read: (a, w, dbg) => this.at('read', a - cfg.ssc, 0, w, dbg), write: (a, v, w, dbg) => this.at('write', a - cfg.ssc, v, w, dbg) } });
     cfg.units.forEach((u, k) => addRegion({ base: u.base, size: u.size, kind: K_MMIO, name: `om1.${u.name}-unit`,
       dev: { read: (a, w, dbg) => this.unitAccess(k, 'read', a, 0, w, dbg), write: (a, v, w, dbg) => this.unitAccess(k, 'write', a, v, w, dbg) } }));
     const d = cfg.detect.word;
@@ -108,14 +126,25 @@ export class LensSsc {
     return off === 0 ? (this.mounted ? 0 : 0x10) : this.detectWords[(off >> 2) - 1];
   }
   pinWrite(off, value, size, dbg) {
-    if (dbg || size !== 4 || (off & 3) || off === 0) return this.unknown('om1.lens-detect-pin', 'write', this.cfg.detect.word + off, size, value, dbg);
-    this.detectWords[(off >> 2) - 1] = value >>> 0;
+    if (dbg || size !== 4 || (off & 3) || (off === 0 && !this.cfg.detect.init)) return this.unknown('om1.lens-detect-pin', 'write', this.cfg.detect.word + off, size, value, dbg);
+    if (off !== 0) this.detectWords[(off >> 2) - 1] = value >>> 0;
   }
   unknown(name, kind, a, size, value, dbg, why = '') {
     if (!dbg) this.m.stderr(`om-emu: ${name} UNKNOWN ${kind} ${hex8(a)} size ${size} value ${hex8(value)} pc ${hex8(ctx.pc())}${why}`);
     throw BUS;
   }
   sscUnknown(kind, off, size, value, dbg, why) { return this.unknown('om1.lens-ssc', kind, this.cfg.ssc + off, size, value, dbg, why); }
+  // an access at the body's offset, on the register there in E143's layout
+  at(kind, off, value, size, dbg) {
+    const o = this.layout.offset(off);
+    if (size === 4 && !dbg && this.layout.storage?.includes(o)) {
+      if (kind === 'read') return this.reg[o >> 2];
+      this.reg[o >> 2] = value >>> 0;
+      return;
+    }
+    if (o === null) return this.sscUnknown(kind, off, size, value, dbg, ' (no register of this layout)');
+    return kind === 'read' ? this.read(o, size, dbg) : this.write(o, value, size, dbg);
+  }
   update() { this.intc.setLine(this.cfg.irq, (this.status & this.reg[ENABLE >> 2]) !== 0); }
   read(off, size, dbg) {
     if (off >= RX_FIFO && off < RX_FIFO + FIFO_BYTES && size === 1) return this.rx[off - RX_FIFO];
@@ -132,7 +161,7 @@ export class LensSsc {
     if (off === START && value === 1) this.start();
     this.reg[off >> 2] = value;
     if (off === ENABLE) this.update();
-    else if (off === DMA_ABORT && value === 1) { this.status = (this.status | STOPPED) >>> 0; this.update(); }
+    else if (off === DMA_ABORT && value === 1) { this.status = (this.status | this.layout.stopped) >>> 0; this.update(); }
   }
   // the frame the registers describe, as the far end sees it
   frame() {
@@ -166,7 +195,7 @@ export class LensSsc {
     }
     this.reg[RX_COUNT >> 2] = reply.length;
     this.frames += 1;
-    this.status = (this.status | DONE | (f.dma ? DMA_DONE : 0) | (reply.length ? RX_DATA : 0)) >>> 0;
+    this.status = (this.status | this.layout.done | (f.dma ? this.layout.dma_done : 0) | (reply.length ? this.layout.rx_data : 0)) >>> 0;
     this.update();
   }
   unitAccess(k, kind, a, value, size, dbg) {

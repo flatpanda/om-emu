@@ -6,11 +6,12 @@
 //                the status bits 7, 8, 11 and IRQ 14 following status & enable, write 1 to clear; the DMA abort's bit
 //                9; an unknown word, a halfword, a write to the count and a debugger write refused; the FCS and
 //                mechanism units' words), the deferred-call triggers (a word written 1 holds its IRQ high until written
-//                0; another value is refused), and S-LENSMCU (the start's replies at the lengths their parsers read,
+//                0; another value is refused), the E118 family's controller (its offsets, status bits and refusals,
+//                on a board of its own), and S-LENSMCU (the start's replies at the lengths their parsers read,
 //                with the check byte of the classes 0x8x and 0xcx; the characteristics block's fields; the state's
 //                zoom step and aperture; the zoom ring's nearest step; an unknown frame or state parameter refused,
 //                named)
-//   lensSession  (firmware: E143, or E144 / E146 / E147 / E148 / E139 / E134 / E125 / E137 / E140 / E142 with
+//   lensSession  (firmware: E143, or E118 / E144 / E146 / E147 / E148 / E139 / E134 / E125 / E137 / E140 / E142 with
 //                OM_EMU_MODEL) a play session with the native lens (env.lens 'native'): its stand-ins listed and S-LENS not, the lens's start
 //                (the frames in the driver's order, then the state poll), IRQ 14 attached at level 3 by the lens open,
 //                the driver's record filled from the replies (ID, name, zoom steps, wide and tele, the zoom entries,
@@ -32,6 +33,7 @@
 import { createMachine } from '../src/machine.mjs';
 import { BUS } from '../src/core/mem.mjs';
 import { BOARD } from '../src/fw/board.mjs';
+import { LensSsc } from '../src/dev/lensssc.mjs';
 import { LensMcu, LensError } from '../src/lab/lensmcu.mjs';
 import { LENSES, apertures } from '../src/lab/lenses.mjs';
 import { SioBus } from '../src/lab/sio.mjs';
@@ -43,9 +45,10 @@ const LENS_1240 = LENSES['olympus-12-40-2.8'], AP_1240 = apertures(LENS_1240, 0)
 const throwsAs = (fn, cls) => { try { fn(); return false; } catch (e) { if (e === cls || e instanceof cls) return true; throw e; } };
 const SSC = BOARD.lens.ssc;
 
+// (E143's layout; the E118 family's: layoutTests)
 function deviceTests(ok) {
   const m = createMachine({ rom: new Uint8Array(0x100), insnLimit: 0 });
-  const { lens, dpc, intc, bus, mec } = m.devices, irq = BOARD.lens.irq;
+  const { lens, intc, bus } = m.devices, irq = BOARD.lens.irq;
   const rd = (o, w = 4) => lens.read(o, w, false), wr = (o, v, w = 4) => lens.write(o, v, w, false);
   ok(lens.pinRead(0, 4, false) === 0x10, 'a mount with no lens: the detect pin reads high');
   lens.mount(true);
@@ -85,15 +88,19 @@ function deviceTests(ok) {
   ok(throwsAs(() => wr(0x38, 1), BUS), 'a reply longer than the receive FIFO without DMA is a bus error');
   ok(throwsAs(() => rd(0x50), BUS) && throwsAs(() => rd(0x08, 2), BUS) && throwsAs(() => wr(0x40, 1), BUS) && throwsAs(() => lens.write(0x0c, 1, 4, true), BUS),
     'an unknown word, a halfword, a write to the count and a debugger write are bus errors');
+}
+function unitTests(ok) {
+  const { lens, dpc, intc, mec } = createMachine({ rom: new Uint8Array(0x100), insnLimit: 0 }).devices;
   const units = Object.fromEntries(BOARD.lens.units.map((u, k) => [u.name, [u, k]]));
   const [fcs, kf] = units.fcs;
   lens.unitAccess(kf, 'write', fcs.base + 0x68, 0, 4, false);
   ok(lens.unitAccess(kf, 'read', fcs.base + 0x68, 0, 4, true) === 0 && throwsAs(() => lens.unitAccess(kf, 'read', fcs.base + 0x68, 0, 4, false), BUS) && throwsAs(() => lens.unitAccess(kf, 'write', fcs.base + 4, 0, 4, false), BUS),
     'the FCS unit\'s word keeps its write (a debugger read); a CPU read of it and a write to another word are bus errors');
   // the mechanism unit and the strobe's control unit (src/dev/mec.mjs; docs/hle-gaps/4.1.md 4.1.33)
-  if (BOARD.mec.regs) {                  // another board's unit (E144, E148): its own registers, no strobe unit
-    mec.write(mec.mec, 0x30, 0x05040e0d, 4, false);
-    ok(BOARD.lens.units.length === 1 && !mec.stb && mec.read(mec.mec, 0x30, 4, true) === 0x05040e0d && throwsAs(() => mec.write(mec.mec, 0x20, 0, 4, false), BUS),
+  if (BOARD.mec.regs) {                  // another board's unit (E144, E148, E118): its own registers, no strobe unit
+    const at = Number(Object.keys(BOARD.mec.regs)[2]);
+    mec.write(mec.mec, at, 0x05040e0d, 4, false);
+    ok(BOARD.lens.units.length === 1 && !mec.stb && mec.read(mec.mec, at, 4, true) === 0x05040e0d && throwsAs(() => mec.write(mec.mec, 0x20, 0, 4, false), BUS),
       'the mechanism unit of the board: its own registers keep their writes, E143\'s are refused');
   } else {
     ok(BOARD.lens.units.length === 1 && mec && mec.mec.base === 0x9B900000 && mec.stb.base === 0x9B800000, 'the mechanism unit is board mec\'s, not a lens unit');
@@ -112,6 +119,28 @@ function deviceTests(ok) {
   dpc.write(4, 0, 4, false);
   ok(intc.line[i54] === 0, 'written 0 it drops');
   ok(throwsAs(() => dpc.write(0, 2, 4, false), BUS) && throwsAs(() => dpc.write(0, 1, 4, true), BUS), 'another value and a debugger write are bus errors');
+}
+
+// the E118 family's register layout and status bits (docs/hle-gaps/4.4.md 4.4.26), on a board of its own
+function layoutTests(ok) {
+  const lines = [], at = 0xa31d18c0, { bus } = createMachine({ rom: new Uint8Array(0x100), insnLimit: 0 }).devices;
+  const l = new LensSsc({ stderr: () => {} }, { drive() {}, setLine: (irq, on) => lines.push([irq, on]) }, bus,
+    { ssc: 0x9BFE0000, irq: 3, dma: 'address', layout: 'E118', detect: { pin: 77, word: 0x9BFF0000, init: true }, units: [] });
+  const rd = (o, w = 4) => l.at('read', o, 0, w, false), wr = (o, v, w = 4) => l.at('write', o, v, w, false);
+  l.connect({ frame: () => Uint8Array.of(9, 8, 7) });
+  l.mount(true);
+  l.pinWrite(0, 0x10, 4, false);
+  ok(l.pinRead(0, 4, false) === 0, 'where the pins\' init runs, its store to the detect pin changes no level');
+  wr(0x30, 1057); wr(0x44, 0x000080c1); wr(0x0c, (1 << 20) | (1 << 24)); wr(0x14, 0); wr(0x34, 1);
+  ok(rd(0x3c) === 3 && [0, 1, 2].every((i) => rd(0xd8 + i, 1) === 9 - i), `E118: the reply in its receive FIFO at +0xd8, its count at +0x3c: ${rd(0x3c)}`);
+  ok(rd(0x08) === 1 << 20 && JSON.stringify(lines.at(-1)) === '[3,true]', `E118: a frame's end is status bit 20, IRQ 3 high: 0x${rd(0x08).toString(16)}`);
+  wr(0x08, 1 << 20);
+  wr(0x14, 1); wr(0x1c, at); wr(0x34, 1);
+  const got = new Uint8Array(3); bus.read(at, got);
+  ok(JSON.stringify([...got]) === '[9,8,7]' && rd(0x08) === ((1 << 20) | (1 << 24)), `E118: a reply by DMA, bits 20 and 24: 0x${rd(0x08).toString(16)}`);
+  wr(0x08, 0xffffffff); wr(0x18, 1);
+  ok(rd(0x08) === 1 << 28, 'E118: the DMA abort raises bit 28');
+  ok(throwsAs(() => rd(0xd4), BUS) && throwsAs(() => rd(0x1b0), BUS), 'E118: a word its layout has no register at is a bus error');
 }
 
 function mcuTests(ok) {
@@ -147,12 +176,25 @@ function mcuTests(ok) {
   ok(sync === null && end === null && !was && on && !bit7() && throwsAs(() => f(0x60, 0x80, 0x25, 0xfe, new Uint8Array(7), 9761, false), LensError),
     'command 96: operation 6 sets the status\'s bit 0x80, 0xff clears it; another operation is refused');
   ok(throwsAs(() => f(0xc1, 0x80, 1, 6), LensError) && throwsAs(() => f(0xc1, 0x77), LensError), 'another state parameter and an unknown frame are refused');
+  // the E118 family's drives: the live view's command, and the focus to a distance (5 mm a unit)
+  // the E118 family's focus table (A-LENSMCU-6): infinity second, the nearest focus seventh, travel past both
+  const m118 = new LensMcu(LENS_1240, { margin: 1 / 8 }), near = m118.near(), r118 = Array.from({ length: 8 }, (_, i) => m118.rangeEntry(i));
+  ok(r118[1] === 0 && r118[6] === near && r118[0] === -r118[7] + near && r118[0] < 0 && r118.every((v, i) => !i || v > r118[i - 1]), `the focus table with travel past its ends: ${r118}`);
+  const c118 = m118.frame({ cls: 0xc3, code: 0xf0, p1: 0, p2: 1, tx: new Uint8Array(0), mode: 0, count: 0, dma: true }), n118 = LENS_1240.zoom.length, c0 = 4 + 6 + 32 + 6 + 4 + 12 + 2;
+  ok(u16(c118, c0 + 12 * n118) === r118[7] - r118[0] && u16(c118, c0 + 14 * n118) === 60, `the travel ${u16(c118, c0 + 12 * n118)} and the nearest focus ${u16(c118, c0 + 14 * n118)} mm at 12 mm`);
+  const live = (p1, pos, to = m118) => to.frame({ cls: 0x60, code: 0x80, p1, p2: 0, tx: Uint8Array.of(0xf9, 2, 0, 0, 0, 0, pos & 0xff, pos >> 8), mode: 9761, count: 0, dma: false });
+  ok(live(0x23, 300) === null && m118.position === 300 && live(0xfe, 100) === null && m118.position === 300, `the live view's command: action 3 goes to its pulse, 0xfe leaves the focus: ${m118.position}`);
+  ok(throwsAs(() => live(0x23, 300, mcu), LensError), 'a drive with an aperture is refused where the lens is not the E118 family\'s');
+  ok(throwsAs(() => live(5, 1), LensError), 'another focus action is refused');
+  f(0xb1, 0xa3, 200, 0);
+  ok(Math.abs(mcu.focus_m() - 1) < 0.01, `the focus to a distance: 200 units are 1 m: ${mcu.focus_m()}`);
   let msg = '';
   try { f(0xc1, 0x77, 2, 3); } catch (e) { msg = e.message; }
   ok(/c1 77 \[02 03\]/.test(msg), `the refusal names the frame: ${msg}`);
 }
 
 // two PER_SIO channels on one controller index (E144's and E148's 11 and 12): a device each, told apart by address
+// (not run as E118, whose PER_SIO the lab has no facts of)
 function busTests(ok) {
   const MAP = 0x1000, map = new Uint8Array(64);
   for (const [ch, i] of [[6, 2], [11, 6], [12, 6]]) map[2 * ch] = i;
@@ -170,8 +212,9 @@ export function lensUnits() {
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
-  try { deviceTests(ok); } catch (e) { bad.push(`device threw: ${e.stack}`); }
-  try { busTests(ok); } catch (e) { bad.push(`the shared serial controller threw: ${e.stack}`); }
+  try { if (!BOARD.lens.layout) deviceTests(ok); unitTests(ok); } catch (e) { bad.push(`device threw: ${e.stack}`); }
+  try { layoutTests(ok); } catch (e) { bad.push(`the E118 family's controller threw: ${e.stack}`); }
+  try { if (!BOARD.lens.layout) busTests(ok); } catch (e) { bad.push(`the shared serial controller threw: ${e.stack}`); }
   try { mcuTests(ok); } catch (e) { bad.push(`S-LENSMCU threw: ${e.stack}`); }
   return { checks, bad };
 }
@@ -185,20 +228,24 @@ const FOCAL = { E143: [0xA32D4BB0, 0xA32D4BB4, 0xA32D4BB8], E146: [0xA32D4BB0, 0
   E144: [0xA268C5F8, 0xA268C5FC, 0xA268C600], E148: [0xA26D98D0, 0xA26D98D4, 0xA26D98D8],        // (X: the words that hold 24, 80 and 50, then 80 at the ring's end)
   E139: [0xA26CE098, 0xA26CE09C, 0xA26CE0A0], E134: [0xA28B5080, 0xA28B5084, 0xA28B507C], E125: [0xA275F4E8, 0xA275F4EC, 0xA275F4E4],
   E142: [0xA2726B74, 0xA2726B78, 0xA2726B7C], E140: [0xA2726BC8, 0xA2726BCC, 0xA2726BD0], E137: [0xA264DDA0, 0xA264DDA4, 0xA264DD9C],
+  E118: [0xA1C13720, 0xA1C13724, 0xA1C13728],
 };
 // the focus position as 1..100, the driver's function that the GUI's focus scale reads (one code on the seven bodies; the
 // other four with a native lens have not this code)
 const FOCUS_SCALE = { E143: 0x5012930F, E134: 0x501EF9B7, E139: 0x500EEB74, E144: 0x500EDE95, E146: 0x50129640, E147: 0x50133465, E148: 0x500EDEB8 };
 // the record's fields from the lens's ID on, before E143's places by body (the E144 family, X: the ID, the name, the steps
 // and the zoom entries each 8 bytes earlier, its fact lens_record.zoom_table 1156 to E143's 1164)
-const RECORD_SHIFT = { E144: 8, E148: 8, E139: 8, E134: 8, E125: 8, E142: 8, E140: 8, E137: 8 };
+// (E118 524 bytes earlier, X)
+const RECORD_SHIFT = { E118: 524, E144: 8, E148: 8, E139: 8, E134: 8, E125: 8, E142: 8, E140: 8, E137: 8 };
 // the event with which the application forwards a touch to the GUI, by body (X)
-const TOUCH_EVENT = { E144: 33, E139: 32, E142: 32, E140: 32, E134: 31, E125: 30, E137: 30 };
+const TOUCH_EVENT = { E118: 28, E144: 33, E139: 32, E142: 32, E140: 32, E134: 31, E125: 30, E137: 30 };
 // the two info logs of TAKE's native route (below) by body: the palette set's return after its logger call (E143
 // 0x501dc7a7) and TAKE_FOCUS's DBGINFO's (0x506ea79c); each body's site has E143's instructions around it with the
 // logger's displacement moved (D), and the port does not place them (no lab literal)
 const NATIVE_INFO = { E143: [0x501DC7A7, 0x506EA79C], E146: [0x501E2920, 0x506CEDE7], E147: [0x501EA2C5, 0x506F05C3] };
 const START = ['00 00', 'b0 f2', 'c0 f6', 'c0 f4', 'a0 f5', 'c1 f9', 'c1 02', 'c3 f0', 'c2 f3', 'c1 fe', '81 e4', 'c1 01', 'c1 2f', '60 f0', 'c1 80'];
+// E118's driver asks the same with c1 02 after the characteristics (X)
+const START_E118 = ['00 00', 'b0 f2', 'c0 f6', 'c0 f4', 'a0 f5', 'c1 f9', 'c3 f0', 'c2 f3', 'c1 fe', '81 e4', 'c1 01', 'c1 02', 'c1 2f', '60 f0', 'c1 80'];
 
 export async function lensSession() {
   const bad = [];
@@ -210,7 +257,7 @@ export async function lensSession() {
   const { HANDLER_TABLE } = await import('../src/lab/irq.mjs');
   const { EXPECTED_ERRLOG } = await import('../src/lab/display.mjs');
   const { A, MODEL } = await import('../src/fw/model.mjs'), MODEL_FACTS = (await import('../src/fw/ports.mjs')).FACTS[MODEL];
-  const focal = FOCAL[MODEL], back = RECORD_SHIFT[MODEL] ?? 0;
+  const focal = FOCAL[MODEL], back = RECORD_SHIFT[MODEL] ?? 0, start = MODEL === 'E118' ? START_E118 : START;
   if (!focal) return { checks: 1, bad: [`${MODEL}: no native lens here (the bodies with one: ${Object.keys(FOCAL)})`] };
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, lens: 'native' };
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true }, env);
@@ -224,7 +271,8 @@ export async function lensSession() {
   else if (rails) ok(used.includes('S-PWRIC') && s.sio.channels(s.sio.indices[rails.channel]).includes(rails.channel), `the power IC on channel ${rails.channel}: ${JSON.stringify(s.sio.indices)}`);
   if (['E144', 'E148'].includes(MODEL)) ok(['S-PWRIC', 'S-PORTEXP', 'S-SMBCHARGER'].every((x) => used.includes(x)) && s.sio.channels(s.sio.indices[11]).length === 2, `the power IC and the IO expander on one controller: ${JSON.stringify(s.sio.indices)}`);
   const names = L.mcu.frames.map(([n]) => n.slice(0, 5));
-  ok(JSON.stringify(names.slice(0, START.length)) === JSON.stringify(START), `the lens's start, in the driver's order: ${JSON.stringify(names.slice(0, 16))}`);
+  if (MODEL === 'E118') ok(['H-RAILSTART', 'S-PWRSIO'].every((x) => used.includes(x)) && s.power_chip.size > 0, `the lens's power by PER_PCNT, its power chip's writes kept: ${s.power_chip.size}`);
+  ok(JSON.stringify(names.slice(0, start.length)) === JSON.stringify(start), `the lens's start, in the driver's order: ${JSON.stringify(names.slice(0, 16))}`);
   const intc = lab.nk.intc, irq = BOARD.lens.irq;
   ok(intc.level(irq) === 1 << 3 && lab.sim.u32(HANDLER_TABLE + 4 * irq) !== 0, `the lens open attached IRQ ${irq} at level 3: ${intc.level(irq)}`);
   // 1.5 s in the idle player's 50 ms slices (src/lab/player.mjs SLICE_NS): where the start's step ends before the
@@ -266,16 +314,18 @@ export async function lensSession() {
   const rate = [0x3A040001, 0x39000105];
   const either = { E144: [0x28001412, 0x37005207, ...rate], E148: [0x28001412, 0x19001004, 0x37005207], E139: [0x28001412, 0x37005207, ...rate],
     E134: [0x28001412, ...rate], E125: [0x28001412, ...rate], E137: [0x28001412, 0x19001004, ...rate],
-    E140: [0x28001412, 0x19001004, 0x37005207], E142: [0x28001412, 0x19001004, 0x37005207] }[MODEL] ?? [];
+    E140: [0x28001412, 0x19001004, 0x37005207], E142: [0x28001412, 0x19001004, 0x37005207], E118: [0x0F814001] }[MODEL] ?? [];
   const info = (c, w) => either.includes(c) || nativeInfo.some(([k, at]) => k === c && String(w).includes(at));
   const unexpected = (from) => lab.kernel.errors.slice(from).filter(([c, , , w]) => !EXPECTED_ERRLOG.has(c) && !(from === 0 && bringUp(c)) && !info(c, w)).map(([c, , , w]) => `0x${c.toString(16)} at ${w}`);
   ok(unexpected(0).length === 0, `no error log: ${unexpected(0)}`);
   let e0 = lab.kernel.errors.length;
-  // the zoom ring: the lens reports the step in its state, the driver derives the focal length from it
-  s.camapp.lens_zoom(40);
+  // the zoom ring: the lens reports the step in its state, the driver derives the focal length from it (E118 by the
+  // scene's focal length, which its AE loop's next plan would turn the ring back to)
+  const ring = (mm) => { if (MODEL === 'E118') { s.scene_input({ focal_mm: mm }); s.camapp.expose(); } else s.camapp.lens_zoom(mm); };
+  ring(40);
   s.idle_slice(lab.lab_time() + 500e6);
   ok(rd(8, 1)[0] === LENS_1240.zoom.length - 1 && lab.sim.u32(focal[2]) === 80, `the zoom ring at 40 mm: step ${rd(8, 1)}, ${lab.sim.u32(focal[2])} mm (35 mm)`);
-  s.camapp.lens_zoom(25);
+  ring(25);
   s.idle_slice(lab.lab_time() + 500e6);
   // the body's focus scale of 1..100 (E143 0x5012930f; A-LENSMCU-4): its first 10 are the way from LAF_DIS_M[0] to [1],
   // and its last 10 that from [6] to [7], neither of which this lens has, so it reads 11 at infinity and 91 at the near
@@ -313,7 +363,7 @@ export async function lensSession() {
   pl.apply({ type: 'key', id: 'fw_121c', action: 'down', t_wall: pl.wall(), seq: 2 });
   s.idle_slice(lab.lab_time() + 800e6);
   const again = L.mcu.frames.slice(n0).map(([n]) => n.slice(0, 5));
-  ok(L.flags().valid === 1 && L.flags().attach === 1 && JSON.stringify(again.slice(0, START.length)) === JSON.stringify(START), `LLPSW released: the lens's start again: ${JSON.stringify(L.flags())} ${JSON.stringify(again.slice(0, 16))}`);
+  ok(L.flags().valid === 1 && L.flags().attach === 1 && JSON.stringify(again.slice(0, start.length)) === JSON.stringify(start), `LLPSW released: the lens's start again: ${JSON.stringify(L.flags())} ${JSON.stringify(again.slice(0, 16))}`);
   ok(unexpected(e0).length === 0, `no error log across the detach and the start again: ${unexpected(e0)}`);
   pl.close_session();
   return { checks, bad };

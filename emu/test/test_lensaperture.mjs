@@ -67,7 +67,7 @@ async function player() {
   const { SdCard } = await import('../src/lab/sdcard.mjs');
   const card = new SdCard(), holder = { open: () => card, save() {} };
   return new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true },
-    { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, card: holder });
+    { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, card: holder, lens: 'stand-in' });
 }
 
 async function run({ range: AP_RANGE, prop_get: PROP_GET }) {

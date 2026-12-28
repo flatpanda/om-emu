@@ -10,7 +10,7 @@
 //         4.5 to 18 mm refused
 //     a scene moved by it (scene.mjs zoomTo): the step, the widest aperture and the aperture in use at the new focal
 //         length; the scene before it unchanged
-//   zoomSession (E118, the 12-50 F3.5-6.3 EZ on the mount, wall-paced as the page's sessions are, on a clock of the test)
+//   zoomSession (E118 with S-LENS, the 12-50 F3.5-6.3 EZ on the mount, wall-paced as the page's sessions are, on a clock of the test)
 //     no lever, no motor: S-ZOOMDRV not in use, the focal length still
 //     the lever held at T: the focal length rises slice by slice, the camera's zoom step (S-LENS) its nearest at each,
 //         the plan never wider than the step's widest; let go, it stops between the ends
@@ -28,9 +28,9 @@
 //     the getter at every zoom step: the 21 focal lengths the session read from the firmware's table (play.mjs builtinSteps)
 //     the lens's lever refused as a scene input: the zoom is the keys'; the exposure plan's aperture and the live view at
 //     either end, the test chart's squares four times the size; the log replayed
-//   zoomNative (E143 and E148, the 12-50 on the native lens, S-LENSMCU): the plan after the zoom is the one an input made later
+//   zoomNative (E118, E143 and E148, the 12-50 on the native lens, S-LENSMCU): the plan after the zoom is the one an input made later
 //     gives, by the lever and by the slider, at either end (the lens tells its step up to 100 ms late); the log replayed
-//   zoomAway (E143 and E148, the 12-50 on the native lens): the start's plan, whose run moves the lens to the scene's focal length,
+//   zoomAway (E118, E143 and E148, the 12-50 on the native lens): the start's plan, whose run moves the lens to the scene's focal length,
 //     is the one a later input gives; a zoom made off the shooting screen, in playback (the slider, the lever) and in the menu,
 //     to 50 mm and back to 12: the lens and the plan stay until the return, and the plan then follows the lens's report
 //     with no other input. Control: without the plan at the report (the mutant no-zoomreplan) the plan after the return
@@ -86,7 +86,7 @@ export async function zoomUnits() {
 }
 
 // a wall-paced Player on the test's own clock: ticks of 50 ms
-async function player(over = {}) {
+async function player(over = {}, lens = undefined) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
@@ -95,7 +95,7 @@ async function player(over = {}) {
   const card = new SdCard(), clock = { t: 1000 }, seen = [], errors = [], shown = {};      // shown: the newest composite
   const state = (pl) => { const s = pl.session; return [s.lab.lab_time(), s.scene?.lens.focal_mm ?? null, s.camapp.zoom ?? null, s.camapp.plan?.av ?? null]; };
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'wall', a15: 'on', out: '<out>', no_wait_on_error: true, ...over },
-    { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => clock.t, card: { open: () => card, save() {} },
+    { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => clock.t, card: { open: () => card, save() {} }, ...(lens ? { lens } : {}),
       onFrame: (w, h, px) => Object.assign(shown, { w, h, px: px.slice() }), onLogEntry: (e) => seen.push([e.input, e.lab_ns, ...state(pl)]), onResult: (r) => { if (r?.error) errors.push(r.error); } });
   let seq = 0;
   const h = { pl, seen, errors, shown, state: () => state(pl), path: [],
@@ -125,12 +125,13 @@ const chartSteps = ({ w, h, px }) => {
 // a process each: the option, the model, the lens asked for
 export const SESSIONS = [['--session', 'E118', 'olympus-12-50-3.5-6.3'], ['--manual', 'E118', 'olympus-12-40-2.8'], ['--builtin', 'E145'], ['--builtin', 'E129'], ['--builtin', 'E132'], ['--native', 'E143', 'olympus-12-50-3.5-6.3'],
   ['--away', 'E143', 'olympus-12-50-3.5-6.3'],
+  ['--native', 'E118', 'olympus-12-50-3.5-6.3'], ['--away', 'E118', 'olympus-12-50-3.5-6.3'],
   ['--native', 'E148', 'olympus-12-50-3.5-6.3'], ['--away', 'E148', 'olympus-12-50-3.5-6.3']];
 
 export async function zoomSession() {
   const t = tester(), { ok } = t;
   const { lensOf, stepOf, apertures } = await import('../src/lab/lenses.mjs');
-  const L = lensOf('olympus-12-50-3.5-6.3'), h = await player(), s = h.pl.session, used = () => h.pl.stand_ins_in_use().includes('S-ZOOMDRV');
+  const L = lensOf('olympus-12-50-3.5-6.3'), h = await player({}, 'stand-in'), s = h.pl.session, used = () => h.pl.stand_ins_in_use().includes('S-ZOOMDRV');
   h.run(1000);
   h.input(scene({ liveview: true, ev: 7, focal_mm: 12 })); h.run(300);
   ok(s.scene.lens.focal_mm === 12 && !used(), `no lever, no motor: ${J([h.state(), used()])}`);
@@ -163,7 +164,7 @@ export async function zoomSession() {
   ok(h.pl.phase === 'running', `the session running: ${h.pl.phase} ${h.pl.error ?? ''}`);
   const log = JSON.parse(J(h.pl.log)), seen = h.seen.slice();
   h.pl.close_session();
-  const r = await player({ idle: 'off' });
+  const r = await player({ idle: 'off' }, 'stand-in');
   r.pl.run_replay(log);
   const cut = (x) => x.map(([inp, ...v]) => [inp.type, ...v]), a = cut(seen), b = cut(r.seen), i = a.findIndex((x, k) => J(x) !== J(b[k]));
   ok(a.length === 10 && b.length === 10 && i < 0, `the replay: ${a.length} inputs, ${b.length} replayed, the first different ${i}: ${J([a[i], b[i]])}`);

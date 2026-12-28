@@ -199,6 +199,16 @@ export async function open(device, mutant = null) {
   pl.run_input({ type: 'scene', change: { preset: 'chart', liveview: true, mode: 'manual', shutter_s: 1 / 60, iso: 200, aperture: 5.6 } });
   if (pl.error) throw pl.error;
   idle(500);
+  // (E118's native lens tells its zoom step late, and the screen then shows the focal length for about a second, X: there
+  // until 1 s changes nothing)
+  if (MODEL === 'E118') {
+    for (let i = 0, last = null; ; i++) {
+      const now = frame();
+      if (typeof now === 'string' || last !== null && now.length === last.length && now.every((x, k) => x === last[k])) break;
+      if (i === 12) throw new Error('the shooting screen does not settle in 12 s after the scene');
+      last = now; idle(1000);
+    }
+  }
   return { MODEL, pl, s, lab, button, key, set, frame, reg, img1 };
 }
 

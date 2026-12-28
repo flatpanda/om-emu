@@ -10,7 +10,7 @@
 //                is a pin that is high
 // On E134 the IC and three of the channels are its sub-CPU's, asked with commands 0x10 and 0x91 (S-SCPUDEV,
 // src/lab/scpudev.mjs; docs/model-survey.md finding 220): no S-PWRIC there
-import { FirmwareError } from './hle.mjs';
+import { FirmwareError, disasm } from './hle.mjs';
 import { SioBus } from './sio.mjs';
 import { indexPages, allowPage } from './shoe.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
@@ -56,4 +56,24 @@ export function startRails(s, f, start) {
     throw new RailError(`H-RAILSTART: after the start: task ${tid} in state 0x${lab.nk.state(tid).toString(16)} (want waiting), the power IC ${own ? lab.scpu_dev.railIc ?? 'not asked for' : JSON.stringify(chip.status().registers)}, error logs ${errlog.join(', ') || 'none'}`);
   }
   return { tid, chip };
+}
+
+// S-PWRSIO, E118's power chip (docs/hle-gaps/4.4.md 4.4.26; D, E118 4.1): PER_PCNT there reaches it by a serial transfer
+// of its own (f.transfer) with a packet: +1 the operation, +4 the chip's word, +12 the data's address, +24 the
+// completion (run time), +32 the status. A write is kept and completes at once; what the words do is not read (?), and
+// any other transfer stops the session. f: models.mjs lens_driver's power {init, task, transfer}; start as startRails'
+export const PWRSIO_WRITES = [0x30, 0x50];
+export function startPower(s, f, start) {
+  const { lab } = s, chip = new Map();
+  lab.hook(f.transfer, (h, r) => {
+    const p = r.a0 >>> 0, op = lab.sim.read(p + 1, 1)[0], done = lab.sim.u32(p + 24);
+    if (!PWRSIO_WRITES.includes(op) || !done) throw new RailError(`S-PWRSIO: a transfer of operation 0x${op.toString(16)}, completion ${h8(done)}: only writes with a completion are modelled (src/lab/rails.mjs)`);
+    chip.set(lab.sim.u32(p + 4), { op, value: lab.sim.u32(lab.sim.u32(p + 12)) });
+    lab.sim.write(p + 32, new Uint8Array(4));
+    h.finish_after(r, disasm(done), { a0: p });
+  }, 'S-PWRSIO');
+  lab.step(`H-RAILSTART PER_PCNT's init ${h8(f.init)}`, () => lab.call(f.init, null, null, null, 200000));
+  start(f.task, 'H-RAILSTART');
+  s.settle('H-RAILSTART');
+  return chip;
 }

@@ -65,7 +65,8 @@ const aspectSteps = (r, { s, pl, idle, step, set, fns }) => {
     for (const [name, v] of ASPECTS) step(`${device} ${name}`, () => set(fns.aspect, v));
   }
 };
-// from the start's clock prompt: both switches
+// from the start's clock prompt: both switches; with S-LENS, as the native lens's zoom event ends the prompt before the
+// switch (E118; docs/hle-gaps/4.4.md 4.4.21)
 const promptSteps = (r, { s, pl, idle, step }) => {
   idle(500);
   r.panel = s.lab.panels.at(-1)?.[1];
@@ -73,14 +74,14 @@ const promptSteps = (r, { s, pl, idle, step }) => {
   if (r.steps.at(-1).error) return;
   step('tft', () => { pl.run_input({ type: 'switch', id: 'eye', value: 0 }); idle(300); });
 };
-async function run(mutant, steps = mainSteps, planes = false) {
+async function run(mutant, steps = mainSteps, planes = false, lens = undefined) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { SdCard } = await import('../src/lab/sdcard.mjs'), { areaFns } = await import('../src/lab/lvarea.mjs');
   const card = new SdCard(), holder = { open: () => card, save() {} };
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, debug_api: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, x_mutant: mutant },
-    { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, card: holder });
+    { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, card: holder, ...(lens ? { lens } : {}) });
   const { DEVICE } = await import('../src/lab/display.mjs');
   const r = { steps: [], frames: {}, planes: {} };
   try {
@@ -120,7 +121,7 @@ export async function k3lvSession() {
   const { MODEL } = await import('../src/fw/model.mjs');
   const { K3 } = await import('../src/lab/display.mjs');
   if (!K3) return { checks: 1, bad: [`${MODEL}: not a kind-3 body (run with OM_EMU_MODEL=E118, E122 or E120)`], notes };
-  const r = await run(undefined, mainSteps, true), p = await run(undefined, promptSteps), e = await run('k3-no-eye-event', promptSteps);
+  const r = await run(undefined, mainSteps, true), p = await run(undefined, promptSteps, false, 'stand-in'), e = await run('k3-no-eye-event', promptSteps, false, 'stand-in');
   const at = (x, name) => x.steps.find((t) => t.name === name) ?? {};
   const errs = r.steps.filter((t) => t.error);
   ok(!r.error && r.panel === 10 && !errs.length, `${MODEL}: every step without an error from panel 10 (${r.panel}): ${r.error ?? J(errs)}`);

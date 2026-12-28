@@ -17,7 +17,7 @@
 //                     asked for the focal length and aperture stay free (a built-in lens: test_zoom.mjs). S-LENSMCU as the 12-50: its
 //                     characteristics carry each step's apertures and its state the zoom step's aperture wide open
 //   lensmodelSession  (firmware) on the body of OM_EMU_MODEL (bin/test.mjs runs E118 in a process of its own) with
-//                     S-LENS's 12-50 (OM_EMU_LENS_MODEL=olympus-12-50-3.5-6.3) and the scene's live view at EV 7, dim
+//                     S-LENS's 12-50 (OM_EMU_LENS_MODEL=olympus-12-50-3.5-6.3), then the native lens as it, and the scene's live view at EV 7, dim
 //                     enough that the plan opens the lens wide: the record's L_ID is the 12-50's and its name is the
 //                     lens's record name; at 12, 25 and 50 mm the driver's derived apertures (0x6182d09e / 0x6182d0a0)
 //                     are the step's (925, 1203, 1360 / 2283), the plan's Av is never wider than the step's and is the
@@ -160,19 +160,21 @@ export async function lensmodelUnits() {
   return { checks, bad };
 }
 
-async function run(focals) {
+// lens: 'stand-in' (S-LENS, at once at the new zoom step) or 'native' (its zoom ring turns in lab time, and the player
+// plans again once the lens has reported: play.mjs lens_moved, zoom_tick)
+async function run(focals, lens) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { SdCard } = await import('../src/lab/sdcard.mjs');
   const card = new SdCard(), holder = { open: () => card, save() {} };
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true },
-    { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, card: holder });
+    { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, card: holder, lens });
   const r = { steps: [] };
   try {
     pl.open_session();
     const s = pl.session, lab = s.lab;
-    const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+    const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) { s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); s.zoom_tick(); } };
     const u16 = (a) => { const v = lab.sim.read(a, 2); return v[0] | v[1] << 8; };
     idle(3000);
     r.slens = pl.stand_ins_in_use().includes('S-LENS');
@@ -192,9 +194,10 @@ async function run(focals) {
     pl.run_input({ type: 'scene', change: { liveview: true, ev: 7 } });
     for (const focal_mm of focals) {
       pl.run_input({ type: 'scene', change: { focal_mm } });
-      const p = s.camapp.expose();                           // S-EXPOSE after the input (Player._apply)
+      let p = s.camapp.expose();                             // S-EXPOSE after the input (Player._apply)
       idle(300);
-      r.steps.push({ focal_mm, step: s.camapp.zoom, range: AP_RANGE.map(u16), av: p?.av ?? null, sv: p?.sv ?? null, focal: s.camapp.lens_focal() });
+      if (lens === 'native') p = s.camapp.plan;
+      r.steps.push({ focal_mm, step: lens === 'native' ? s.lens.mcu.zoom : s.camapp.zoom, range: AP_RANGE.map(u16), av: p?.av ?? null, sv: p?.sv ?? null, focal: s.camapp.lens_focal() });
     }
   } catch (e) { r.error = e.message.slice(0, 500); }
   try { pl.close_session(); } catch { /* closed */ }
@@ -207,29 +210,32 @@ export async function lensmodelSession() {
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   const { MODEL } = await import('../src/fw/model.mjs');
   if (MODEL !== 'E118') return { checks: 1, bad: [`${MODEL}: the table is E118's (run with OM_EMU_MODEL=E118)`], notes };
-  process.env.OM_EMU_LENS_MODEL = 'olympus-12-50-3.5-6.3';
-  const r = await run([12, 25, 50, 12]);
-  process.env.OM_EMU_LENS_MODEL = 'olympus-45-1.8';
-  const p = await run([25]);
-  process.env.OM_EMU_LENS_MODEL = 'olympus-12-40-2.8';
-  const c = await run([50]);
-  delete process.env.OM_EMU_LENS_MODEL;
-  ok(!r.error && r.slens && r.lens === 'olympus-12-50-3.5-6.3' && r.steps.length === 4, `${MODEL}: S-LENS mounts the 12-50 and S-EXPOSE plans the live view: ${r.error ?? J(r)}`);
-  ok(J(r.id) === J([0, 0, 0x10, 0x10, 0, 0]) && r.name === 'OLYMPUS M.12-50mm F3.5-6.3', `${MODEL}: the record holds the 12-50's ID and name: ${J([r.id, r.name])}`);
-  const want = [[0, 925], [5, 1203], [10, 1360], [0, 925]];
-  r.steps.forEach((x, i) => {
-    ok(x.step === want[i][0] && J(x.range) === J([want[i][1], 2283]) && x.focal === [12, 25, 50, 12][i],
-      `${MODEL}, ${x.focal_mm} mm: the step ${want[i][0]} and its apertures ${want[i][1]} / 2283 derived, its focal length captured: ${J(x)}`);
-    ok(x.av !== null && x.av >= want[i][1], `${MODEL}, ${x.focal_mm} mm: the plan opens no wider than the step's ${want[i][1]}: Av ${x.av}`);
-  });
-  ok(r.steps[2]?.av === 1360, `${MODEL}, 50 mm at EV 7: the plan is the lens wide open, F6.3 (Av 1360): ${J(r.steps[2])}`);
-  ok(r.steps[3]?.av === r.steps[0]?.av && r.steps[3]?.sv === r.steps[0]?.sv, `${MODEL}: back at 12 mm the plan is as at the start: ${J([r.steps[0], r.steps[3]])}`);
-  ok(!p.error && p.slens && J(p.id) === J([0, 0, 0x11, 0x10, 0, 0]) && p.name === 'OLYMPUS M.45mm F1.8' && p.steps[0]?.step === 0
-    && J(p.steps[0]?.range) === J([434, 2283]) && p.steps[0]?.focal === 45 && p.steps[0].av >= 434,
-  `${MODEL}, a prime: the 45mm F1.8 mounted with one zoom step, F1.8 (434) derived, 45 mm whatever the scene: ${p.error ?? J(p)}`);
-  ok(!c.error && c.lens === 'olympus-12-40-2.8' && c.steps[0]?.focal === 40 && J(c.steps[0]?.range) === J([761, 2283]) && c.steps[0].av < 800,
-    `${MODEL}, the control: the 12-40 at 50 mm keeps its tele end of 40 mm, F2.8 derived and the plan near F2.8: ${c.error ?? J(c)}`);
-  notes.push(`${MODEL}: ${J(r)}`, `${MODEL}, prime: ${J(p)}`, `${MODEL}, control: ${J(c)}`);
+  for (const lens of ['stand-in', 'native']) {
+    const at = `${MODEL} (${lens})`;
+    process.env.OM_EMU_LENS_MODEL = 'olympus-12-50-3.5-6.3';
+    const r = await run([12, 25, 50, 12], lens);
+    process.env.OM_EMU_LENS_MODEL = 'olympus-45-1.8';
+    const p = await run([25], lens);
+    process.env.OM_EMU_LENS_MODEL = 'olympus-12-40-2.8';
+    const c = await run([50], lens);
+    delete process.env.OM_EMU_LENS_MODEL;
+    ok(!r.error && r.slens === (lens === 'stand-in') && r.lens === 'olympus-12-50-3.5-6.3' && r.steps.length === 4, `${at}: the 12-50 is mounted and S-EXPOSE plans the live view: ${r.error ?? J(r)}`);
+    ok(J(r.id) === J([0, 0, 0x10, 0x10, 0, 0]) && r.name === 'OLYMPUS M.12-50mm F3.5-6.3', `${at}: the record holds the 12-50's ID and name: ${J([r.id, r.name])}`);
+    const want = [[0, 925], [5, 1203], [10, 1360], [0, 925]];
+    r.steps.forEach((x, i) => {
+      ok(x.step === want[i][0] && J(x.range) === J([want[i][1], 2283]) && x.focal === [12, 25, 50, 12][i],
+        `${at}, ${x.focal_mm} mm: the step ${want[i][0]} and its apertures ${want[i][1]} / 2283 derived, its focal length captured: ${J(x)}`);
+      ok(x.av !== null && x.av >= want[i][1], `${at}, ${x.focal_mm} mm: the plan opens no wider than the step's ${want[i][1]}: Av ${x.av}`);
+    });
+    ok(r.steps[2]?.av === 1360, `${at}, 50 mm at EV 7: the plan is the lens wide open, F6.3 (Av 1360): ${J(r.steps[2])}`);
+    ok(r.steps[3]?.av === r.steps[0]?.av && r.steps[3]?.sv === r.steps[0]?.sv, `${at}: back at 12 mm the plan is as at the start: ${J([r.steps[0], r.steps[3]])}`);
+    ok(!p.error && p.slens === (lens === 'stand-in') && J(p.id) === J([0, 0, 0x11, 0x10, 0, 0]) && p.name === 'OLYMPUS M.45mm F1.8' && p.steps[0]?.step === 0
+      && J(p.steps[0]?.range) === J([434, 2283]) && p.steps[0]?.focal === 45 && p.steps[0].av >= 434,
+    `${at}, a prime: the 45mm F1.8 mounted with one zoom step, F1.8 (434) derived, 45 mm whatever the scene: ${p.error ?? J(p)}`);
+    ok(!c.error && c.lens === 'olympus-12-40-2.8' && c.steps[0]?.focal === 40 && J(c.steps[0]?.range) === J([761, 2283]) && c.steps[0].av < 800,
+      `${at}, the control: the 12-40 at 50 mm keeps its tele end of 40 mm, F2.8 derived and the plan near F2.8: ${c.error ?? J(c)}`);
+    notes.push(`${at}: ${J(r)}`, `${at}, prime: ${J(p)}`, `${at}, control: ${J(c)}`);
+  }
   return { checks, bad, notes };
 }
 
@@ -244,7 +250,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   }
   if (all || argv.includes('--session')) {
     const s = await lensmodelSession();
-    console.log(`S-LENS's 12-50 in E118's exposure plan: ${s.checks - s.bad.length}/${s.checks}`);
+    console.log(`the 12-50 in E118's exposure plan, S-LENS and the native lens: ${s.checks - s.bad.length}/${s.checks}`);
     s.notes.forEach((x) => console.log('   note:', x));
     s.bad.forEach((x) => console.log('  ', x));
     n += s.bad.length;

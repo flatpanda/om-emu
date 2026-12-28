@@ -357,11 +357,11 @@ rows at the picture; nothing drawn changes, and `GET /api/screens` and the statu
 
 **The card, the HDMI port, the USB cable, the tilt and the session's options.** The page's panel of that name (both
 players) reaches the run-time inputs below from the page. The session line says what the session was started with (`GET
-/api/session`): the HDMI port, the lens (natively with S-LENSMCU, the default on E143, E146, E147, E144 and E148, or S-LENS) and the
-lens asked for, if any, the settings (S-NVRAM or S-SETSAVE) and where the card is kept, with the size asked for a new
-one. These are fixed for a session: on node by the page's start options (below), or by `--hdmi on`, `--usb host`,
-`--sleep on`, `--nvram`, `--card` and `OM_EMU_LENS`, `OM_EMU_LENS_MODEL`, `OM_EMU_NVRAM`, `OM_EMU_CARD` and
-`OM_EMU_CARD_SIZE` in the server's environment, in the browser by the start options above the camera (`?hdmi=on`,
+/api/session`): the HDMI port, the lens (natively with S-LENSMCU, the default on E143, E146, E147, E144, E148 and E118,
+or S-LENS) and the lens asked for, if any, the settings (S-NVRAM or S-SETSAVE) and where the card is kept, with the size
+asked for a new one. These are fixed for a session: on node by the page's start options (below), or by `--hdmi on`,
+`--usb host`, `--sleep on`, `--nvram`, `--card` and `OM_EMU_LENS`, `OM_EMU_LENS_MODEL`, `OM_EMU_NVRAM`, `OM_EMU_CARD`
+and `OM_EMU_CARD_SIZE` in the server's environment, in the browser by the start options above the camera (`?hdmi=on`,
 `?usb=host` or `?usb=charger`, `?battery=PERCENT`, `?sleep=on`, `?lens=stand-in`, the Lens menu's `?lens_model=KEY`,
 `?nvram=0`, `?card=0`, and the Card menu's `?card_size=GiB`: 64 or 128 GiB, an SDXC card). HDMI: Plug in sends `{"type":
 "hdmi", "action": "plug"}`, with the `sink` chosen beside it when it is not the default one, in a session with the port
@@ -889,26 +889,26 @@ information, S2 the capture display and the rec view. What runs below it is stoo
   getAvailableShootCount, the first slot's card detect state at inserted and a movie time left of an hour less what has
   been recorded). The system timer module's long timers run out (S-LONGTIMER; with `--sleep on` the module's own task,
   H-TTIMER), but the camera's own sleep is withheld without that option (H-AWAKE), and a lens is on the mount. On E143,
-  E146 and E147 (since 2026-10-29) and on E144 and E148 (since 2026-12-24, `docs/hle-gaps/4.4.md` 4.4.21) it is there
-  natively by default: the lens tasks, the lens driver and its serial driver LENS_SSC run against a model of the lens
-  serial controller (`src/dev/lensssc.mjs`), S-LENSMCU (`src/lab/lensmcu.mjs`) answers its frames as the 12-40mm F2.8
-  PRO, the zoom ring and the lens lock pin switch fw_121c reach the driver, and on E143 the camera application, which
-  learns of the lens from the lens module, forwards the touches to the GUI itself (`docs/hle-gaps/4.4.md` 4.4.2; E146's
-  and E147's driver addresses are read by `src/fw/facts.mjs` lensDriver, 4.4.3, and since 2026-11-14 their touch panel
-  runs and their application forwards the touches too, 4.4.4). `OM_EMU_LENS=stand-in` (the page's `?lens=stand-in`)
-  takes S-LENS instead. E139, E134, E125, E137, E140 and E142 have S-LENS unless `OM_EMU_LENS=native` (`?lens=native`)
-  asks for their own lens driver (`docs/model-survey.md` finding 220), and the 8 other bodies always have it: an attach
-  flag, a lens-ready byte and a 12-40mm F2.8 PRO record, so the screen shows S-AF and the AF target; that lens is locked
-  on the mount (its lens lock switch reads released), so the application takes the dials and forwards the touches
-  itself, as with the native lens (`docs/hle-gaps/4.7.md` 4.7.57, `docs/hle-gaps/4.4.md` 4.4.14). With the switch left
-  pressed (the mutant `slens-unlocked`) it refuses the dials and counts no lens attached for its touch path, which
-  S-TOUCHMAP then stands in for. A touch reaches the driver through S-TPREG, which answers the controller the driver
-  reads: E143's at slave `0x70`, and since 2026-11-02 the E144 family's at `0x48` (`src/lab/touchpanel.mjs`;
-  `docs/model-survey.md` finding 75), since 2026-11-10 the E118 family's too (findings 84 to 89), where a tap on the
-  touch mode icon or in the super control panel reaches the GUI as on E143. E146 and E147 have E143's controller and run
-  their touch task since 2026-11-14 (`docs/hle-gaps/4.4.md` 4.4.4): their driver's close waits for the touch task before
-  its release, so with `--touch off` their display switch stops at its re-entry check, and the error says to run with
-  the touch on.
+  E146 and E147 (since 2026-10-29) and on E144 and E148 (since 2026-12-24, `docs/hle-gaps/4.4.md` 4.4.21) and E118
+  (4.4.26) it is there natively by default: the lens tasks, the lens driver and its serial driver LENS_SSC run against a
+  model of the lens serial controller (`src/dev/lensssc.mjs`), S-LENSMCU (`src/lab/lensmcu.mjs`) answers its frames as
+  the 12-40mm F2.8 PRO, the zoom ring and the lens lock pin switch fw_121c reach the driver, and on E143 the camera
+  application, which learns of the lens from the lens module, forwards the touches to the GUI itself
+  (`docs/hle-gaps/4.4.md` 4.4.2; E146's and E147's driver addresses are read by `src/fw/facts.mjs` lensDriver, 4.4.3,
+  and since 2026-11-14 their touch panel runs and their application forwards the touches too, 4.4.4).
+  `OM_EMU_LENS=stand-in` (the page's `?lens=stand-in`) takes S-LENS instead. E139, E134, E125, E137, E140 and E142 have
+  S-LENS unless `OM_EMU_LENS=native` (`?lens=native`) asks for their own lens driver (`docs/model-survey.md` finding
+  220), and the 7 other bodies always have it: an attach flag, a lens-ready byte and a 12-40mm F2.8 PRO record, so the
+  screen shows S-AF and the AF target; that lens is locked on the mount (its lens lock switch reads released), so the
+  application takes the dials and forwards the touches itself, as with the native lens (`docs/hle-gaps/4.7.md` 4.7.57,
+  `docs/hle-gaps/4.4.md` 4.4.14). With the switch left pressed (the mutant `slens-unlocked`) it refuses the dials and
+  counts no lens attached for its touch path, which S-TOUCHMAP then stands in for. A touch reaches the driver through
+  S-TPREG, which answers the controller the driver reads: E143's at slave `0x70`, and since 2026-11-02 the E144 family's
+  at `0x48` (`src/lab/touchpanel.mjs`; `docs/model-survey.md` finding 75), since 2026-11-10 the E118 family's too
+  (findings 84 to 89), where a tap on the touch mode icon or in the super control panel reaches the GUI as on E143. E146
+  and E147 have E143's controller and run their touch task since 2026-11-14 (`docs/hle-gaps/4.4.md` 4.4.4): their
+  driver's close waits for the touch task before its release, so with `--touch off` their display switch stops at its
+  re-entry check, and the error says to run with the touch on.
 - On E146 and E147 the application's start and a display switch end with lab time run on while the GUI task or one of
   the application's event tasks sleeps (H-CHAINREST, at most 200 ms in 1 ms slices): their touch driver sleeps 1 ms each
   time it wakes the controller, and a step that ended at its settle ended before the screen was built. So their start on
@@ -1274,7 +1274,7 @@ node emu/bin/play.mjs --time lab                 # the lab clock alone; machine-
 OM_EMU_LENS=native sh emu/play.sh --model E139   # the body's own lens driver on E139, E134, E125, E137, E140 or E142
                                                  # (docs/model-survey.md finding 220)
 OM_EMU_LENS=stand-in sh emu/play.sh              # S-LENS in place of the native lens (S-LENSMCU, the default on
-                                                 # E143, E146, E147, E144 and E148)
+                                                 # E143, E146, E147, E144, E148 and E118)
 sh emu/play.sh --lens olympus-12-50-3.5-6.3      # a lens of src/lab/lenses.mjs on the mount, the scene held to it
                                                  # (OM_EMU_LENS_MODEL; the browser player's ?lens_model=); none asked
                                                  # for: the 12-40mm; --lens list shows all the lenses
@@ -2634,7 +2634,7 @@ and `no_bgdraw` take only 0 or 1. The start options, above the camera until the 
 set these of them before the start and keep them in the query: what the USB cable leads to (`usb=host`, `usb=charger`),
 the battery (`battery=PERCENT`), the camera's own sleep (`sleep=on`), the HDMI port (`hdmi=on`), the lab's lens record
 in place of the native lens (`lens=stand-in`, S-LENS, the Worker's `env.lens`; the native lens is the default on E143,
-E146, E147, E144 and E148), the settings kept in this browser (on by default, as `bin/play.mjs` keeps them; `nvram=0`
+E146, E147, E144, E148 and E118), the settings kept in this browser (on by default, as `bin/play.mjs` keeps them; `nvram=0`
 when "Keep the settings" is unchecked, for a blank camera: S-NVRAM's document, as the node player's file holds it, in
 OPFS under `nvram-<model>` (a patched start under the build's own `nvram-<model>-<8 hex>`, "Patch overlays"), apart from
 the firmware; a save goes to a file of the next number (`nvram-<n>.json`) before the older one is removed, so one that

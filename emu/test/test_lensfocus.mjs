@@ -37,7 +37,7 @@ async function run(mutant, get, STATE) {
   const { SdCard } = await import('../src/lab/sdcard.mjs');
   const card = new SdCard(), holder = { open: () => card, save() {} };
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, x_mutant: mutant },
-    { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, card: holder });
+    { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, card: holder, lens: 'stand-in' });
   const r = { steps: [] };
   try {
     pl.open_session();

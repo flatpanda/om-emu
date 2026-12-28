@@ -1054,7 +1054,8 @@ export class Player {
     // a card taken out or put back (media.mjs): the first slot's, or the second slot's where no media manager runs
     const card2 = this.session?.storage?.second, media2 = !media?.manager() && (card2?.removals || card2?.insertions);
     if (this.session?.storage?.removals || this.session?.storage?.insertions || media2) used.push('S-MEDIA');
-    if (this.session?.lens) used.push('H-DPCINIT', 'H-LENSINIT', ...(this.session.nand_ctl ? [] : ['S-LENSNAND']), 'H-LENSON', 'S-LENSMCU', 'A-LENSSSC-1', 'A-LENSMCU-1', 'A-LENSMCU-2', 'A-LENSMCU-3', 'A-LENSMCU-4', 'A-LENSMCU-5', 'A-DPC-1');   // the lens on the mount natively (lens.mjs)
+    if (this.session?.lens) used.push('H-DPCINIT', 'H-LENSINIT', ...(this.session.nand_ctl ? [] : ['S-LENSNAND']), 'H-LENSON', 'S-LENSMCU', 'A-LENSSSC-1', 'A-LENSMCU-1', 'A-LENSMCU-2', 'A-LENSMCU-3', 'A-LENSMCU-4', 'A-LENSMCU-5', ...(this.session.lens.mcu.margin ? ['A-LENSMCU-6'] : []), 'A-DPC-1');   // the lens on the mount natively (lens.mjs)
+    if (this.session?.power_chip) used.push('H-RAILSTART', 'S-PWRSIO');                      // E118's (rails.mjs startPower)
     if (this.session?.rails) used.push('H-RAILSTART');                                       // its power's task (rails.mjs; S-PWRIC is the device's own label above)
     if (this.session?.acc) used.push(...this.session.acc.names);                                // a body with the accelerometer's module (acc.mjs)
     if (this.session?.acc?.rotate_tid != null) used.push('H-ROTINIT');                       // --rotate on: PER_ROTATE natively (acc.mjs)

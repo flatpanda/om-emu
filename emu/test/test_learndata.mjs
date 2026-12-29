@@ -47,7 +47,7 @@ export function learnUnits() {
     r.tables = {}; r.subAt = [0, SUBS];
     return r;
   };
-  const asked = [], r = make((a, n) => { asked.push([a, n]); return bytes; }), READ = STORAGE_E143.nand.read, FROM = 0x60000000;
+  const asked = [], r = make((a, n) => { asked.push([a, n]); return bytes.slice(); }), READ = STORAGE_E143.nand.read, FROM = 0x60000000;
   ok(r.learning(0x800F, 1, N) === true && JSON.stringify(asked) === JSON.stringify([[REC, N]]), `S-RESNAND: item 1 of type 0x800f looked up through the map and its sub-table, read from the host: ${JSON.stringify(asked)}`);
   ok(!r.serve(READ, N, DEST, REC + 0x800, FROM) && !r.serve(READ, N - 16, DEST, REC, FROM) && !r.serve(0x10100, N, DEST, REC, FROM), 'S-RESNAND: another address, length or operation is not the held record\'s');
   ok(throwsAs(() => r.serve(READ, N, 0xA0100000, REC, FROM), ResNandError, /no bus range below the DRAM/) && throwsAs(() => r.serve(READ, N, 0x94A12A00, REC, FROM), ResNandError, /no bus range/),

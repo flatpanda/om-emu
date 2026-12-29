@@ -31,7 +31,6 @@ import { stepOf } from './lenses.mjs';
 import { NORMAL, rootNoise, blotches } from './scenenoise.mjs';
 import { PARK, PARK_EXTENTS } from './scenepark.mjs';
 import { RACE, RACE_EXTENTS, RACERS } from './scenerace.mjs';
-import { FocusMerge, stackWindow } from './focusstack.mjs';
 import { SURROUND, photoDoc, photoKept, photoKey, drawPhoto } from './scenephoto.mjs';
 import { DRAWN, drawnFor } from './scenesubjects.mjs';
 
@@ -679,34 +678,21 @@ export function mergeFrame(views, width, height, frame, scale = 2, window = null
   }
   return [width, height, develop({ ...exps[0], exposure: 1 }, frame, width, height, scale, frameBuffer(width, height, scale, into))];
 }
-// S-FOCUSMERGE (focusstack.mjs; docs/hle-gaps/4.3.md 4.3.105): one picture of a Focus Stacking's captures views ({scene,
-// t, window}: the scene focused where the frame's lens stood), as renderFrame's result: each composited over the middle
-// of the frame that the merge keeps and merged by its pixels' local contrast, the first capture first, at its exposure.
-// one: the first capture alone, cropped alike (the control of test/test_focusbkt.mjs)
-export function stackFrame(views, width, height, frame, scale = 2, one = false, { window = null, into = null, block = undefined } = {}) {
-  const w = Math.ceil(width / scale), h = Math.ceil(height / scale), M = new FocusMerge(w, h, block), first = exposureOf(views[0].scene);
-  for (const v of one ? views.slice(0, 1) : views) {
-    const g = composite(v.scene, w, h, v.t, window ?? stackWindow(v.window), Infinity, v.light).exposure / first.exposure;
-    M.add([buf.R, buf.G, buf.B].map((p) => p.subarray(0, w * h)), g);
-  }
-  [buf.R, buf.G, buf.B].forEach((p, c) => p.set(M.planes[c]));
-  return [width, height, develop(first, frame, width, height, scale, frameBuffer(width, height, scale, into))];
-}
 // A-NDLV-1 (ndlive.mjs; docs/hle-gaps/4.2.md 4.2.20): the mean of the scene's frames `numbers`, the frame k at the lab time
 // k period (s), as renderFrame's result: each is composited, smeared over the period at most, exposed and held to the
 // sensor's range in 16 bits, and the noise is one frame's. kept: what the last call returned as kept, or null: with the
 // same scene, window and size only the frames that came and went since are composited. The sums are whole numbers, so the
 // picture is the same without it
 const MEAN_ONE = 65535;
-export function meanFrame(kept, scene, width, height, numbers, period, frame, scale = 2, window = null, into = null) {
-  const w = Math.ceil(width / scale), h = Math.ceil(height / scale), n = w * h, key = JSON.stringify([w, h, window, sceneKey(scene)]);
+export function meanFrame(kept, scene, width, height, numbers, period, frame, scale = 2, window = null, into = null, light = null) {
+  const w = Math.ceil(width / scale), h = Math.ceil(height / scale), n = w * h, key = JSON.stringify([w, h, window, sceneKey(scene), ...(light?.gains ? [light] : [])]);
   let { sum, has } = kept?.key === key ? kept : { sum: null, has: [] };
   const wanted = new Set(numbers), had = new Set(has);
   let gone = has.filter((k) => !wanted.has(k)), come = numbers.filter((k) => !had.has(k));
   if (sum === null || gone.length + come.length > numbers.length) { sum = [0, 1, 2].map(() => new Uint32Array(n)); gone = []; come = numbers; }
   const exp = exposureOf(scene), g = exp.exposure * MEAN_ONE;
   for (const [list, sign] of [[gone, -1], [come, 1]]) for (const k of list) {
-    composite(scene, w, h, k * period, window, period);
+    composite(scene, w, h, k * period, window, period, light);
     [buf.R, buf.G, buf.B].forEach((from, c) => { const to = sum[c]; for (let i = 0; i < n; i++) to[i] += sign * Math.round(Math.min(Math.max(from[i] * g, 0), MEAN_ONE)); });
   }
   const { R, G, B } = buffers(w, h), one = 1 / (numbers.length * MEAN_ONE);
@@ -860,6 +846,9 @@ export function focusAt(scene, t_s = 0, aspect = 2 / 3, window = null) {
 // without the ground strip; it has no part. The racer and the chaser are motorcycles with their riders, motorsport
 // subjects too, from the tyres' outer edges and bottom to the helmet's top, with the helmet as their part (their shapes'
 // own bounds, without the shadow: scenerace.mjs). The ball is no class's.
+// group: which of its kind's groups of three classes the camera's network puts it in, 0 where none is given: the network
+// has learned a car as MOTOR_SPORTS' group 0 and a motorcycle with its rider as group 2 (docs/hle-gaps/4.6.md 4.6.42). It
+// does not find the park's rider, who stays in group 0.
 // The added subjects are scenesubjects.mjs's drawings, with their parts there. The user's picture has those marked in it
 // (its layer's marks), and nothing looks for another.
 export const SUBJECTS = {
@@ -876,11 +865,11 @@ function subjectsOf(layer) {
   const sub = SUBJECTS[layer.pattern];
   if (!sub || facing(layer) > 0) return sub ? [sub] : [];
   // (a face looks at the camera, the same from both sides)
-  return [{ subject: sub.subject, face: sub.face, extent: mirrored(sub.extent), parts: Object.fromEntries(Object.entries(sub.parts).map(([k, e]) => [k, mirrored(e)])) }];
+  return [{ subject: sub.subject, group: sub.group, face: sub.face, extent: mirrored(sub.extent), parts: Object.fromEntries(Object.entries(sub.parts).map(([k, e]) => [k, mirrored(e)])) }];
 }
 // The subjects visible at lab time t_s: for each layer whose pattern is a subject, each copy of it (a moving layer
-// wraps around, so two copies can be in the frame at once) that overlaps the frame, as { layer, depth_m, subject, box,
-// area, parts } with box [u0, v0, u1, v1] in fractions of the frame (u to the right, v down), clipped to it, area its clipped
+// wraps around, so two copies can be in the frame at once) that overlaps the frame, as { layer, depth_m, subject, group,
+// box, area, parts } with box [u0, v0, u1, v1] in fractions of the frame (u to the right, v down), clipped to it, area its clipped
 // area, and parts {name: box} of the parts that overlap the frame, each clipped the same way (none: {}).
 // A subject with a face (scenesubjects.mjs) has `face` besides where the face's middle is in the frame and nothing nearer
 // covers it, facesAt's; without that its face and its eyes are no parts of it, and it is a body alone.
@@ -913,7 +902,7 @@ export function subjectsAt(scene, t_s = 0, aspect = 2 / 3) {
         const p = place(extent);
         if (p[2] > p[0] && p[3] > p[1]) parts[name] = p;
       }
-      out.push({ layer: layer.name, depth_m: layer.depth_m, subject: sub.subject, box, area, parts, ...(face ? { face } : {}) });
+      out.push({ layer: layer.name, depth_m: layer.depth_m, subject: sub.subject, group: sub.group ?? 0, box, area, parts, ...(face ? { face } : {}) });
     }
   }
   return out;

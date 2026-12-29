@@ -167,7 +167,7 @@ export class RawEdit {
     for (const [name, tid] of [['REC_MAIN', T.main], ['REC_PREPRO', T.prepro], ['REC_RAWNR', T.rawnr]]) {
       if (tid === null) continue;
       this.tids.push(tid);
-      if (rec.sound_tids.includes(tid)) continue;                                  // (H-RECSOUND runs REC_MAIN already)
+      if (rec.sound_tids.includes(tid) || rec.rawnr?.tid === tid) continue;        // (H-RECSOUND runs REC_MAIN already, H-RECRAWNR REC_RAWNR)
       if (!tasks.has(tid)) throw new FirmwareError(`H-RECEDIT: ${name} (task ${tid}) is not in the kernel's table`);
       lab.lt.allow.add(tasks.get(tid)[0]);
       const [rc] = lab.nk.svc('act_tsk', { d0: tid });

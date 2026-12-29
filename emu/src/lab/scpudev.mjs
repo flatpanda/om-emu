@@ -183,12 +183,13 @@ export const BAT_INFO = 0x11;
 const BAT_RECORD = 0x33, BAT_NO_ANSWER = 1, BAT_INFO_BYTES = 57;
 // S-BATTERY's record: result 0 (a valid frame of the pack's, 0x80143d8) and the pack's percent at the record's byte 6,
 // which the MN's 0x50042c42 takes as u8 (E143; docs/hle-gaps/4.7.md 4.7.62)
-const BAT_ANSWERED = 0, BAT_PERCENT = 6, BAT_COUNT = 41, BAT_INFO_RECORD = 6;
+const BAT_ANSWERED = 0, BAT_TEMPERATURE = 0, BAT_PERCENT = 6, BAT_COUNT = 41, BAT_INFO_RECORD = 6;
 // ... and what the camera's Battery Status page shows of the pack (docs/hle-gaps/4.10.md 4.10.19): byte 17 a date,
 // (year - 1980) << 9 | month << 5 | day, and byte 19 a number (u16 each), of which the MN makes the serial number's 13
 // digits (E143 0x500470e3), and from byte 30 the pack's name of five characters (the USB answer 0x51028531 compares
 // it with the same name). The values are S-BATTERY's own, a pack made on 2022-01-01 with the number 1 (I); the
-// degradation, byte 43 (I), stays 0, a new pack
+// degradation, byte 43 (I), stays 0, a new pack. Bytes 0 and 1 are the pack's temperature in 0.1 K, which the sub-CPU's
+// charge takes 2732 from (0x801cec8, D) and the MN does not read
 const BAT_DATE = 17, BAT_NUMBER = 19, BAT_NAME = 30;
 const PACK = { date: (2022 - 1980) << 9 | 1 << 5 | 1, number: 1, name: 'BLX-1' };
 // the power manager's handshake: the MN's 0x12 {5} becomes its message 12 (0x801570b -> 0x801534c), whose handler
@@ -228,18 +229,20 @@ const SOURCE_SLOTS = ['body', 'PBH'], SOURCE_UNKNOWN = 0xff;
 // (0x801201c, 0x801206a); result 3 beyond the count's bound, 4 off at none, 2 another byte. The count of another
 // channel under 10 is read behind the table (0x80120b0: index 3): refused here
 // 0xa1: E134's and E139's. joystick: its handler and how many selectors it answers for, a byte each. gio: the 0x02's
-// handler and the ports whose writes are known to end at the pin. The hibernation's wakes: the function that arms the
+// handler and the ports whose writes are known to end at the pin (44, PC12: what the firmware update sets high after the
+// sub-CPU's step, fwupdate.mjs; what it drives is ?). The hibernation's wakes: the function that arms the
 // edges (handler), and their ports (E143's PC5 from hardware phase 4 on, which the lab's board has, X; E147's image arms
 // no PC5)
 export const SCPU_IMAGES = new Map([
   ['2d930ac588014c250391d6af3a49fe7372852fc5eafbac5d2ac73df04be94807', { body: 'E143',
     battery: { handler: 0x80150a5, task: 0x8019a2d }, sources: { handler: 0x8015345, message: 0x801a4d2, slots: 0x2000a7c8, pbh: 0x801acb0 },
     supply: { handler: 0x801535f, start: 0x801a640, notice: 0x80152b0 },
+    gio: { handler: 0x800cfe7, ports: { 44: 'PC12' } },
     wakes: { handler: 0x801665a, ports: ['PA0', 'PC13', 'PC5'] } }],
   ['9a9e7abef58daf72da495f8e18140043ecf2632b0ae5ea820e83be2ae2d0e377', { body: 'E147',
     battery: { handler: 0x8014349, task: 0x80185b1 }, sources: { handler: 0x80145e9, message: 0x80256c4, slots: 0x2000a67c, pbh: null },
     supply: { handler: 0x8014603, start: 0x8025842, notice: 0x8014554 },
-    gio: { handler: 0x800c511, ports: { 17: 'PB1', 21: 'PB5', 40: 'PC8', 50: 'PH1' } }, wakes: { handler: 0x801585e, ports: ['PA0', 'PC13'] } }],
+    gio: { handler: 0x800c511, ports: { 17: 'PB1', 21: 'PB5', 40: 'PC8', 44: 'PC12', 50: 'PH1' } }, wakes: { handler: 0x801585e, ports: ['PA0', 'PC13'] } }],
   ['dbe849ba727d546f2cb56f3d3b05a3d8d046090caf8a7375328a3510f7d473f0', { body: 'E134', joystick: { handler: 0x801195a, selectors: 2 },
     rails: { ic: 0x802002c, handler: 0x8011f70, channels: { 7: { gio: 0x52, max: 4 }, 8: { gio: 0x09, max: 2, holds: 7 }, 9: { gio: 0x73, max: 2 } } },
     gio: { handler: 0x800a9ce, ports: { 21: 'PB5' } } }],
@@ -374,6 +377,7 @@ export class ScpuDev {
     if (battery !== null && !(Number.isInteger(battery) && battery >= 0 && battery <= 100)) throw new ScpuError(`S-BATTERY: a pack of ${battery} percent: 0 to 100`);
     this.battery = battery;
     this.batteryNow = null;                             // () => the percent now (battery.mjs), in place of battery
+    this.batteryKelvin = null;                           // () => the pack's temperature, 0.1 K (S-PACKTEMP, heat.mjs)
     this.adapter = null;                                 // S-USBCHARGER: the USB power behind the cable, {mv, ma}, or null
     this.supply = false; this.charging = false;          // it supplies the camera; it charges the pack
     this.batteryCount = 0;                               // the shots the pack counts (kinds 3 and 4)
@@ -834,7 +838,7 @@ export class ScpuDev {
     msg.set([0, slot, kind, 1, BAT_RECORD, pack === null ? BAT_NO_ANSWER : BAT_ANSWERED]);
     if (pack !== null) {
       msg[BAT_INFO_RECORD + BAT_PERCENT] = pack;
-      for (const [at, v] of [[BAT_COUNT, this.batteryCount], [BAT_DATE, PACK.date], [BAT_NUMBER, PACK.number]]) msg.set([v & 255, v >> 8], BAT_INFO_RECORD + at);
+      for (const [at, v] of [[BAT_TEMPERATURE, this.batteryKelvin?.() ?? 0], [BAT_COUNT, this.batteryCount], [BAT_DATE, PACK.date], [BAT_NUMBER, PACK.number]]) msg.set([v & 255, v >> 8], BAT_INFO_RECORD + at);
       msg.set([...PACK.name].map((c) => c.charCodeAt(0)), BAT_INFO_RECORD + BAT_NAME);
     }
     this.log.push(`battery information: slot ${slot} kind ${kind}, ${pack === null ? `no pack answering (result ${BAT_NO_ANSWER})` : `the pack at ${pack} percent (S-BATTERY)`}`);

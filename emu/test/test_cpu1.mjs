@@ -334,13 +334,18 @@ export async function cpu1Session() {
       // in its cross-CPU wait and goes on once CPU 0 has served it (before it: the idle step's turn limit). On E146 the
       // print goes through with no step ended for CPU 0 (X), so there it is the print alone that is checked
       const served = lab.cpu0_serves ?? 0;
-      let err = '';
+      // whether a print meets it depends on where CPU 0 is: up to 12 of them, from another moment each
+      let err = '', n = 1;
       try {
-        lab.call(A(0x50036120), { d0: 2, a0: tramp, a1: at }, null, [0xF0, 0x38], 200000);
-        s.settle('test: a print on CPU 2');
-        for (let i = 0; i < 3; i++) { s.idle_slice(lab.lab_time() + 10e6); s.frame(); }
+        for (let k = 0; k < 12 && (lab.cpu0_serves ?? 0) === served; k++) {
+          s.idle_slice(lab.lab_time() + (10 + 0.7 * k) * 1e6);
+          lab.call(A(0x50036120), { d0: 2, a0: tramp, a1: at }, null, [0xF0, 0x38], 200000);
+          n += 1;
+          s.settle('test: a print on CPU 2');
+          for (let i = 0; i < 3; i++) { s.idle_slice(lab.lab_time() + 10e6); s.frame(); }
+        }
       } catch (e) { err = e.message.slice(0, 400); }
-      ok(!err && JSON.stringify(dbgPrints()) === JSON.stringify([line, line]) && (MODEL === 'E146' || (lab.cpu0_serves > served && pl.stand_ins_in_use().includes('H-CPU0SERVE'))),
+      ok(!err && n > 1 && JSON.stringify(dbgPrints()) === JSON.stringify(Array(n).fill(line)) && (MODEL === 'E146' || (lab.cpu0_serves > served && pl.stand_ins_in_use().includes('H-CPU0SERVE'))),
         `a print on CPU 2 follows (prints ${JSON.stringify(dbgPrints())}, CPU 0 served ${served} -> ${lab.cpu0_serves}) ${err}`);
     } catch (e) { bad.push(`a print on CPU 1: ${e.message.slice(0, 600)}`); }
     pl.close_session();

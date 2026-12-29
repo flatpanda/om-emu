@@ -10,7 +10,7 @@ or its harness chooses to behave, treat it as the model's assumption, not as har
 | Document | What it covers |
 |---|---|
 | [ROADMAP.md](ROADMAP.md) | what is done, the open items, and the plan: multi-model, the debug API, the emulator's architecture, full-boot LLE, the firmware-patch track, hardware validation |
-| [hle-gaps.md](hle-gaps.md) | what a complete HLE of E143 still lacks below the camera application, block by block (firmware footprint, seam, dependencies, code size and coverage, effort, first step), the order of the work, and the shutter mechanism across bodies; an index of the chapter files in [hle-gaps/](hle-gaps/), section N.M... in `hle-gaps/N.md` (chapter 4's 4.B... in `hle-gaps/4.B.md`) |
+| [hle-gaps.md](hle-gaps.md) | what a complete HLE of E143 still lacks below the camera application, block by block (firmware footprint, seam, dependencies, code size and coverage, effort, first step), the order of the work, and the shutter mechanism across bodies; an index of the chapter files in [hle-gaps/](hle-gaps/), section N.M... in `hle-gaps/N.md` (chapter 4's 4.B... in `hle-gaps/4.B.md`, 4.3.1 to 4.3.13 in `hle-gaps/4.3a.md`) |
 | [model-survey.md](model-survey.md) | every body the vendor's updater API serves (33, E100-E148), what each shares with E143 and E144, and where each ported body stands |
 | [firmware-container.md](firmware-container.md) | fetching firmware from the updater API, the `.BIN` container, its scramble and checksum, the bodies served, repacking and flashing |
 | [image-engine.md](image-engine.md) | the image engine (DSP) emulator ported from fenykl, how a job runs through the firmware, the E-M5 III's jobs 0-10 on it, and the copy job of the PEN-F, E-M5 II and E-M10 II |

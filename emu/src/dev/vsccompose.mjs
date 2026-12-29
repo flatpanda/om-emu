@@ -106,7 +106,7 @@ const UNAPPLIED = BOARD.vsc.unapplied;
 const HI = { HIAREA1: 0x48C, HIAREA2: 0x490, HIAREA3: 0x494, HIBC: 0x4CC, HILIGHT1: 0x5D0, HILIGHT2: 0x5D4, HILIGHT3: 0x5D8, HILIGHT4: 0x5DC };
 const HI_OFFS = new Set(Object.values(HI)), HILIGHT1 = HI.HILIGHT1;
 // A-HILIGHT-1 (opt-in, CH_ASSUME bit 6): with HILIGHT1 written 0 (both modes off) the unit's other registers leave the
-// picture as it is. DISPLAY cmd 7 writes them, before cmd 8 sets a mode, and the end (cmd 8 with both modes 0) leaves
+// picture as it is, whatever layer its bit 0 names. DISPLAY cmd 7 writes them, before cmd 8 sets a mode, and the end (cmd 8 with both modes 0) leaves
 // them written (D); that the chip looks at none of them while both modes are 0 is I
 const A_HILIGHT_OFF_BIT = 64;
 // A-HILIGHT-2 (opt-in, CH_ASSUME bit 7): the unit on, its registers in their writers' forms (hilightForm), drawn over
@@ -117,14 +117,15 @@ const A_HILIGHT_OFF_BIT = 64;
 // (0x501dcdd0..0x501dcee3); the blink half period, (cycle in ms / 2) / the frame's ms (0x501e1983..0x501e19a7; 31
 // frames of the default 1000 ms cycle at 60 Hz, X). I: the level compared is the plane's Y as the resizer puts it on
 // the output, at or above the highlight's (its top value 255 could mark nothing otherwise) and at or below the
-// shadow's (its 0 likewise); a marked pixel is replaced whole by its colour, under the planes above; layer 0 is IMG1; a
-// blinking mode shows the colour for the first half period of the channel's frame count, then not for the next (the
+// shadow's (its 0 likewise); a marked pixel is replaced whole by its colour, under the planes above; layer 0 is IMG1
+// and layer 1 IMG2, where the rec view with playback's INFO at Detail has its picture and sets the bit (X, HILIGHT1
+// 0x221; docs/hle-gaps/4.3.md 4.3.124); a blinking mode shows the colour for the first half period of the channel's frame count, then not for the next (the
 // chip's phase is ?)
 // The window's x is the screen's less a lead that the channel's open pairs with the registers 0x580..0x58c: these 46 and
 // no lead (E143 0x501df800, E146 0x501e597b, every channel; E147's others), or 0 and a lead of 46 (E147's channel of
 // output 2, 0x501ed351..0x501ed38f, taken off by the setter 0x501ef8fc..0x501ef902 in 13 bits; X: 0x1fe60400 on its EVF,
 // whose window starts at 20). So the screen's x is the register's + 46 - [0x580] (I: that the chip's two are one delay)
-const A_HILIGHT_ON_BIT = 128, HI_LAYER_PLANE = 0, HI_DELAY = 0x580, HI_LEAD = 46, HI_X_MASK = 0x1FFF;
+const A_HILIGHT_ON_BIT = 128, HI_MODES = 0x330, HI_LAYER = 1, HI_DELAY = 0x580, HI_LEAD = 46, HI_X_MASK = 0x1FFF;
 // A-PEAK-1 (opt-in, bit 3 of CH_ASSUME2, bit 11 of the header's ASSUMED; docs/hle-gaps/4.2.md 4.2.16): the peaking
 // unit, which outlines the sharp edges of IMG1. D, E143's addresses, all of them the unit's only writers:
 //   PEAK1       bit 0 on, bit 4 the plane, 0 for IMG1 (0x501e27ae)
@@ -526,9 +527,9 @@ class Compose {
   // HIST2's bits the set-up always writes: with bit 12 in a two-field scan (0x501e12e3)
   hist2Always() { return this.lines === 2 ? HIST2_ALWAYS | HIST2_TWO : HIST2_ALWAYS; }
   // A-HILIGHT-2: the latched highlight unit on and in its writers' forms, as { high, low, highColour, lowColour, x0, y0,
-  // x1, y1 } (a level is null where its mode is off or its blink hides it in this frame; the window in output pixels),
+  // x1, y1, plane } (a level is null where its mode is off or its blink hides it in this frame; the window in output pixels),
   // else null: HILIGHT1 modes 0..2, not both 0, on the layer 0 (playback's start writes 0, 0x50ac4b4a; the live
-  // view's its caller's, 0, X); HILIGHT2 without the low-pass filter [23:16] (both starts' is 0, 0x50ac4b6d,
+  // view's its caller's, 0, X) or 1 (the rec view's start, 0x50bcfe1e, X); HILIGHT2 without the low-pass filter [23:16] (both starts' is 0, 0x50ac4b6d,
   // 0x50bd1e3e) and each level a multiple of 4; the colours 24 bits; the window not empty and inside the panel's
   // (x << 16 | width, x with its lead; y << 16 | height), HIAREA3 its y; HIBC the half period alone, not 0 where a mode
   // blinks
@@ -539,12 +540,12 @@ class Compose {
     if (a1 >>> 16 > HI_X_MASK || (delay !== 0 && delay !== HI_LEAD)) return null;
     const x0 = ((a1 >>> 16) + HI_LEAD - delay & HI_X_MASK) - this.ox, y0 = ((a2 >>> 16) - this.oy) * this.lines;
     const x1 = x0 + (a1 & 0xFFFF), y1 = y0 + (a2 & 0xFFFF) * this.lines;
-    if ((modes & ~0x330) || !modes || high === 3 || low === 3 || (levels & ~0xFCFC) || m(HI.HILIGHT3) >>> 24 || m(HI.HILIGHT4) >>> 24) return null;
+    if ((modes & ~(HI_MODES | HI_LAYER)) || !(modes & HI_MODES) || high === 3 || low === 3 || (levels & ~0xFCFC) || m(HI.HILIGHT3) >>> 24 || m(HI.HILIGHT4) >>> 24) return null;
     if (x0 < 0 || y0 < 0 || x1 <= x0 || y1 <= y0 || x1 > this.vw || y1 > this.vh || m(HI.HIAREA3) !== a2 >>> 16) return null;
     if (half & ~0xFF || (!half && (high === 2 || low === 2))) return null;
     const shown = (mode) => mode === 1 || (mode === 2 && blinkOn(frames, half));
     return { high: shown(high) ? 192 + (levels >>> 10) : null, low: shown(low) ? (levels & 0xFF) >>> 2 : null,
-      highColour: m(HI.HILIGHT3), lowColour: m(HI.HILIGHT4), x0, y0, x1, y1 };
+      highColour: m(HI.HILIGHT3), lowColour: m(HI.HILIGHT4), x0, y0, x1, y1, plane: modes & HI_LAYER ? P_IMG2 : P_IMG1 };
   }
   // A-HILIGHT-2: output row j of the layer's plane, its marked pixels replaced
   hilightRow(u, pl, j, row) {
@@ -603,7 +604,7 @@ class Compose {
       if (fmt === null) return E.UNWRITTEN;
       if (fmt !== FACE_FMT) { this.cerror(E.FMT_UNMODELLED, R.IMG_FMT + 4 * q, fmt, p, 0, 0); return E.FMT_UNMODELLED; }
       pl.fmt = FACE_FMT;
-    } else if (p === P_IMG2 && this.argb && planc === ARGB_PLANC) {   // A-IMGARGB-1 (opt-in): the plane C3D draws into
+    } else if (p === P_IMG2 && this.argb && this.hilight?.plane !== p && planc === ARGB_PLANC) {   // A-IMGARGB-1 (opt-in): the plane C3D draws into
       const fmt = this.need(R.IMG_FMT + 4 * q);
       if (fmt === null) return E.UNWRITTEN;
       if (fmt !== ARGB_FMT) { this.cerror(E.FMT_UNMODELLED, R.IMG_FMT + 4 * q, fmt, p, 0, 0); return E.FMT_UNMODELLED; }
@@ -611,7 +612,7 @@ class Compose {
     } else if (osd && this.evfLevel && EVF_PLANCS.has(planc)) {      // A-EVFLEVEL-1 (opt-in): the EVF's OSD level
       pl.level = planc >>> 1;
     } else {
-      if (p === P_IMG2 && this.imgLevel && planc < 0x100 && !(planc & 1)) pl.level = planc >>> 1;   // A-IMGLEVEL-1 (opt-in)
+      if (p === P_IMG2 && this.imgLevel && this.hilight?.plane !== p && planc < 0x100 && !(planc & 1)) pl.level = planc >>> 1;   // A-IMGLEVEL-1 (opt-in; no marks under a level)
       else if (planc !== 0x100) { this.cerror(E.PLANC_UNOBSERVED, plancOff, planc, p, 0, 0); return E.PLANC_UNOBSERVED; }
       if (!osd) {
         const fmt = this.need(R.IMG_FMT + 4 * q);
@@ -681,7 +682,7 @@ class Compose {
   imgRows(pl, j0, j1, put) { imgRows(this.v.bus, pl, j0, j1, put); }
   drawImg(pl) {
     const out = this.out, vw = this.vw;
-    const u = pl.p === HI_LAYER_PLANE ? this.hilight : null, peak = pl.p === P_IMG1 ? this.peak : null;
+    const u = pl.p === this.hilight?.plane ? this.hilight : null, peak = pl.p === P_IMG1 ? this.peak : null;
     const luma = peak ? new Uint8Array(pl.w * pl.h) : null;
     this.imgRows(pl, 0, pl.h, (j, row) => {
       const at = (pl.y0 + j) * vw + pl.x0;
@@ -800,7 +801,7 @@ export function compose(v, c) {
     // composed and stays FEATURE_UNOBSERVED
     const hdmi = c === 0 && HDMI_A13;
     if (c !== 1 && c !== 2 && !hdmi) { k.cerror(E.FEATURE_UNOBSERVED, 0, c, 0, 0, 0); status = E.FEATURE_UNOBSERVED; break run; }
-    const hiOff = !!(v.dbg[chanDbg(c, CH.ASSUME)] & A_HILIGHT_OFF_BIT) && !!k.mw(HILIGHT1 / 4) && k.m[HILIGHT1 / 4] === 0;
+    const hiOff = !!(v.dbg[chanDbg(c, CH.ASSUME)] & A_HILIGHT_OFF_BIT) && !!k.mw(HILIGHT1 / 4) && !(k.m[HILIGHT1 / 4] & ~HI_LAYER);
     k.hilight = v.dbg[chanDbg(c, CH.ASSUME)] & A_HILIGHT_ON_BIT ? k.hilightForm(ch.frames) : null;
     const peakOff = !!(optIns(v, c) & A_PEAK_BIT) && !!k.mw(R.PEAK1 / 4) && k.m[R.PEAK1 / 4] === 0;
     let f = 0;

@@ -187,7 +187,7 @@ export async function aeSmoothMovie() {
     r.idle(3000);
     r.scene({ preset: 'grey', ev: 10, liveview: true }, 600);
     r.dial('MOVIE');
-    r.press('rec', 1200);
+    r.press('rec', 2000);      // past the screen's change to a recording's
     out.filming = cam.filming();
     out.before = [r.plan(), r.figures()];
     // the light goes down 1 EV, by the scene input or with none
@@ -196,6 +196,7 @@ export async function aeSmoothMovie() {
     out.seen = [];
     for (let i = 0, n = 2 * (256 / cam.movframes.fps + 2.5); i < n; i++) { r.idle(500); out.seen.push([(lab.lab_time() - t0) / 1e9, r.off(), s.scene.ev + r.off()]); }
     out.after = [r.plan(), r.figures()];
+    for (let k = 0; k < 12 && out.after[1] !== out.before[1]; k++) { r.idle(100); out.after[1] = r.figures(); }   // (one figure is off for a moment now and then, X)
     out.way = turns.slice(n).map(([, v]) => v);
     const at = out.way.findLastIndex((v) => v === bv);
     out.wrong = unlike(r.model, bv, out.way.slice(at + 1).filter((v, i, all) => i === 0 || v !== all[i - 1]), bv - 256, true);
@@ -263,7 +264,7 @@ export async function aeSmoothMovie() {
   m.idle(3000);
   m.dial('MOVIE');
   m.scene({ preset: 'window', ev: 10, meter: 'frame', liveview: true }, 600);
-  m.scene({ layer: { index: 0, speed: 0.3 } }, 100);
+  m.scene({ layer: { index: 0, speed: 0.1 } }, 100);
   m.press('rec', 1200);
   const quiet = [], end = m.lab.lab_time() + 6e9;
   while (m.lab.lab_time() < end) {

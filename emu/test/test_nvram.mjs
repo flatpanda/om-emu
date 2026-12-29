@@ -116,6 +116,13 @@ export async function nvramUnits() {
   ok(JSON.stringify(b) === JSON.stringify([a1, a2, a3]), `the replay's loads and clocks: ${JSON.stringify(b).slice(0, 200)}`);
   ok(throwsLike(() => rp.load(), /records 3 session start/), 'a replay opening a session the log does not record refused');
   ok(throwsLike(() => D.nvramRecord({ start: null, sessions: [{}] }, 'r'), /session 1: no integer clock/), 'a record without a clock refused');
+  // the start factor (A-BCUT): in the record where it is not 0, and refused where the replay's is another
+  const { startFactorAsked } = await import('../src/lab/player.mjs'), at = (v) => startFactorAsked({ start_factor: v });
+  ok(JSON.stringify([0, '0', 1, '1', '01', '', 'x'].map(at)) === '[null,null,"1","1","1","","x"]', `the factor asked for: ${JSON.stringify([0, '0', 1, '1', '01', '', 'x'].map(at))}`);
+  const one = D.recordNvram(host, null, (d) => d, '1').record, no = (rec, f) => D.replayStartFactorRefusal('r', rec, f);
+  ok(one.start_factor === '1' && !('start_factor' in record) && /ran with OM_EMU_START_FACTOR=1: refused with no OM_EMU_START_FACTOR/.test(no(one, null) ?? '') && /ran with no OM_EMU_START_FACTOR: refused with OM_EMU_START_FACTOR=1/.test(no(record, '1') ?? '')
+    && no(one, '1') === null && no(record, null) === null && no(null, '1') === null, `another start factor is refused by name: ${no(one, null)}; ${no(record, '1')}`);
+  ok(throwsLike(() => D.nvramRecord({ start: null, start_factor: 1, sessions: [] }, 'r'), /start_factor is not a text/), 'a record whose start factor is no text refused');
   await fileUnits(ok);
   return { checks, bad };
 }

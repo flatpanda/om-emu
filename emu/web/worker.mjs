@@ -18,6 +18,12 @@
 //                                                            as a kept card is and then the kept one (progress
 //                                                            card-file); where a card is kept already the boot fails
 //                                                            with card_kept (its directory) unless card_replace: true
+//                                                            and dml: auto, net or scene, what subject detection finds
+//                                                            (src/lab/mdetnet.mjs). Absent: auto where the body has the
+//                                                            networks' learning data and this browser or the .BIN given
+//                                                            holds it (web/learning.mjs), else scene
+//                   {type: 'keep-learning', file}            keep a .BIN's learning data while a session runs, for the
+//                                                            next one (progress learning-kept, error: why not, or null)
 //                   {type: 'clear-nvram'}                    forget S-NVRAM's kept documents, the stock build's and
 //                                                            every patched build's (progress nvram-cleared, dirs: the
 //                                                            OPFS directories removed)
@@ -35,10 +41,18 @@
 //                   {type: 'gate', job, file?}               bin/webgate.mjs only: run web/runner.mjs (no Player)
 //   worker -> page  {type: 'progress', stage, ...}, {type: 'error', message, stack}  (stage nvram-error: a kept
 //                                                            settings write failed, or this browser keeps none, the
-//                                                            session runs on; stage card-error: the same of the kept
+//                                                            session runs on; stage nvram-note: a store of the kept
+//                                                            settings had no good image; stage card-error: the same of the kept
 //                                                            card; stage card-kept: a save of it done; stage cache: manifest, and opfs, why
 //                                                            this browser has no OPFS it can use or null; stage firmware:
-//                                                            cache_error, why the blocks were not cached, or null)
+//                                                            cache_error, why the blocks were not cached, or null;
+//                                                            stage cache too: learning, whether the networks' learning
+//                                                            data is kept, null on a body without it, and learning_ask,
+//                                                            what to tell who wants it; stage learning: an item of it is
+//                                                            being kept, i of n; stage learning-error: why it was not;
+//                                                            stage subject-run, on: the subject network is about to run,
+//                                                            which takes a second or two in which nothing else is
+//                                                            answered, or has run)
 //                   {type: 'status', doc}                    every published status (status_doc)
 //                   {type: 'frame', seq, device, lab_ns, sha16, w, h, rgba}   the newest frame, its RGBA
 //                                                            buffer transferred; one in flight until acknowledged
@@ -60,7 +74,7 @@
 // Inputs that arrive during a tick wait in the event loop, as they wait in the node host's queue; every outbound event
 // is posted from inside the tick, and a busy Worker's postMessage is delivered at once, so the page sees status and
 // frames while a long input runs (the page answers the status, frame and audio long polls from what was pushed).
-import { labFirmware, labNand } from '../src/fw/labfw.mjs';
+import { labFirmware, labNand, labLearning } from '../src/fw/labfw.mjs';
 import { extractSource, decodeExtract } from '../src/fw/nand.mjs';
 import { expandImage, expandBlobs, overlayImage } from '../src/fw/expand.mjs';
 import { MODEL, MODEL_INFO, IMAGE_BASE, A } from '../src/fw/model.mjs';
@@ -73,6 +87,7 @@ import { playerArgs } from './args.mjs';
 import { Driver } from './driver.mjs';
 import { rgbaOf } from './frame.mjs';
 import * as OPFS from './opfs.mjs';
+import { learningSource, keepLearning, LEARNING_ASK } from './learning.mjs';
 import { runScenario, playWorkload } from './runner.mjs';
 import { blobs } from '../src/lab/resources.mjs';
 import { CARD_VIEW, jpegRgba, keptCardChecked } from './cardfiles.mjs';
@@ -88,6 +103,7 @@ import { LENSES } from '../src/lab/lenses.mjs';
 import { LENS_MOUNT } from '../src/lab/camapp.mjs';
 import { batteryOf } from '../src/lab/battery.mjs';
 import { binSettingNames } from './setnames.mjs';
+import { ValueError } from '../src/lab/errors.mjs';
 import { SettingNameError, DESCRIPTORS_E143, DEFAULTS_E143 } from '../src/fw/setnames.mjs';
 
 const wallClock = () => (performance.timeOrigin + performance.now()) / 1000;
@@ -141,13 +157,39 @@ async function firmware(file, { cache = true } = {}) {
       } catch (e) { cacheError = `${e?.name && e.name !== 'Error' ? e.name + ': ' : ''}${e?.message ?? e}`; }
       lap('opfs_write');
     }
-    return { rom: fw.rom, romTail: fw.rom_tail, res: fw.res, nand: nand?.bytes ?? null, from: 'file', manifest, cacheError, names, namesError, T };
+    return { rom: fw.rom, romTail: fw.rom_tail, res: fw.res, nand: nand?.bytes ?? null, blocks: fw.blocks, from: 'file', manifest, cacheError, names, namesError, T };
   }
   const c = await OPFS.load(createHash);
   lap('opfs_read');
   if (!c) throw new Error(await OPFS.outdated() ?? `no firmware: choose the camera's .BIN file (${MODEL_INFO.bin}); it is read here and never uploaded`);
   return { rom: c.rom, romTail: c.romTail, res: c.res, nand: c.nand, from: 'cache', manifest: c.manifest, T, names: null,
     namesError: `the firmware came from the cache in this browser, which keeps no block 2: choose ${MODEL_INFO.bin} to have the setting names (they are read from its block 2)` };
+}
+
+// What subject detection finds in this session, and where it reads the networks' weights: {dml, source (learningSource's,
+// null with scene)}. asked: the page's dml, null for this Worker's choice. nand: the NAND's view; rom: the stock main
+// block. The items of a .BIN given here are kept for the next visit first, unless scene was asked for; where they cannot
+// be, the session reads them from the .BIN
+let items = null;                                    // this body's, once a boot has read where they are (keep-learning)
+async function subjects(asked, fw, nand, file, cache) {
+  items = nand && labLearning(nand, fw.rom);
+  if (!items) {
+    if (asked === 'auto' || asked === 'net') throw new ValueError(`dml=${asked}: ${MODEL} (${MODEL_INFO.name}) has no subject network the lab runs (E143, E146 and E147 have)`);
+    return { dml: 'scene', source: null };
+  }
+  if (asked === 'scene') return { dml: 'scene', source: null };
+  if (file && cache && !await OPFS.refused()) {       // (a browser that keeps nothing has the .BIN at every visit)
+    const t = performance.now();
+    try { await keepLearning(items, file, fw.blocks, (i, n) => post({ type: 'progress', stage: 'learning', i, n })); } catch (e) {
+      post({ type: 'progress', stage: 'learning-error', message: String(e?.message ?? e) });
+    }
+    fw.T.learning = Math.round(performance.now() - t);
+  }
+  // (kept ones that cannot be read stop only who asks for them: the camera starts without)
+  const files = await OPFS.learning().catch((e) => { if (asked && !file) throw e; return null; });
+  const source = learningSource(items, { files, file, blocks: fw.blocks });
+  if (!source && asked) throw new Error(LEARNING_ASK);
+  return { dml: source ? asked ?? 'auto' : 'scene', source };
 }
 
 // a frame's RGBA goes to the page and comes back with its acknowledgement, to hold the next one
@@ -196,6 +238,7 @@ async function boot(msg) {
   let a, nvram = null, card = null, held = null, nvHeld = null;     // held, nvHeld: the kept card's and settings' locks, while this Worker's player may write them
   try {
     const fw = await firmware(msg.file ?? null, { cache: msg.cache !== false });
+    const nand = fw.nand ? extractSource(decodeExtract(fw.nand)) : null, found = await subjects(msg.args?.dml ?? null, fw, nand, msg.file ?? null, msg.cache !== false);
     post({ type: 'progress', stage: 'firmware', from: fw.from, rom: fw.rom.length, res: fw.res.length, nand: fw.nand?.length ?? 0, manifest: fw.manifest, cache_error: fw.cacheError ?? null, T: fw.T });
     const names = fw.names;
     post({ type: 'progress', stage: 'setting-names', count: names?.count ?? 0, source: names?.source ?? null, names: names?.names ?? null, unplaced: names?.unplaced ?? null, unchecked: names?.unchecked ?? null, error: fw.namesError });
@@ -208,6 +251,7 @@ async function boot(msg) {
       ({ rom: fw.rom, changed: patchRanges } = overlayImage(expandImage(fw.rom), r.blocks)); fw.res = r.blocks.resource; patch = r.summary;
     } else fw.rom = expandImage(fw.rom);     // the cache holds the verified original block; the player and its tables need the runtime image
     a = playerArgs(msg.args);
+    a.dml = found.dml;
     // the options the lab takes in its env (the page's lens=stand-in or lens=native, lens_model=,
     // kept settings unless nvram=0, and card_size=GiB): the lens stood in by S-LENS or native, the body's default without it (src/lab/play.mjs
     // lens_option; a value that is neither is refused by playerArgs above), the lens on the mount (lens_model_option, a
@@ -259,11 +303,12 @@ async function boot(msg) {
       rom: fw.rom, resBlock: fw.res, createHash, wallClock, asyncHost: true, refuseUnported: true,
       // the NAND the bring-up's resource tables are read from (src/lab/resnand.mjs): the extract, a read beyond it
       // refused
-      ...(fw.nand ? { nand: extractSource(decodeExtract(fw.nand)) } : {}),
+      ...(nand ? { nand: { ...nand, ...found.source } } : {}),
+      onSubjectRun: (on) => post({ type: 'progress', stage: 'subject-run', on }),
       romTail: fw.romTail,                // the main block's container tail (src/lab/menu.mjs S-FWVERSION)
       cardView: CARD_VIEW,                // the Card panel's reads of the card's files (web/cardfiles.mjs)
       ...(battery !== null ? { battery } : {}),      // S-BATTERY (src/lab/battery.mjs), as bin/play.mjs --battery
-      lens, lens_model: lensModel, ...(nvram ? { nvram } : {}),
+      lens, lens_model: lensModel, ...(nvram ? { nvram, note: (message) => post({ type: 'progress', stage: 'nvram-note', message }) } : {}),
       ...(card ? { card } : {}),
       ...(patch ? { patch, patchRanges } : {}),     // and the bytes it changed (src/lab/patchaudit.mjs)
       // the live debug route's setting op by name (src/debug/live.mjs): this body's names, or why there are none
@@ -357,7 +402,10 @@ onmessage = (e) => {
     else if (msg.type === 'frame-ack') { if (msg.seq !== undefined) framePending = false; spare = msg.rgba ?? spare; sendFrame(); }
     else if (msg.type === 'gate') gate(msg).catch(fail);
     else if (msg.type === 'clear-cache') OPFS.clear().then(() => post({ type: 'progress', stage: 'cache-cleared' }), still('the cached firmware'));
-    else if (msg.type === 'cache-info') Promise.all([OPFS.info(), OPFS.refused(), OPFS.outdated()]).then(([m, opfs, outdated]) => post({ type: 'progress', stage: 'cache', manifest: m, opfs, ...(outdated ? { outdated } : {}) }), fail);
+    else if (msg.type === 'cache-info') Promise.all([OPFS.info(), OPFS.refused(), OPFS.outdated(), OPFS.learning().catch(() => null)]).then(([m, opfs, outdated, kept]) => post({ type: 'progress', stage: 'cache', manifest: m, opfs, ...(outdated ? { outdated } : {}),
+      learning: MODEL_INFO.res_nand?.learning_sha256 ? kept !== null : null, learning_ask: LEARNING_ASK }), fail);
+    else if (msg.type === 'keep-learning') (items ? keepLearning(items, msg.file, null, (i, n) => post({ type: 'progress', stage: 'learning', i, n })) : Promise.reject(new Error('no session has started')))
+      .then(() => null, (e) => String(e?.message ?? e)).then((error) => post({ type: 'progress', stage: 'learning-kept', error }));
     else if (msg.type === 'clear-nvram') OPFS.clearNvram().then((dirs) => post({ type: 'progress', stage: 'nvram-cleared', dirs }), still('the kept settings'));
     else if (msg.type === 'kept-cards') keptCards(msg.dir ?? null).catch(fail);
     else if (msg.type === 'clear-card') OPFS.clearCard().then((dirs) => post({ type: 'progress', stage: 'card-cleared', dirs }), still('the kept card'));

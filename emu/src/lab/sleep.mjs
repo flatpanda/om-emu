@@ -80,7 +80,7 @@ export class CameraSleep {
   // the event module's publisher (camapp.mjs MODULE_EVENT_PUBLISH), which SC_TTIMER's own entry to it calls
   install(publish) {
     const lab = this.lab, { save, queue } = this.f;
-    lab.observe(publish, (l, r) => { if ((r.d0 >>> 0) === SLEEP_TIMER_EVENT) this.timer_ns = l.lab_time(); }, 'obs-sleep-timer');
+    lab.observe_too(publish, (l, r) => { if ((r.d0 >>> 0) === SLEEP_TIMER_EVENT) this.timer_ns = l.lab_time(); }, 'obs-sleep-timer');
     if (lab.hooks.has(runtime(FLASH_SAVE))) lab.wrap(FLASH_SAVE, (prev) => (h, r) => {
       if (disasm(r.mdr) !== save) return prev(h, r);
       lab.store_log.flash_save.push(h8(save));
@@ -111,7 +111,7 @@ export class CameraSleep {
   // null while the camera is awake, else {how: 'sleep' or 'power off', setting: MODE_SLEEP's seconds, lab_ns}
   due() {
     // the application's own shutDown (play.mjs own_off_watch, which follows it) in answer to the sleep's timer
-    const own = this.s.own_off, off = own?.reason === SHUTDOWN_REASON_SLEEP && this.timer_ns !== null && own.lab_ns - this.timer_ns < TIMER_ANSWER_NS ? own : null;
+    const own = this.s.own_off, off = own?.reason === SHUTDOWN_REASON_SLEEP && this.timer_ns !== null && own.lab_ns - this.timer_ns < TIMER_ANSWER_NS && !this.s.heat?.off(own) ? own : null;
     if (!this.taken && !off) return null;
     return { how: this.taken ? 'sleep' : 'power off', lab_ns: this.taken ? this.asleep.lab_ns : off.lab_ns, ...(this.taken ? { ms: this.asleep.ms } : {}) };
   }

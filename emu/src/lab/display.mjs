@@ -7,7 +7,7 @@
 // Addresses are disassembly notation (0x50000000 + body offset) unless marked run-time.
 import { A, MODEL, MODEL_INFO, IMAGE_BASE, fact, refuseUnmapped } from '../fw/model.mjs';
 import { areaOn } from './lvarea.mjs';
-import { BOARD } from '../fw/board.mjs';
+import { BOARD, boardKnows } from '../fw/board.mjs';
 import * as IRQ from './irq.mjs';
 import { OsdLab, OSD_DEFAULTS } from './osd.mjs';
 import { RTOS as RTOS_NAMES } from './rtos.mjs';
@@ -214,7 +214,7 @@ export const OPT_IN = { A15: 'CTRL3 = 0x41, as left by the live-view setup (0x50
   A19: 'IMG3 with format 2 and PLANC 0x1000, 0x1100 or 0x1074 (bit 12, the format setter\'s per-pixel alpha bit, with the level field at 0, at A7\'s full 128 or at 58, the EVF face layer\'s transmittance 70 that api_disp 0x503e69b8 sets under camapp 3; the face/AF frame plane CPU 3\'s DISP_FRAME draws, A(0x501dcb1a) setup) is rows of 8-bit indices, nearest-neighbour scaled by its resize steps (output pixel i of row j takes source column floor(i * sh / 4096) of source row floor(j * sv / uv): one per pixel on the TFT, each twice on the EVF, sh = sv = 2048); index 0 leaves the pixel below, 1..7 replace it with the YCbCr word at +0xD00 + 4 * index (Cr << 16 | Cb << 8 | Y, as the channel setup A(0x501db1b4) converts the frame colours of A(0x51016e3e)); +0xD00..+0xD1C then do not change the composite otherwise',
   A20: 'HILIGHT1 (+0x5D0) written 0 shows what HILIGHT1 unwritten shows (A13): highlight and shadow off; its setters only read-modify-write bit 0 (the layer) and bits 0x330 (the two modes) (D)',
   'A-HILIGHT-1': 'the highlight unit\'s registers HIAREA1-3, HIBC and HILIGHT2-4 leave the composite unchanged while HILIGHT1 is written 0, the highlight\'s and the shadow\'s mode off: DISPLAY cmd 7 writes them before cmd 8 sets a mode, and the end, cmd 8 with both modes off, leaves them written (D: A(0x501e1ac2), A(0x501e1b8f)); that the chip looks at none of them then is I',
-  'A-HILIGHT-2': 'the highlight unit on (HILIGHT1 [9:8] the highlight\'s and [5:4] the shadow\'s mode: 1 steady, 2 blinking), its registers in the forms of their writers: inside HIAREA the IMG1 pixels whose Y is at or above the highlight\'s level (HILIGHT2 [15:8], 192 + the byte / 4) show HILIGHT3\'s colour and those at or below the shadow\'s ([7:0] / 4) HILIGHT4\'s, under the planes above; a blinking mode shows them for HIBC frames of the channel\'s count and not for the next HIBC (D: the modes, the levels, the colours, the period; I: Y as the level compared, the whole replacement, the layer 0 as IMG1, the blink\'s phase)',
+  'A-HILIGHT-2': 'the highlight unit on (HILIGHT1 [9:8] the highlight\'s and [5:4] the shadow\'s mode: 1 steady, 2 blinking), its registers in the forms of their writers: inside HIAREA the IMG1 pixels whose Y is at or above the highlight\'s level (HILIGHT2 [15:8], 192 + the byte / 4) show HILIGHT3\'s colour and those at or below the shadow\'s ([7:0] / 4) HILIGHT4\'s, under the planes above; a blinking mode shows them for HIBC frames of the channel\'s count and not for the next HIBC (D: the modes, the levels, the colours, the period; I: Y as the level compared, the whole replacement, the layer 0 as IMG1 and 1 as IMG2, the blink\'s phase)',
   'A-EVFFIELDS-1': 'on the EVF (channel 1) a two-field scan (SYNC1 bit 24 clear, SYNC4 the second field\'s lines, every area\'s y and height halved and its AREA3 the same y) shows the picture the progressive scan does: each field every other row, the first the even ones, the planes\' vertical steps being the whole picture\'s; and CTRL2 1, CTRL3 8, VLFRM 0x1110, a blink count of 31 and a kept AREA3, which a change between the two scans leaves, change nothing in either (I)',
   'A-IMGARGB-1': 'IMG2 with format 3 (R8G8B8a8) and PLANC 0x1100 (the per-pixel alpha bit at the full level) is rows of 4-byte pixels alpha, B, G, R, each colour through the full-range BT.601 of the palettes and blended by alpha / 255 over the planes below, at 1:1; a scaled plane shows nothing while every pixel of it has alpha 0, and is refused otherwise, but for A-IMGARGB-2 (I: the byte order, kind 2\'s, and the blend)',
   'A-IMGARGB-2': 'a scaled IMG plane in format 3 with its own alpha (A-IMGARGB-1\'s on kind 1, the same on kind 2) is taken two taps wide and two high, linear, by the steps its registers hold, each of the four stored bytes on its own, the tap past the source\'s last column or row being that one again, and the result is blended as at 1:1 (D: the setters of the steps take no format; I: the taps, the bytes each on their own, the edge)',
@@ -1613,7 +1613,9 @@ export class DisplayLab extends OsdLab {
   // copies the pictures (X, docs/hle-gaps/4.8.md 4.8.51): where fills touch in the same rows and a copy or a decode lies
   // in them, the frame is the row of fills, not the one slot's copy that holds IMG1's address. A playing movie's buffer is
   // three pieces, one behind the other: a fill, the picture and a fill (X: 47, 506 and 47 rows of 900 x 600 on the TFT,
-  // the fills made once for each of the three buffers; docs/hle-gaps/4.8.md 4.8.57)
+  // the fills made once for each of the three buffers; docs/hle-gaps/4.8.md 4.8.57). On the boards before the OM-1 a fill
+  // newer than any picture in it is the frame too: with an item of the Playback Menu chosen E130 and E145 clear the frame
+  // under the menu, 720 x 480, and draw nothing into it (X; docs/model-survey.md finding 223)
   decoded_fit(c, regs) {
     const decodes = this.img_decoded ? this.img_decoded() : [];
     if (!decodes.length || regs[0] === null || regs[5] === null || regs[6] === null) return null;
@@ -1654,7 +1656,8 @@ export class DisplayLab extends OsdLab {
     const fits = (r, bytes, at) => r.dst === at && bytes === ff.bytes && r.pitch === stride, end = (r, rows) => r.dst + rows * stride;
     const mid = decodes.findLast((d) => fits(d, 2 * d.dst_width, end(ff, ff.rows)));
     const low = mid && fills.findLast((f) => f.mode === 5 && fits(f, f.bytes, end(mid, mid.dst_height)));
-    return low ? { regs, src: [ff.bytes >> 1, ff.rows + mid.dst_height + low.rows], base: ff.dst, stride, path: 'bands' } : null;
+    if (low) return { regs, src: [ff.bytes >> 1, ff.rows + mid.dst_height + low.rows], base: ff.dst, stride, path: 'bands' };
+    return boardKnows('imgpipeold') && at === ff.dst ? { regs, src: [ff.bytes >> 1, ff.rows], base: ff.dst, stride, path: 'fill' } : null;
   }
   // An IMG AREA2 word x of the bank reg(name) reads (kind 1), as the picture's rows: its y from the window's first line
   // and its height, both doubled in a two-field scan, whose registers hold half of each (A-EVFFIELDS-1,

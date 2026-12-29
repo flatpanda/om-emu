@@ -101,8 +101,10 @@ export class NandCtl {
     let total = sim.u32(sum);
     for (let i = 0; i < t.length; i += 4) total = (total + sim.u32(table + i)) >>> 0;
     if (total !== 0) throw new NandCtlError(`H-NANDBBM: the table at ${h8(table)} and the word ${h8(sum)} sum to ${h8(total)}, want 0`);
-    if (isUnmapped(this.f.access) || lab.hooks.has(runtime(this.f.access))) throw new NandCtlError(`S-NANDCTL: the access ${h8(this.f.access)} is ${isUnmapped(this.f.access) ? 'not placed' : 'answered already'}`);
-    lab.hook(this.f.access, (h, r) => { this._look(r); lab.passthrough(r); }, 'S-NANDCTL (observer)', true);
+    if (isUnmapped(this.f.access) || (lab.hooks.has(runtime(this.f.access)) && !lab.nv_areas)) throw new NandCtlError(`S-NANDCTL: the access ${h8(this.f.access)} is ${isUnmapped(this.f.access) ? 'not placed' : 'answered already'}`);
+    const look = (h, r) => { this._look(r); lab.passthrough(r); };
+    if (lab.nv_areas) lab.nv_areas.below = look;                       // the settings stores' banks stay the host's (nvareas.mjs)
+    else lab.hook(this.f.access, look, 'S-NANDCTL (observer)', true);
     if (flush.fn !== K_CFLUSH) throw new NandCtlError(`S-NANDCTL: the write function flushes the cache with ${h8(flush.fn)}, the lab's K-CFLUSH is ${h8(K_CFLUSH)}`);
     lab.wrap(K_CFLUSH, (prev) => (h, r) => (disasm(r.mdr) === flush.ret ? (strictCacheFlush(), h.finish(r)) : prev(h, r)), 'K-CFLUSH');
     lab.lt.idle_steps.push(() => this.idle_step());

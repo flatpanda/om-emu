@@ -5,7 +5,7 @@
 // (web/opfs.mjs storeNvram) after each save. The lab's calls are synchronous and OPFS is not, so a save returns at once
 // and its write follows; writes go one at a time, each of the document as it is then (a save during a write is in the
 // next one). A failed write is reported through onError and the session runs on. Worker-safe.
-import { nvramDecode, nvramSave, nvramSaveScpu, nvramSaveScpuMemory, hostNow } from '../src/lab/nvramdoc.mjs';
+import { nvramDecode, nvramSave, nvramSaveAreas, nvramSaveScpu, nvramSaveScpuMemory, hostNow } from '../src/lab/nvramdoc.mjs';
 
 // doc: the kept document (web/opfs.mjs loadNvram), or null for a camera that never saved; store(text): the write, a
 // promise; where: the place it is kept, for the page
@@ -25,6 +25,7 @@ export function browserNvram(doc, store, onError, where = 'OPFS') {
     load() { return nvramDecode(j, where); },
     saveScpuMemory(m) { j = nvramSaveScpuMemory(j, m); flush(); },
     save(name, data) { j = nvramSave(j, name, data); flush(); },
+    saveAreas(changes) { j = nvramSaveAreas(j, changes); flush(); },
     saveScpu(words) { j = nvramSaveScpu(j, words); flush(); },
     // local time as seconds since 1970-01-01 00:00 (host/nvram.mjs now())
     now: hostNow,

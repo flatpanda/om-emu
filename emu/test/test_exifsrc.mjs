@@ -34,7 +34,7 @@ const tester = () => {
 };
 const h8 = (v) => `0x${(v >>> 0).toString(16).padStart(8, '0')}`;
 // the record's Sv (takepic's copy of TAKE's context's Sv) and lens flag, E146's and E147's TAKE fields 348 bytes lower
-// (D, docs/hle-gaps/4.3.md 4.3.13; as test_takefills.mjs reads them); the setting the strobe decision answers Sv from
+// (D, docs/hle-gaps/4.3a.md 4.3.13; as test_takefills.mjs reads them); the setting the strobe decision answers Sv from
 // without a flash mode, and the property log of the strobe module's read of a row without its pointer (0x501c2227)
 const SV = { E143: 38174, E146: 37826, E147: 37826 }, LENS_FLAG = { E143: 37982, E146: 37634, E147: 37634 }, LENS_BIT = 0x1000;
 const SV_SETTING = 50522, PROP_LOG = 0x24000615, DARK_EV = 6;
@@ -110,7 +110,7 @@ export async function exifSourcesSession() {
         `picture ${k + 1}: the file's ExifImageWidth ${w} x ExifImageHeight ${h} and ThumbnailLength ${n} (the bytes at ${at}: ${JSON.stringify(thumb)}) are the records' (S-JPEGENC's results ${JSON.stringify(res)}${want ? `, the control's width ${W} and length ${N}` : ''})`);
     };
     // the APEX speed of an Sv (in 1/256 EV), 3.125 x 2^(Sv / 256), which the file's nominal ISO is within a sixth of a
-    // stop of, and exactly the answer of REC_IMAGE's converter (d0 the Sv; D docs/hle-gaps/4.3.md 4.3.3, 4.3.56), at
+    // stop of, and exactly the answer of REC_IMAGE's converter (d0 the Sv; D docs/hle-gaps/4.3a.md 4.3.3, 4.3.md 4.3.56), at
     // the place src/fw/facts.mjs recImage reads on each body (E143 0x50590ca6, E146 0x50571b2b, E147 0x50581f24); its
     // answers at three Svs pin that the place is the converter (X: 1536 200, 1706 320, 2048 800 on the three), so a
     // wrong place cannot pass by answering the file's value for one Sv

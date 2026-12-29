@@ -31,18 +31,19 @@
 //                 there leads to 16 (0x50465b95) or 2 (0x50465b55)
 //
 // H-MVRFRAME  the frames of TAKE's through at the points above, which the lab does not run (4.3.51): one begun
-//             (0x5042d793, on the camera from TAKE_MOV at 0x506e4453) after each command 1, at each change of the
+//             (0x5042d793, on the camera from TAKE_MOV at 0x506e4453) after each command 1, at a recording's command 23, at each change of the
 //             through's kind and in state 14; posted too (0x5042d4cb, from its take job at 0x506e47a1) are a movie's
 //             after command 1 and the one of state 14. Each has a record of its own, empty but for +10 = 1, the frame
-//             rate +24 = 60 and the kind word, 1 for a movie. The rate is assumed: TAKE_MOV copies it from the
-//             through's setting (0x506e2aa6), and E147 leaves out a movie frame without one (X). A posted one is begun
+//             rate +24, the kind word, 1 for a movie, and a movie's codec (facts-moviemode.mjs frameCodec). The rate is
+//             60 for a still's kind (assumed), a movie's by EXP's table: the recorded rate or the playback rate, at high
+//             speed 60 in standby (form). E147 leaves out a movie frame without one (X). A posted one is begun
 //             again while the begin leaves it out (its byte +660; +672 on E146 and E147). The kind is the byte of
 //             TAKE's through setting (0x62a3f15e: 3 at the dial's Movie, 1 at P, X); at another kind no frame is made
 //             and MOV_COMMAND 1 stays S-TAKEREQ's. A recording gets the three frames its states wait for and no more:
 //             one at command 21, one at note 2 and one when MVR_MOVIE stops; MVR_ENC repeats the last one (0x50449c20)
-//             to a clip of a second. A posted movie frame has the front end's code at +4, by the size the begin gives
-//             it (FRAME_CODES), and on E146 and E147 the format TAKE_MOV makes of it (+718): with 0 there a recording
-//             refuses it (0x5043b0b4, X). The picture memories a begin takes (0x504378ce) are given back by 0x5045a188:
+//             to a clip of a second. A posted movie frame has the front end's code at +4, by EXP's table (frame_code_of:
+//             the movie mode, the codec, the picture mode, the size), and on E146 and E147 the format TAKE_MOV makes of it
+//             (+718): with 0 there a recording refuses it (0x5043b0b4, X). The picture memories a begin takes (0x504378ce) are given back by 0x5045a188:
 //             at once for a frame not posted; for a movie's with note 49, for the image stages that would have used it;
 //             a still's is MVR's own business (0x504517d0 on CPU 2, X). With --lv-frames on none of them is made: each
 //             frame of the through is TAKE_MOV's own (take.mjs S-THRSRC), begun and posted by it at 0x506e4453 and
@@ -62,7 +63,10 @@
 // S-MVRTHUMB  after AVM's init MVR loads a picture of the NAND resources (group 3, item 597), decodes it and makes it
 //             small (0x5044b771, 0x5044b7d2, 0x5044b941; read as the clip's first thumbnail, I). The three return 0 and
 //             make nothing: the first one's flash read rings a doorbell that nothing serves in the lab (X), and the
-//             other two work on its picture
+//             other two work on its picture. A high speed clip (a recorded rate) has them at the stop instead, with a
+//             fourth, which makes the recording's first picture small by the image library (0x504453ae): the stages
+//             made no picture, and the library's pipeline block is not CPU 2's in the lab (a write there is a fault,
+//             0x50481bc8, X), so it returns 0 too and the clip has no thumbnail of its own (4.8.md 4.8.62)
 //
 // Where --mvr native ends: nothing is encoded and the recorder makes no file, so the recording's file stays S-MOVFILE's
 // (camapp.mjs, by api_movie's start and stop).
@@ -74,11 +78,12 @@
 //   MVR_EXEC      the task that starts and ends the recording's sound (MVR_EXEC below), which no request 0x1006 comes
 //                 without; it waits for TAKE_MOV's call at a frame's exposure (expose)
 //   the frames    H-MVRFRAME's at the recording's rate, not three (film)
-//   S-VENC        the encoder unit's own work (src/dev/venc.mjs)
+//   S-VENC        the encoder unit's own work (src/dev/venc.mjs), which every session has for the time-lapse movie
 // The recorder's file is then the recording's: no S-MOVFILE. The movie module's end of a file puts its name into the
 // recorder's table (0x5042e60f -> 0x5044b036: +8 on, 64 bytes each, their count at +12808), whose reader 0x5045b550
 // logs 0x39002607 when there is none.
 import { A } from '../fw/model.mjs';
+import { frameCodec, frameCodes } from '../fw/facts-moviemode.mjs';
 import { frameFormat, movieStart } from '../fw/facts-rec.mjs';
 import { ruleOf } from '../fw/rules.mjs';
 import { ISR_CALLER, ISR_SP, runtime } from './hle.mjs';
@@ -116,6 +121,10 @@ const MVR = {
   exposed: A(0x5042E1B3),        // TAKE_MOV's call at a frame's exposure (0x506e4868): d0 the frame's number
   // after AVM's init: the picture 597 of the resources loaded, decoded (640 x 480) and made small (160 x 120)
   load: A(0x5044B771), decode: A(0x5044B7D2), scale: A(0x5044B941),
+  shrink: A(0x504453AE),         // at the stop of a high speed clip its first picture made 640 x 360 (0x504694cb)
+  // the view assist on its way to DISPLAY's request (view_assist): the picture kind of a setting, the kind the assist
+  // converts, the outputs it is for, a request's lut_onoff and its prm_pic_mode
+  picture: A(0x50449476), assist: A(0x504343FF), outputs: A(0x50434414), lut: A(0x50454147), picmode: A(0x50454161),
   avm: A(0x5045090F),            // MVR's request to the AV middleware: a0 -> {reply queue, token, command, parameter}
 };
 // the setting 7793 as TAKE_FUNC keeps it: 3 at the dial's Movie, 10 from the start of a recording at the size code 9
@@ -128,12 +137,30 @@ const RECORD_NEXT = { 16: 26, 26: 17, 17: 23 };
 // the command that has MVR_MAIN copy the picture's words out of TAKE's record: at a change of the display's place (the
 // eye sensor, the LV key), also in a recording (X)
 const WORDS = 18;
-// The front end's code of a movie frame (the record's +4) by the size code in its parameters: 0x5043292c refuses a
-// frame whose code is not one of its size's, 2 or 3 at 3 and 6, 8 or 10 at 8, 9 or 11 at 9 (D). The lower one is
-// assumed: on the camera TAKE_MOV copies it from the front end's frame (0x506db8d7), which the lab does not make
-const RECORD_CODE = 4, PART_SIZE = 17, FRAME_CODES = { 3: 2, 6: 2, 8: 8, 9: 9 };
+// The front end's code of a movie frame (the record's +4), which TAKE_MOV copies from the front end's frame
+// (0x506db8d7): EXP chooses it (0x50569e76, facts-moviemode.mjs frameCodes, D; docs/hle-gaps/4.8.md 4.8.62). MVR's
+// 0x5043292c refuses a frame whose code is not one of its size's: 2 or 3 at 3 and 6, 8 or 10 at 8, 9 or 11 at 9, and the
+// high speed's 4 and 6 at 6 alone (D)
+const RECORD_CODE = 4, PART_SIZE = 17;
+// the settings EXP takes for it, as {kind, element 0}: the codec (2103), the picture mode's switch and value (1325, 1606), RAW
+// over HDMI while it is out (15275)
+const CODEC = 0x6C31, PICTURE_ON = 0x9361, PICTURE = 0x1D41, RAW_OUT = 0x3341, ASSIST = 0x1D51;
+const HIGH_SPEED = 8, SIZE_1080P = 6, H265 = 1;
+// S: {mode the movie mode, codec, picture the picture mode's value or null with it off, raw, size, recording, rate the
+// packet's rate}; C: the body's tables. The frame's {code, rate}, or null where the firmware's tables have none
+export function frame_code_of(C, { mode, codec = 0, picture = null, raw = false, size, recording = false, rate }) {
+  let row;
+  if (mode === HIGH_SPEED) {
+    if (size === SIZE_1080P) row = (codec === H265 ? C.high_hq : C.high)[recording ? 1 : 0];
+  } else row = (raw ? C.raw : codec === H265 || C.logs.includes(picture) ? C.hq : C.plain)[C.rows[size]];
+  return row ? { code: row[0], rate: row[1] || rate } : null;
+}
+// for the live view's white balance (livewb.mjs A-WBFRAME-1), which works without the recorder: the lower of the codes
+// 0x5043292c takes for each size, and whether the through is a movie's
+export const THROUGH = { codes: { 3: 2, 6: 2, 8: 8, 9: 9 } };
+export const throughMovie = (sim) => { const k = sim.read(MVR.kind, 1)[0]; return k === KIND_MOVIE || k === KIND_MOVIE9; };
 // (recordable)
-const SIZE_NO_END = 3, RATE_MAX = 60;
+const SIZE_NO_END = 3;
 // in the parameters: the recording byte at the begin, and the byte of a frame that is not recorded (0x5045d699)
 const PART_RECORDING = 11, PART_SKIP = 21, RECORDING = 3, FEED_MAX = 4;
 const RECORD = 1024, PART = 128, RECORD_COUNT = 10, RECORD_RATE = 24, RATE = 60, LIMIT = 5000000, FRAMES_MAX = 16;
@@ -160,6 +187,9 @@ export class MvRec {
     this.slots = this.imm32(MVR.taken, 0xA8) - 1; this.setup = this.imm32(MVR.setup, 0xDD);
     this.format = ruleOf(this.lab.image, 'frameFormat', () => frameFormat(this.lab.image));   // (null on E143)
     this.start = ruleOf(this.lab.image, 'movieStart', () => movieStart(this.lab.image));      // (null on E143)
+    this.codes = ruleOf(this.lab.image, 'frameCodes', () => frameCodes(this.lab.image));
+    this.codec_at = ruleOf(this.lab.image, 'frameCodec', () => frameCodec(this.lab.image));
+    if (!this.codes || this.codec_at === null) throw new FirmwareError('--mvr native: EXP\'s choice of a movie frame\'s code is not found');
     this.films = this.s.opts.mvr === 'avm';    // AVM's own tasks encode and write the file
     this.asked = new Map();                    // --mvr avm: MVR's requests to AVM, command -> how many
     this.inits = [];                           // and the lab times of its inits, the newest one
@@ -170,6 +200,8 @@ export class MvRec {
     this.declined = false;                     // the last command 16 was S-TAKEREQ's: MVR does not record that one
     this.log = [];                             // [lab ns, what], the last ones (PlaySession.trim)
     this.frames = 0; this.notes = 0; this.requests = 0; this.encoded = 0; this.thumbs = 0;
+    this.shrunk = 0;                           // the high speed clips' thumbnails not made (S-MVRTHUMB)
+    this.over = false;                         // the last recording's standby frame asked for (takes)
     this.movie_asked = 0;                      // the movie frames S-THRSRC asked movie_frame for
     cpu2.add_stops([
       [runtime(MVR.post), 'S-MVRIMG', (api) => this.post(api)],
@@ -196,6 +228,11 @@ export class MvRec {
         this.thumbs += 1; api.R[0] = 0;
         return this.c2.finish(api);
       }]),
+      [runtime(MVR.shrink), 'S-MVRTHUMB (high speed)', (api) => {
+        if (this.s.opts.mutant === 'no-clipthumb') return 'step';                    // (a test's control)
+        this.shrunk += 1; this.note('a high speed clip\'s thumbnail, not made'); api.R[0] = 0;
+        return this.c2.finish(api);
+      }],
       [runtime(MVR.avm), 'S-MVRAVM', (api) => {
         const w = [0, 4, 8, 12].map((k) => api.u32((api.R[4] >>> 0) + k) >>> 0);
         if (this.films) { this.request(w); return 'step'; }
@@ -207,7 +244,10 @@ export class MvRec {
       if (this.films) { this.request(w); this.lab.passthrough(r); return; }
       this.avm(w); h.finish(r, { d0: 0 });
     }, 'S-MVRAVM (CPU 0)');
-    if (this.films) this.lab.sim.m.devices.vdec.encoder = this.encoder = new Venc(this.lab.sim.m.devices.vdec);
+    if (this.films) {
+      const { vdec, imgpipe } = this.lab.sim.m.devices;
+      this.encoder = vdec.encoder ??= new Venc(vdec, imgpipe);      // (the movie editor's too: playmod.mjs MoviePlayer)
+    }
   }
   u16(a) { const b = this.lab.sim.read(a, 2); return b[0] | b[1] << 8; }
   imm8(at) {
@@ -249,7 +289,13 @@ export class MvRec {
   takes(q, command) {
     if (q !== this.queues.commands) return false;
     const own = this.takes_command(command);
-    if (command === 16) this.declined = !own;
+    if (command === 16) { this.declined = !own; this.over = false; }
+    // the through's next frame after a recording, the first without its recording byte: a begin numbers a recording's
+    // frames anew only where the frame before had none, and MVR_MAIN's state 18 (8) comes with the first one so
+    // numbered. It matters at E147's S&Q up to 60 a second, where MVR_MOVIE starts AVM at command 21 itself (D), so that
+    // the first frame begun has the byte: without this one each S&Q recording after another stayed in the state 7 (X;
+    // docs/hle-gaps/4.8.md 4.8.62)
+    if (own && command === 23 && !this.over) { this.over = true; if (this.s.opts.mutant !== 'no-standbyframe') this.picture(false); }
     return own;
   }
   takes_command(command) {
@@ -286,9 +332,11 @@ export class MvRec {
     const kind = this.kind = this.through_kind() ?? this.kind, movie = kind === KIND_MOVIE ? 1 : 0;
     const run = (fn, regs, frame) => this.lab.call(fn, regs, null, frame, LIMIT);
     this.later(`H-MVRFRAME: a frame of the kind ${kind}`, () => {
+      const form = movie ? this.form() : null;                                     // (calls of its own: not in a stop)
       for (let n = 1; ; n++) {
         const rec = new Uint8Array(RECORD);
-        rec[RECORD_COUNT] = 1; rec[RECORD_RATE] = RATE; rec[this.movie_at] = movie;
+        rec[RECORD_COUNT] = 1; rec[RECORD_RATE] = form?.rate ?? RATE; rec[this.movie_at] = movie;
+        if (form) rec[this.codec_at] = form.codec;
         const a0 = this.lab.alloc(rec, 4);
         // in an interrupt's context, as TAKE_MOV's callback runs: the begin sets MVR's flag, CPU 2's, by the call that
         // sends it to another CPU only from an interrupt, and logs an error for each frame from a task (X; docs 4.2.18)
@@ -297,7 +345,7 @@ export class MvRec {
         const skipped = this.lab.sim.read(a0 + this.skipped_at, 1)[0];
         this.frames += 1; this.note(`a frame of the kind ${kind} begun${skipped ? ', left out' : ''}`);
         if (posted && !skipped) {
-          if (movie) this.frame_code(a0);
+          if (movie) this.frame_code(a0, form);
           run(MVR.frame, { a0 }, [0, 4]); this.note('posted');
           if (this.films) this.expose(this.lab.sim.u32(a0));
           return;
@@ -318,45 +366,69 @@ export class MvRec {
   // +91 as it takes them for a frame without settings)
   movie_frame() {
     if (this.through_kind() !== KIND_MOVIE) return null;
-    const { mode, code, rec, fps } = this.s.camapp.movie_speed(), size = this.s.camapp.movie_size(mode);
-    const S = new Uint8Array(176);
+    const f = this.form(), S = new Uint8Array(176);
     this.movie_asked += 1;
-    this.recordable(size);
-    S[89] = 1; S[91] = 254; S[75] = S[76] = 6;
-    return {
-      code: this.size_code(size), rate: rec || (code === 23 ? 24 : code), frame_ns: 1e9 / fps, size,
-      settings: this.lab.alloc(S, 4),
-    };
+    this.recordable(f);
+    S[89] = 1; S[91] = 254; S[75] = S[76] = 6; S[92] = f.codec;
+    return { code: f.code, rate: f.rate, frame_ns: 1e9 / f.fps, size: f.size, settings: this.lab.alloc(S, 4) };
   }
-  // a recording that MVR does not end is refused at its first frame (X, the three bodies; docs/hle-gaps/4.2.md 4.2.23).
-  // At the size code 3 AVM is asked for no frame, and after TAKE's command 17 MVR_MAIN stays in its state 20 (10 on
-  // E146 and E147). Above 60 frames a second MVR_MOVIE, at the stop, starts the image library's pipeline block,
-  // which CPU 2 does not have in the lab: its first write there is a fault
-  recordable(size) {
+  // a movie frame of the settings as they are: its code and rate by EXP's table, what the code follows from, and the
+  // frames a second. In standby the high speed's frames come at 60 (the table's own rate)
+  form() {
+    const { mode, code, rec, fps } = this.s.camapp.movie_speed(), ca = this.s.camapp, size = ca.movie_size(mode);
+    const codec = ca.movie_setting(CODEC), picture = ca.movie_setting(PICTURE_ON) === 1 ? ca.movie_setting(PICTURE) : null;
+    const S = { mode, codec, picture, raw: ca.movie_setting(RAW_OUT) === 1, size, recording: this.main_state() > this.standby,
+      rate: rec || (code === 23 ? 24 : code) };
+    if (S.raw) throw new FirmwareError('--mvr native: a movie frame with RAW over HDMI: not modelled');
+    const got = frame_code_of(this.codes, S);
+    if (!got) {
+      throw new FirmwareError(`--mvr native: a movie frame of the size code ${size} in the movie mode ${mode}: no frame code for it`);
+    }
+    return { ...S, ...got, fps: got.rate === S.rate ? fps : got.rate * 1000 / 1001 };
+  }
+  // recordings refused at their first frame. At the size code 3 AVM is asked for no frame, and after TAKE's command 17
+  // MVR_MAIN stays in its state 20 (10 on E146 and E147; X, the three bodies; docs/hle-gaps/4.2.md 4.2.23). In H.265 the
+  // encoder's operations are of another group (venc.mjs)
+  recordable({ mode, size, codec }) {
     if (this.main_state() <= this.standby) return;
-    const { mode, rec } = this.s.camapp.movie_speed(), no = (what) => {
-      throw new FirmwareError(`S-MVRIMG: a recording ${what} (mode ${mode}): not modelled; it is without --mvr native`);
-    };
-    if (size === SIZE_NO_END) no(`at the size code ${size} does not end in MVR_MAIN`);
-    if (rec > RATE_MAX) no(`of ${rec} frames a second ends with a picture of the image library's on CPU 2`);
+    if (size === SIZE_NO_END) {
+      throw new FirmwareError(`S-MVRIMG: a recording at the size code ${size} does not end in MVR_MAIN (mode ${mode}): not `
+        + 'modelled; it is without --mvr native');
+    }
+    if (this.films && codec === H265) {
+      throw new FirmwareError('S-VENC: a recording in H.265 (the encoder\'s operation group 10): not modelled; H.264 is, and '
+        + '--mvr native without an encoder');
+    }
   }
-  size_code(size) {
-    const code = FRAME_CODES[size];
-    if (code !== undefined) return code;
-    throw new FirmwareError(`--mvr native: a movie frame of the size code ${size}: no frame code read for it`);
+  // What MVR would give DISPLAY's through request for the picture mode and the view assist (0x1d51) as they are set, by its
+  // own functions (called here: the stages that build the request are S-MVRIMG's, and H-REQ's has both words 0): kind the
+  // picture kind, and for the outputs of `mask` (bit 0 the panel, 1 the EVF, 2 HDMI), `word` being the outputs shown,
+  // lut_onoff (+21) and prm_pic_mode (+22). hdmi_raw: the byte +30 of the frame's settings, which leaves HDMI out
+  // (0x5045e6d7..0x5045e709, D; docs/hle-gaps/4.8.md 4.8.62). Not to be called in a stop
+  view_assist(mask, word = mask, hdmi_raw = 0) {
+    const ca = this.s.camapp, sim = this.lab.sim, call = (fn, regs) => this.lab.call(fn, regs, null, null, LIMIT).d0 & 0xFF;
+    const kind = call(MVR.picture, { d0: ca.movie_setting(PICTURE_ON), d1: ca.movie_setting(PICTURE) });
+    const frame = this.lab.alloc(new Uint8Array(128), 4), request = this.lab.alloc(new Uint8Array(224), 4);
+    call(MVR.assist, { d0: ca.movie_setting(ASSIST), d1: kind, a0: frame + 116 });
+    const converts = sim.read(frame + 116, 1)[0];
+    call(MVR.outputs, { d0: word, d1: hdmi_raw, a0: frame + 120, a1: converts });
+    // the display record's +120 and +124 are the two words
+    const outputs = sim.u32(frame + 120);
+    sim.write(frame + 120, new Uint8Array([converts, 0, 0, 0, outputs, 0, 0, 0]));
+    sim.write(request, new Uint8Array([mask]));
+    call(MVR.lut, { a0: frame, a1: request });
+    return { kind, lut_onoff: sim.read(request + 21, 1)[0], prm_pic_mode: call(MVR.picmode, { d0: kind }) };
   }
   // the front end's code of a movie frame at a0, and on E146 and E147 the format TAKE_MOV works out of it by the movie
-  // module's own function (the other words it takes are 0 in this record)
-  frame_code(a0) {
-    const size = this.lab.sim.read(this.setup + PART_SIZE, 1)[0], code = FRAME_CODES[size];
-    if (code === undefined) {
-      throw new FirmwareError(`H-MVRFRAME: a movie frame of the size code ${size}: no frame code read for it`);
-    }
-    this.recordable(size);
-    this.lab.sim.write(a0 + RECORD_CODE, new Uint8Array([code, 0, 0, 0]));
+  // module's own function (+8 the rate, +12 the codec; the other words it takes are 0 in this record)
+  frame_code(a0, form) {
+    const size = this.lab.sim.read(this.setup + PART_SIZE, 1)[0];
+    if (size !== form.size) throw new FirmwareError(`H-MVRFRAME: the begin gives a frame the size code ${size}, its setting is ${form.size}`);
+    this.recordable(form);
+    this.lab.sim.write(a0 + RECORD_CODE, new Uint8Array([form.code, 0, 0, 0]));
     if (!this.format) return;
     const ask = new Uint8Array(16);
-    ask[0] = code; ask[8] = RATE;
+    ask[0] = form.code; ask[8] = form.rate; ask[12] = form.codec;
     const got = this.lab.call(this.format.format, { a0: this.lab.alloc(ask, 4) }, null, null, LIMIT).d0 & 0xFF;
     this.lab.sim.write(a0 + this.format.at, new Uint8Array([got]));
   }
@@ -398,7 +470,11 @@ export class MvRec {
   request([, token, command]) {
     if (!this.s.camapp.play_native?.movie) throw new FirmwareError('--mvr avm: AVM\'s tasks do not run (H-MOVPSTART)');
     this.asked.set(command, (this.asked.get(command) ?? 0) + 1);
-    if (command === INIT) this.inits = [this.lab.lab_time()];
+    if (command === INIT) {
+      this.inits = [this.lab.lab_time()];
+      // (none of a recording's pictures is made: what the image pipeline left at their addresses is not theirs)
+      this.encoder.pipe?.pictures_made.clear();
+    }
     this.note(`AVM command 0x${command.toString(16)}, token ${token}, to AVM`);
   }
   // whether AVM has made the file of a recording that started at the lab time t0 (camapp.mjs movfile_run)
@@ -431,7 +507,7 @@ export class MvRec {
   }
   status() {
     return { main: this.main_state(), movie: this.movie_state(), kind: this.kind, frames: this.frames,
-      notes: this.notes, encoded: this.encoded, requests: this.requests, thumbs: this.thumbs,
+      notes: this.notes, encoded: this.encoded, requests: this.requests, thumbs: this.thumbs, shrunk: this.shrunk,
       ...(this.films && { asked: Object.fromEntries(this.asked), encoder: this.encoder.status() }) };
   }
 }

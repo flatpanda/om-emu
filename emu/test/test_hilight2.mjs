@@ -123,6 +123,11 @@ async function child() {
   ok(!wrong.length, `a blinking mode over 12 frames (kind 3: held shown), wrong at ${wrong.join(' ')}`);
   ok(fresh({ ...RUN, HILIGHT1: 0x110 }, A_ON).v.hilightBlink(0) === null && fresh(RUN, 0).v.hilightBlink(0) === null, 'nothing blinks in the steady modes, nor without the opt-in');
   if (kind === 2) drawn('a window over a part of the picture', { HILIGHT2: 192 << 8 | 63, AREA28: (0x28 + 2) << 16 | 12, AREA29: 0x110011, AREA30: 4 }, 192, 63, (x, y) => x >= 2 && x < 14 && y >= 3 && y < 7);
+  // the layer 1 is IMG2, which is not on here (its picture: test_recview.mjs --detail), and its bit alone is off
+  for (const [x, on] of [[0x111, 1], [1, 0]]) {
+    const b = fresh().compose(), c = fresh({ ...RUN, HILIGHT1: x }, A_ON).compose();
+    ok(b.status === 0 && c.status === 0 && same(c.words, b.words) && c.on === on, `HILIGHT1 ${h(x)} leaves IMG1 as it is: ${c.status} ${JSON.stringify(c.errs)}, counted ${c.on}`);
+  }
   // refused: without the opt-in, outside the writers' forms, never written
   const refused = (what, unit, assume, off) => {
     const c = fresh({ ...RUN, ...unit }, assume).compose();
@@ -131,7 +136,7 @@ async function child() {
   };
   refused('on without A-HILIGHT-3', {}, 0, HI.HILIGHT1);
   refused('on with the other opt-ins only', {}, 0x7F, HI.HILIGHT1);
-  for (const [n, x] of [['HILIGHT1', 0x111], ['HILIGHT1', 0x330], ['HILIGHT1', 0x130], ['HILIGHT1', 0x1110], ['HILIGHT2', 0x1FF00], ['HILIGHT2', 0xBF00], ['HILIGHT2', 0xFF40], ['HILIGHT2', null],
+  for (const [n, x] of [['HILIGHT1', 0x112], ['HILIGHT1', 0x330], ['HILIGHT1', 0x130], ['HILIGHT1', 0x1110], ['HILIGHT2', 0x1FF00], ['HILIGHT2', 0xBF00], ['HILIGHT2', 0xFF40], ['HILIGHT2', null],
     ['HILIGHT3', 0x01D33289], ['HILIGHT4', 0x016BFF1D], ['HILIGHT4', null],
     ...(kind === 2 ? [['AREA28', 0x1E0000], ['AREA28', 0x1E02D1], ['AREA28', 0x1D02D0], ['AREA29', 0x80009], ['AREA30', 0x1E1], ['AREA30', 0], ['AREA30', null], ['BC3', 0], ['BC3', 0x11F], ['BC3', null]] : [])]) {
     const area = ['AREA28', 'AREA29', 'AREA30'].includes(n) && x !== null;

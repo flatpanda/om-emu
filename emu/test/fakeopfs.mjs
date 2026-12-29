@@ -13,6 +13,14 @@ class NotEmpty extends Error { get name() { return 'InvalidModificationError'; }
 
 class Refused extends Error { get name() { return 'SecurityError'; } }
 
+// A Blob or File whose bytes, and whose slices' bytes, FileReaderSync below reads (node has the first two alone; web/
+// learning.mjs reads with it)
+export function syncBlob(blob, bytes) {
+  const slice = blob.slice;
+  return Object.assign(blob, { bytes, slice: (a = 0, b = bytes.length, type) => syncBlob(slice.call(blob, a, b, type), bytes.subarray(a, b)) });
+}
+globalThis.FileReaderSync ??= class { readAsArrayBuffer(b) { if (b.gone) throw Object.assign(new Error('gone'), { name: 'NotFoundError' }); return b.bytes.slice().buffer; } };
+
 export class FakeFile {
   constructor(bytes = new Uint8Array(0)) { this.bytes = bytes; }
   async createSyncAccessHandle() {
@@ -23,7 +31,7 @@ export class FakeFile {
       flush() {}, close() {},
     };
   }
-  async getFile() { return new Blob([this.bytes]); }
+  async getFile() { return syncBlob(new Blob([this.bytes]), this.bytes); }
 }
 
 export class FakeDir {

@@ -250,7 +250,7 @@ ImageDescription `0x010e` 32 bytes at `+0x5a8`, Make at `+0x5c8`, Model at `+0x5
 `FACTS.E147.rec_file.exif.tags`' offsets, an independent check. In the lab at `f2b326b` the site never ran (X, stock
 and v0.29, S1 then S2): the set-up's UserComment loop `0x50434fd7` (theirs `0x60455ff7`) ran once, the per-shot fill
 did not, as S-EXIFPRM stood in for TAKE's EXIF set. Since H-RECPRECON the EXIF set runs natively at S2
-(`docs/hle-gaps/4.3.md` 4.3.11), the fill site with it: under v0.29 the S2 picture on the card has ImageDescription
+(`docs/hle-gaps/4.3a.md` 4.3.11), the fill site with it: under v0.29 the S2 picture on the card has ImageDescription
 `FILM 1 Portra 400` and a UserComment that starts `Caduceus FILM 1 Portra 400` (X, `refs/exif.mjs` on the file
 `bin/session.mjs` took off the card, section 4.2), and a `trace:` of the site records one arrival per S2 press, stock
 and v0.29 (X, second round). Of the exposure fields beside them, ExposureTime is the session's exposure plan since
@@ -270,7 +270,7 @@ and v0.29 (X, second round). Of the exposure fields beside them, ExposureTime is
   setting 897 natively to the families above, and a power cycle keeps the position (X, `emu/test/test_cdial.mjs`).
   Whether that path goes through this routine is not read (?).
 - **Settings getters (X, port pairs).** Their capture-safe getter `0x50042360` (theirs `0x60063380`) is om-emu's
-  "settings read" of REC_IMAGE (`docs/hle-gaps/4.3.md` 4.3.5's table; E143's camera-state read `0x500417da`,
+  "settings read" of REC_IMAGE (`docs/hle-gaps/4.3a.md` 4.3.5's table; E143's camera-state read `0x500417da`,
   `FACTS.E147.rec_image.settings`); their setting getter `0x503cf0f1` (theirs `0x603f0111`) is E143's `0x503c49ab`
   (`docs/om1-settings-spec.md`). They report that calling the other getter (theirs `0x603f039d`) during a capture
   rebooted the camera (v0.24).
@@ -401,7 +401,7 @@ Each option, its stand-in and its status are in `emu/README.md`; where the lab d
   function run to its return through the lab's own call path, its hooks answering as for the lab's own calls, every
   register returned. In the loaded-ranges mode a call into code the boot does not load or is not shown to load is
   refused before it runs. Replaces their stubs (4.3; for calls into the middle of a function, below).
-- **The per-shot EXIF fill** (2.6), run with the EXIF set natively at S2 (H-RECPRECON, `docs/hle-gaps/4.3.md` 4.3.11):
+- **The per-shot EXIF fill** (2.6), run with the EXIF set natively at S2 (H-RECPRECON, `docs/hle-gaps/4.3a.md` 4.3.11):
   their photo code runs, and its fields are read back from the card's JPEG.
 - **A scripted session tool**: `bin/session.mjs` and its module `host/session.mjs` (`openSession`), the supported
   scripting API. A headless play session runs from tokens: keys, dials, switches, waits, `power:off` and `restart`, shots,
@@ -430,7 +430,7 @@ The second round (base `ae63e25`) adds:
 - **The regression run of every release** (`emu/test/test_caduceus.mjs`, its pins in
   `emu/test/fixtures/caduceus-releases.json`; 4.2).
 - **A film's values below the pixels** (`emu/test/test_looks.mjs`; 4.6).
-- **The still path's coverage below S2, pinned per body** (`emu/test/test_storage.mjs` STILL_PATH, `docs/hle-gaps/4.3.md`
+- **The still path's coverage below S2, pinned per body** (`emu/test/test_storage.mjs` STILL_PATH, `docs/hle-gaps/4.3a.md`
   4.3.12; 4.4).
 - **E147 in stills mode** (`src/fw/models.mjs` switch_idle, `docs/hle-gaps/4.1.md` 4.1.13). The lab started the OM-3's
   still / movie switch (UI_IN's position switch `0x1909`) at a movie position, so every E147 session ran the camera
@@ -468,14 +468,14 @@ The third round (base `a68dca3`, 2026-11-14) adds:
 - **The boot-stage bits** (`emu/FIDELITY-NOTES.md` 7.19): bits 0 to 6 by S-BOOTSTAGE, the sections whose static
   constructors the lab runs or which have none (2.2), bits 7 to 9 by the firmware's own steps with CPU 1 native, so that
   their v0.26.2 / v0.27 worker runs (4.2).
-- **The camera's pipeline constructor for a still** (`docs/hle-gaps/4.3.md` 4.3.12): S-RECREQ's packet carries the
+- **The camera's pipeline constructor for a still** (`docs/hle-gaps/4.3a.md` 4.3.12): S-RECREQ's packet carries the
   requester's still Command 16 and S-EXIFPRM writes the picture mode as TAKE's fill does, so on E147 at COLOR, MONO and
   ART the image library's create takes the constructor `0x504966f7` and the second step's stub `0x50496710`, after
   CreateParam's extension allocates its two buffers through MM natively. The 2026-11-13 hang at that allocation was
   the lab's: with Command 0 the buffer's size was 0, and MM's retry loop never ends for that request. On v0.29 at
   COLOR their `.hook_su` runs once per S2 and calls the stock set-up `0x504987bb` once, and the picture carries the
   film's ImageDescription (X, `emu/test/test_stillsetup.mjs --caduceus`). What their set-up code builds is not checked.
-- **TAKE's exposure in the shot's record** (S-EXIFPRM, `docs/hle-gaps/4.3.md` 4.3.13): StlRdy1's exposure-record fill run
+- **TAKE's exposure in the shot's record** (S-EXIFPRM, `docs/hle-gaps/4.3a.md` 4.3.13): StlRdy1's exposure-record fill run
   natively on the settings the exposure plan publishes, TAKE_EXPOSE's shutter range and takepic's copy into the block,
   so the picture's ExposureTime is the session's plan (4.2's: 1/200 s, X). On E146 and E147 the plan then existed only
   once S1 had left the start screen; since the fourth round it exists from the start (below).
@@ -498,13 +498,13 @@ The fourth round (base `b36e3e5`, 2026-11-14) adds:
   and lab time run on through those sleeps, `eye`, `lv` and `switch:eye=V` switch both ways and a `shot:` right after
   the open has a frame (X, `emu/test/test_dispswitch.mjs`); a shot straight after the start has the exposure plan
   (1/200 s).
-- **The picture's shot in TAKE's table** (H-SHOTALLOC, `docs/hle-gaps/4.3.md` 4.3.13): api_rec's allocation and free run
-  natively around each picture, as the application's take buffer does; the EXIF parameters are that shot's record,
+- **The picture's shot in TAKE's table** (H-SHOTALLOC, `docs/hle-gaps/4.3a.md` 4.3.13): api_rec's allocation and free
+  run natively around each picture, as the application's take buffer does; the EXIF parameters are that shot's record,
   and ImageParam's sources find its buffers, which hold no sensor image.
-- **The stock stage builders** (`emu/test/test_stages.mjs`, A-STAGEJOB, `docs/hle-gaps/4.3.md` 4.3.12): the stages their
-  hooks sit in (the COLOR stage and its HSL builder, the LUT builder, the tone step, the gamma stage, the YC packing,
-  the grain builder, the register writer) called standalone on stock E147 (and E122, E143) with outputs and read sets
-  pinned. Without `OM_CADUCEUS`, this is the stock side a hook's output is compared with (4.6).
+- **The stock stage builders** (`emu/test/test_stages.mjs`, A-STAGEJOB, `docs/hle-gaps/4.3a.md` 4.3.12): the stages
+  their hooks sit in (the COLOR stage and its HSL builder, the LUT builder, the tone step, the gamma stage, the YC
+  packing, the grain builder, the register writer) called standalone on stock E147 (and E122, E143) with outputs and read
+  sets pinned. Without `OM_CADUCEUS`, this is the stock side a hook's output is compared with (4.6).
 - **Their Grain route and halation pass by calls**, and their still set-up code traced at S2
   (`emu/test/test_lookcode.mjs`, `emu/test/test_stillsetup.mjs --caduceus`; 4.6).
 
@@ -663,7 +663,7 @@ Their main driver (`tools/emulator/session_ed1.mjs`, D) against `bin/session.mjs
   `.hook_su` runs, X at COLOR),
   ImageParam's body and the release, on a shot TAKE's own table holds (H-SHOTALLOC); the parameter set, the run, its
   stages and kinds do not run (S-JPEGENC), nor do TAKE's shot-record fill and takepic, of which S-EXIFPRM stands in for
-  the exposure copy (`docs/hle-gaps/4.3.md` 4.3.12, 4.3.13; X, pinned per body in `emu/test/test_storage.mjs`). The stages
+  the exposure copy (`docs/hle-gaps/4.3a.md` 4.3.12, 4.3.13; X, pinned per body in `emu/test/test_storage.mjs`). The stages
   their hooks sit in are reached only by calls, on a job the test writes (4.6).
 - **A film with Grain at S2**: their work-list hook asks the stock texture builder, whose build S-PIPETEX stands in for
   since 2026-12-13 (`docs/hle-gaps/4.3.md` 4.3.49): with the whole NAND from the `.BIN` S2 writes the film's picture
@@ -682,7 +682,7 @@ Their main driver (`tools/emulator/session_ed1.mjs`, D) against `bin/session.mjs
   reported as not applied.
 - **The EXIF FNumber and ISO**: `0/10` and 25 are not filled in the lab. Their sources are read: FNumber from TAKE's
   lens fill and the lens step, ISO from setting 50522 handed back by the strobe sequence; both need TAKE's fills run
-  natively in order and the strobe sequence's init (`docs/hle-gaps/4.3.md` 4.3.13). ExposureTime is the session's exposure
+  natively in order and the strobe sequence's init (`docs/hle-gaps/4.3a.md` 4.3.13). ExposureTime is the session's exposure
   plan (X, 4.2).
 - **Picture runs across a row end in formats other than 0x0B**, and a run past a picture's last row: the OSD engine
   refuses them (`BMP_TOKEN`, in the step's `osd_errors`, which fails the step); A-BMPWRAP covers format 0x0B only, the
@@ -779,7 +779,7 @@ reads with the film's values. It does not show what the development does with th
 
 **The hooks on their outputs (X, 2026-11-14).** `emu/test/test_lookhooks.mjs` (with `OM_CADUCEUS`; about 30 s)
 checks hue and lightness (`hl_pp`), Blacks and Whites (`tone`) and split toning with Tone Balance (`st_run`) on what
-they write, without pixels. The job layout is read from the stages (`docs/hle-gaps/4.3.md` 4.3.12, D) and agrees with
+they write, without pixels. The job layout is read from the stages (`docs/hle-gaps/4.3a.md` 4.3.12, D) and agrees with
 their notes: C+4 the request R, C+12 the output O, C+48 the gamma stage's key, C+60 the LUT builder's flags. The test
 writes a minimal still job into a call's scratch: R's key 11 (COLOR), R+14 `0x1000`, an image size at R+1660 (their
 stage test's; the gamma stage divides by it) and C+60 = `0x4134063e`, the LUT builder's test mask (their `tonecall`'s;
@@ -814,7 +814,7 @@ where the film has values.
 
 **The stock side (X, 2026-11-14).** `emu/test/test_stages.mjs` (no `OM_CADUCEUS`; `bin/test.mjs` runs it on E122,
 E143 and E147) calls the same stages on stock E147 standalone, each builder on a job of its own, and pins their
-outputs and every job byte each reads (`docs/hle-gaps/4.3.md` 4.3.12). The hook test's job is the same kind of
+outputs and every job byte each reads (`docs/hle-gaps/4.3a.md` 4.3.12). The hook test's job is the same kind of
 assumption, named there A-STAGEJOB (`emu/FIDELITY-NOTES.md` 8.2): the values are the stages' answers to that job, and
 a camera's job may hold other bytes where both leave 0 (on E147, 37 of the 117 bytes the stage list reads while they
 are 0 change an output when set, X).
@@ -850,12 +850,12 @@ calls (at `0x5049883a`, `0x5049889c` and `0x50498916`), where the block made at 
 byte (D), as their `xb_tex` makes it. Let go, nothing is cached, so the builder builds (`0x504ae099`, the place their
 notes leave open): a kind-3 request with stage `0xf002` to the pipeline unit. On 2026-11-14 this stopped the session at
 the page that takes the stages' output block (`om1.imgpipe UNKNOWN write 0x9c201014`, at `0x50482e5c`;
-`docs/hle-gaps/4.3.md` 4.3.12); since 4.3.49 the build succeeds and S2 writes the film's picture where the session reads
-the whole NAND from the `.BIN` (X, Med).
+`docs/hle-gaps/4.3a.md` 4.3.12); since 4.3.49 the build succeeds and S2 writes the film's picture where the session
+reads the whole NAND from the `.BIN` (X, Med).
 
 *The route at its sites, by calls* (`emu/test/test_lookcode.mjs`, with `OM_CADUCEUS`; 68 checks on v0.29 and v0.29.1,
-about 30 s). The job is written into each call's scratch from the stock code's reads (`docs/hle-gaps/4.3.md` 4.3.12, D):
-the still's context S with its parameters' key 11 and flags `0x1000` (as the lab's COLOR still has them, X), the job
+about 30 s). The job is written into each call's scratch from the stock code's reads (`docs/hle-gaps/4.3a.md` 4.3.12,
+D): the still's context S with its parameters' key 11 and flags `0x1000` (as the lab's COLOR still has them, X), the job
 with key 11, the request R (key 11, output `0x1000`, kind 0, no effect) with its context C and register image,
 and, where a film asked for one, a texture object of the test's (19 patterned words) at job+8324. Everything else in
 the job is 0: these are the hooks on that job, not the camera's values. Five calls a film, on the blank camera and
@@ -888,7 +888,7 @@ and set-up. What it does not show: the texture itself, the request the camera bu
 their state bytes in the code block (the texture flag, the request and the context they remember) as the last call
 set them, pointing into a scratch that is given back, so no shot is taken in that session. The stock grain (key 12's
 requests with stage `0x0901` or `0x0902`: the level byte +1751, the gain tables behind combiners 31 and 32, the seed
-at +188) is read in `docs/hle-gaps/4.3.md` 4.3.12 and not run here.
+at +188) is read in `docs/hle-gaps/4.3a.md` 4.3.12 and not run here.
 
 *Halation on pixels.* `hl_run` (`0x50f6d3fc` in v0.29 and v0.29.1, found at run time as the one call with its frame
 in their code block) is called on YCbYCr 4:2:2 frames the test draws into the call's scratch, with a buffer record
@@ -937,14 +937,14 @@ segment are run; the mapper is not.
 1. **TAKE's shot** (S-RELSEQ, S-EXPOSE, S-TAKEFRAME): no take request and no RAW frame. Since 2026-11-14 the shot
    exists in TAKE's own table with its record and buffers (H-SHOTALLOC: api_rec's allocation and free natively, as the
    application's take buffer; X on E143, E146 and E147), ImageParam's four sources find its buffers, and TAKE's
-   exposure record reaches the shot's record (S-EXIFPRM runs its fill natively; `docs/hle-gaps/4.3.md` 4.3.13). The
+   exposure record reaches the shot's record (S-EXIFPRM runs its fill natively; `docs/hle-gaps/4.3a.md` 4.3.13). The
    buffers hold no sensor image. Next (4.3.13's revised plan, I for the sizes): TAKE's own fills natively on that shot
    and TAKE's context, in the still states' order (days: FNumber, the lens fields, the WB mode and key), the strobe
    sequence's init (Sv, so ISO), then a declared S-RAWFRAME for the Bayer and thumbnail buffers, as the lab has no
    sensor readout; TAKE_EXPOSE's still request and TAKE's still states with their neighbours stood in, 1-2 weeks.
 2. **The white balance gains** (S-RECREQ in place of REC_PREPRO's step; REC_RAWNR's on E147): the shot record's four
    gains stay 0 and the library's parameter set divides by them (X, an E143 probe on H-SHOTALLOC's shot: fault 6 at
-   `0x505099e0`); on the camera a computation over TAKE's shot fields gives them (`docs/hle-gaps/4.3.md` 4.3.4, D on E143).
+   `0x505099e0`); on the camera a computation over TAKE's shot fields gives them (`docs/hle-gaps/4.3a.md` 4.3.4, D on E143).
    Each of its inputs is now read to its writer (4.3.13, D on E143): six settings TAKE's fills read, two that exist
    (the preset gains, the thumbnail's handle), the key and the frame count from the still states' own code, two from
    the strobe sequence's answer, eight fields no fill of TAKE's writes (their writers ?), and the thumbnail's pixels,
@@ -953,7 +953,7 @@ segment are run; the mapper is not.
    own WB reads (`0x50442192`, `0x504666a3`) belong to this step is not read (?).
 3. **The image library's parameter set, the run and Jpeg_Result** (S-JPEGENC's three steps, on E147 as on E143 since
    2026-11-11, `emu/src/lab/rec.mjs`, D): the stage table, the work pool (a probe's allocator walk did not end on E143,
-   `docs/hle-gaps/4.3.md` 4.3.4, X) and the development stages whose builders their hooks patch (I; the work-list hook is
+   `docs/hle-gaps/4.3a.md` 4.3.4, X) and the development stages whose builders their hooks patch (I; the work-list hook is
    reached from rec_jpeg_make_image through `0x5049272b` in a static call scan, D, and did not run, X). Size: the
    library is about 275k instructions, 162k of them straight-line parameter packing (`docs/hle-gaps/4.3.md` 4.3, D); the
    set and the run's set-up natively up to the pipeline unit's request: weeks after 1 and 2 (I). With 1 to 3 every data
@@ -972,7 +972,7 @@ segment are run; the mapper is not.
    stock builder for, is built on this unit too (a kind-3 request): a film with Grain stops the lab's S2 at that
    page's first write (X, above). (Corrected 2026-11-14: this said the unit's registers and interrupts were not
    read.)
-5. **The JPEG codec at `0x99901000`**: driver and registers read (`docs/hle-gaps/4.3.md` 4.3.9, D on E143), fed by the
+5. **The JPEG codec at `0x99901000`**: driver and registers read (`docs/hle-gaps/4.3a.md` 4.3.9, D on E143), fed by the
    unit, no buffer address of its own. Size: days after 4 (I).
 6. **S-IMGPRO's other request kinds**: only kind 14's fills are computed; Jpeg_Result's kind 13 copy is not. Size: days
    (I).
@@ -1040,7 +1040,8 @@ front dial (section 3's table).
 - What the bus window's second register `0x9810004c` is, which E147's window mapper reads after its flush (4.6,
   `docs/om1-vsc-spec.md`); it stands between a call and a move of the window.
 - Who sets the stages `0x0901` and `0x0902` and the level byte +1751 on a key-12 request (the stock grain's combiners 31
-  and 32, `docs/hle-gaps/4.3.md` 4.3.12), and what the texture's build `0x504ae099` writes on the pipeline unit's pages.
+  and 32, `docs/hle-gaps/4.3a.md` 4.3.12), and what the texture's build `0x504ae099` writes on the pipeline unit's
+  pages.
 - Why the firmware's `fopen` found `DEBUG.TXT` but not `DEBUG.ON` in the lab (their notebook; not tried on a camera).
 - Whether E143's SD updater accepts a modified main block as E147's does.
 
@@ -1056,7 +1057,7 @@ texture's build stops at the pipeline unit), 2 (the shot's buffers as TAKE's, H-
 the lab's, fixed; E143's own failure right after S2's rec view stays open, `docs/ROADMAP.md` "Debug API follow-ups" 7)
 and 6 (halation by a call, on a buffer in main DRAM) in the fourth (4.1, 4.6). What they left is below.
 
-1. **TAKE's fills natively on the allocated shot** (`docs/hle-gaps/4.3.md` 4.3.13's 1b and 1c): the mode bytes, StlRdy1's
+1. **TAKE's fills natively on the allocated shot** (`docs/hle-gaps/4.3a.md` 4.3.13's 1b and 1c): the mode bytes, StlRdy1's
    exposure request, the shot-record fill (with E147's settings 63153 at COLOR and 63281 at MONO), the key, takepic,
    the lens fill and the third fill, in the still states' order on TAKE's own context, in place of S-EXIFPRM's copies;
    then the strobe sequence's init. Size: days each (I; read on E143, E146's and E147's Rdy builder and lens fill not
@@ -1084,7 +1085,7 @@ and 6 (halation by a call, on a buffer in main DRAM) in the fourth (4.1, 4.6). W
    boot loop.
 8. **The still capture through development** to a recording image processor, compared with their camera logs. Size:
    months. Payoff: the largest: their looks on the camera's job, grain and halation, and every capture-path crash in
-   section 3. It splits (4.6, `docs/hle-gaps/4.3.md` 4.3.13's revised plan): TAKE's fills (1 above), S-RAWFRAME,
+   section 3. It splits (4.6, `docs/hle-gaps/4.3a.md` 4.3.13's revised plan): TAKE's fills (1 above), S-RAWFRAME,
    TAKE_EXPOSE's still request and TAKE's still states (1-2 weeks), the white balance gains (days after them) and the
    image library's parameter set and run natively up to the pipeline unit's request (weeks), which runs every data hook
    on the camera's job; then a model of the pipeline unit, which the firmware gives no evidence for and which would be a
@@ -1180,8 +1181,8 @@ every pin above takes the S2 picture off the card with their photo code in it.
 | **Setting ids by role** (their debug log dl9, found by walking the Super Control Panel, whose cursor setting 261 `MODE_SUPER_CONTROL_PANEL_CURSOR` takes the item's id): 24 mode, 1699 shutter and 1697 aperture as set (APEX x 256), 6 ISO (0 Auto, else Sv x 256), 2 exposure compensation, 85 AF target, 289 AF mode, 1712 subject detection, 16 / 17 flash and its compensation, 1 metering, 269 aspect, 157 stabiliser, 861 still quality, 2236 movie quality, 3265 drive; 1880..1883 Save Settings of C1..C4 (`MODE_AUTO_SET_MYSET1..4`), where their 1884 for C5 is `MODE_LOCK_SHOULDER_BUTTON` and C5's is 2176 `MODE_AUTO_SET_MYSET5` (E147's table, X); 570 and 1276 Button Function settings of a button the OM-3 lacks (`MODE_CUSTOM_SW_5`, `MODE_MOVIE_CUSTOM_SW_5`); 4000 / 4001 the exposure the AE worked out (their reading; past the table's `MODE_*` range, and 4000 reads `0x800` as 1699 does on a blank lab camera) | NOTES "Debug log dl9"; `research/BUTTONS.md` | `docs/om1-settings-spec.md` | X (the names given); theirs (the roles) |
 | **The GUI state word** `0x62ce5864` (u16, child << 8 \| parent; parents 1 COMMON, 2 REC, 3 / 11 menus, 4 MENU_LV with child 0x18 Picture Mode, 5..7 playback, 12 edit), whose address the firmware loads at `0x510dbf61` (`0x610fcf81`) and keeps in `0x603713a4`, our `menu.caller` fact | NOTES "Debug log dl9" | `src/fw/ports.mjs` E147 `menu` | X (the load is the block's only reference to the word, a scan); theirs (the codes) |
 | **The key path for a key with no record** (Delete, keycode 14, `API_DEL_KEY`, events `0x01000026..29`): the event-to-keycode table `0x512d20e0`; the 28-record key table `0x512d0ec8`, whose only references are the imm32 at `0x510620b4`, `0x5106212f` and `0x510621a6`; the dispatcher `0x51062002` (E143's `0x5104bc84`, already ported); the state machine's walk `0x51098fbb` and lookup `0x5109dcc0` (the current state's block, its parent's, then the global block `0x51318060`); the states 0x5100 stills live view, 0x5300 movie live view, 0x57xx playback, 0x5900..0x593e bracketing, 0x5a02 AF-ON held | NOTES "Delete button remap (#37)", steps 1 to 3 | section 7's follow-up 3 (E147's ISO and Fn-type keys) | X (the three references, a scan); theirs (the rest) |
-| **The colour-matrix stage.** The stage list `0x504f8694` calls `0x504f3782` (frame 84) at `0x504f86d6`, before its call of the RGB gamma stage at `0x504f86dd`; a second caller is at `0x504f96db`, and the function's row scaling is its call of `0x504f34cf` at `0x504f383a` (their Color Mix hook). Theirs: `0x504f3270` multiplies two 3 x 3 matrices (A x B, A acting after B); a COLOR request takes the default branch with R+1587 and R+1923 zero; R+1587 1 or 2 multiplies the table at run-time `0x606ad348`; the camera's live view and movie jobs go through the same caller (their camera result) | NOTES "Colour mix per film: engine and probe m1", "Colour mix: the Mix row" | `docs/hle-gaps/4.3.md` 4.3.12 "E147's stage list and its job", which names the second call and not the first | D (the calls); theirs (the matrices) |
-| **A shot's developments by job type.** `0x50534b38` (`0x60555b58`) maps the request's capture kind (u16 at +186): `0x2001` and `0x2006` give type `0x110` or `0x120` unless `0x50538ca2` answers 1 (then `0x1000`), `0x1008` and `0x1006` give 0, any other kind `0x1000`, the saved photo (D). Whether `0x10` or `0x20` comes from the request's u16 at +198 (2 gives `0x20`), not from the kind as their note has it (D). Theirs, through Caduceus for the E-P7: the camera clears an Art Filter job's multi-pass flags `0x40` and `0x80` for types `0x1xx` and `0x4x`, the shot's small extra developments (the review picture and the embedded preview among them), and their #65 freeze came from those developments carrying the Soft Focus flag. The lab makes one development a shot (S-JPEGENC) | NOTES "Reboot when resetting many films ...", DEVELOPER_NOTES "v0.30.2 release" | `docs/hle-gaps/4.3.md` 4.3.12, 4.3.13; 4.6 here | D (the mapper); theirs (which development each type is) |
+| **The colour-matrix stage.** The stage list `0x504f8694` calls `0x504f3782` (frame 84) at `0x504f86d6`, before its call of the RGB gamma stage at `0x504f86dd`; a second caller is at `0x504f96db`, and the function's row scaling is its call of `0x504f34cf` at `0x504f383a` (their Color Mix hook). Theirs: `0x504f3270` multiplies two 3 x 3 matrices (A x B, A acting after B); a COLOR request takes the default branch with R+1587 and R+1923 zero; R+1587 1 or 2 multiplies the table at run-time `0x606ad348`; the camera's live view and movie jobs go through the same caller (their camera result) | NOTES "Colour mix per film: engine and probe m1", "Colour mix: the Mix row" | `docs/hle-gaps/4.3a.md` 4.3.12 "E147's stage list and its job", which names the second call and not the first | D (the calls); theirs (the matrices) |
+| **A shot's developments by job type.** `0x50534b38` (`0x60555b58`) maps the request's capture kind (u16 at +186): `0x2001` and `0x2006` give type `0x110` or `0x120` unless `0x50538ca2` answers 1 (then `0x1000`), `0x1008` and `0x1006` give 0, any other kind `0x1000`, the saved photo (D). Whether `0x10` or `0x20` comes from the request's u16 at +198 (2 gives `0x20`), not from the kind as their note has it (D). Theirs, through Caduceus for the E-P7: the camera clears an Art Filter job's multi-pass flags `0x40` and `0x80` for types `0x1xx` and `0x4x`, the shot's small extra developments (the review picture and the embedded preview among them), and their #65 freeze came from those developments carrying the Soft Focus flag. The lab makes one development a shot (S-JPEGENC) | NOTES "Reboot when resetting many films ...", DEVELOPER_NOTES "v0.30.2 release" | `docs/hle-gaps/4.3a.md` 4.3.12, 4.3.13; 4.6 here | D (the mapper); theirs (which development each type is) |
 | **The settings manager's path** (theirs): the manager `0x50b9426f` (`0x60bb528f`), its writer tail `0x50ac91be`, the change notifier `0x500424f9`, which only a real change reaches, and the picture-mode message `0x503f9ff9` with 111, sent for ids 111, 897..901 and 988 whatever the value. The facade's vtable entries 18, 19 and 20 are a custom mode's Assign, Reset and Recall (their trace): the words at `0x50e3649c`, `0x50e364a0` and `0x50e364a4` hold `0x50b6662c`, `0x50b65a8f` and `0x50b661d3` | NOTES "RGB curves: live view refresh", "Custom modes ... k2", "k6", "Per-mode settings p1" | `docs/om1-settings-spec.md` | X (the words); theirs (the roles) |
 | **Interrupts masked, counted.** The firmware's lock `0x50054f53` with d0 = 0 sets the PSW's interrupt mask to 0 (4.6). Counting the instructions run between lock and unlock found a save running 212,851 instructions masked, their likeliest cause of one camera freeze; packing before the lock cut it to 10,062, and the camera test then passed | NOTES "Per-film R / G / B tone curves", tests 3 and 2b | 4.4 here ("Timing, the watchdog and the cache") | theirs (I for the cause) |
 | **Pictures where the OSD engine reads them** (their report): a picture descriptor of theirs pointing into a code tail (`0x60f9....`, cached) blanked the rest of the camera's menu, while every picture the camera has shown points into the heap (`0xa2......`); the lab drew both | NOTES "Issue #64 ... Pictures live in the heap" | 4.4 here ("Timing, the watchdog and the cache") | theirs; I (a cache or bus path the lab does not model) |
@@ -1225,7 +1226,7 @@ Contradictions with om-emu's docs: one. Section 2.7 called the Creative Dial fam
    camera; a stock baseline first, since the lab cannot say how long is too long. (Done 2026-12-24: `--mask-report` of
    `bin/session.mjs`, emu/README.md "Interrupts masked". The stock baseline is 181,547 instructions on E143 and 185,856
    on E147 at the bring-up, and below 3,000 in a step after it, X.)
-4. **The shot's extra developments** (job types `0x110` / `0x120`) in `docs/hle-gaps/4.3.md` 4.3.12's map of the still
+4. **The shot's extra developments** (job types `0x110` / `0x120`) in `docs/hle-gaps/4.3a.md` 4.3.12's map of the still
    path: where E147 requests them and which is the review picture and which the embedded preview (D). Size: days (I).
    Payoff: their #65 class (an effect reaching the small developments) visible once the image library runs (4.6,
    list 3).

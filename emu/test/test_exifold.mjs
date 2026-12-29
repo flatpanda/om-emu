@@ -16,6 +16,9 @@
 //                  taken away has none of them; and a record made for a bulb shot keeps its measured time
 //   foldSession    (the process's model) one picture and foldFile; test_storage.mjs calls foldFile in its own session
 //                  of the other bodies, so that only E139 and E140 need one here
+//   foldFlash      (in foldSession and foldPoints) the strobe sequence's own fill for a shot without a flash
+//                  (src/fw/facts-strobefill.mjs, docs/hle-gaps/4.7.md 4.7.74): Flash and the maker notes' flash mode by
+//                  every value of the flash mode's setting; the control: without the fill 0
 //   foldPoints     (one of the 16) on E118, E120 and E122 a picture after the focus point was moved: the record holds the
 //                  selected point's place; then on each body pictures at the three metering modes, and every value of
 //                  every setting the session can set, the fills run at each: none logs, and the exposure program and the
@@ -30,6 +33,7 @@ import { openVolume } from '../refs/volume.mjs';
 import { imageBase } from '../src/fw/facts-scan.mjs';
 import { takeFillsOld, lensWidest, preconInit, pointsInit } from '../src/fw/facts-takeold.mjs';
 import { takeFillsMid } from '../src/fw/facts-takemid.mjs';
+import { strobeExif } from '../src/fw/facts-strobefill.mjs';
 import { fact } from '../src/fw/model.mjs';
 import { div0Sites } from '../src/core/cpufaults.mjs';
 import { exifLists, entriesOf, compare, NAMES } from './test_exiftie.mjs';
@@ -134,6 +138,9 @@ export async function foldUnits({ list = false } = {}) {
     ok(J(got) === J(LISTS[m]), `${m}: the serializer's lists ${J(got)}, pinned ${J(LISTS[m])}`);
     const rule = (b) => takeFillsOld(b, { base, copy });
     const mid = (b) => takeFillsMid(b, { base, copy }), with_ = (edit) => { const b = img.slice(); edit(b); return b; }, o = (a) => a - BASE;
+    const asked = (FILLS[m] ?? FILLS_MID[m]).strobe, E = strobeExif(img, asked);
+    ok(J([E.fn, E.at, E.record, E.mode]) === J(STROBE[m]), `${m}: the strobe sequence's fill without a flash ${J(E, (k, v) => (typeof v === 'number' ? h8(v) : v))}`);
+    ok(/: 0 fills|blocks of the flash's mode/.test(thrown(() => strobeExif(with_((b) => { b[o(E.fn)] = 0; }), asked))), `${m}: control: without that fill's head`);
     if (!FILLS[m]) {
       const r = rule(img), f = mid(img);
       ok(typeof r.skip === 'string', `${m}: a body of another form is skipped: ${J(r)}`);
@@ -179,10 +186,20 @@ export const FILLED = [
 // picture's size (E132 stops at its clock setting, whose picture is smaller, finding 175), and the field sensors' pressure
 const COMPACT = (dpi) => [['ifd0', 0x011a, `${dpi}/1`, '0/0'], ['exif', 0x9207, '5', '0'], ['exif', 0xa405, '25', '0'], ['exif', 0x9402, '1013/1', '0/4294967295'], ['cam', 0x0202, '5', '0'], ['cam', 0x0900, '1013', '0']];
 const FILLED_ON = { E129: COMPACT(314), E145: COMPACT(314), E132: COMPACT(160) };
-// what no fill the lab runs gives on the 16 (H-TAKEFILLS's text names them; finding 221): the strobe sequence's Flash,
-// flash mode and the focus information's 1200, 0 where a camera writes 8, 16 or 24 as Flash without a flash, and
-// REC_PREPRO's white balance gains
-const NOT_FILLED = [['exif', 0x9209, '0'], ['cam', 0x0400, '0'], ['foc', 0x1200, '0'], ['img', 0x0100, '256 256 256 256']];
+// what no fill the lab runs gives on the 16 (H-TAKEFILLS's text names them; finding 221): REC_PREPRO's white balance gains
+const NOT_FILLED = [['img', 0x0100, '256 256 256 256']];
+// the flash mode's setting, and at its first value Flash and cam 0400 of a file (X; null: the fill leaves cam 0400 at 0)
+const FLASH_MODE = 16, FLASH_FILE = { E118: [24, 0], E120: [24, 0], E122: [16, 0], E144: [8, 2], E148: [8, 2], E139: [8, 2], E134: [8, 2], E137: [8, 2], E142: [8, 2], E140: [8, 2], E125: [8, 2], E130: [8, 2], E133: [8, 2],
+  E129: [24, null], E132: [24, null], E145: [16, null] };
+// the strobe sequence's fill: its address, the request in TAKE's context, the record in the request and the mode's
+// words by strobeExif (D; E144's, E130's, E122's, E118's and E120's read by hand, the others' by the rule)
+const STROBE = {
+  E118: [0x50294d8e, 1292, 24, 0x61869e44], E120: [0x50289fe2, 1272, 24, 0x6186922c], E122: [0x502abfe6, 1292, 16, null],
+  E144: [0x50162b2a, 1708, 28, null], E148: [0x50163433, 1708, 28, null], E139: [0x50163f79, 1704, 28, null], E134: [0x5015ce89, 1708, 28, null],
+  E137: [0x50150b2a, 1708, 28, null], E142: [0x501461bb, 1712, 28, null], E140: [0x50146238, 1712, 28, null], E125: [0x50162d54, 1716, 28, null],
+  E130: [0x5014dcfc, 1848, 20, null], E133: [0x5014ad20, 1704, 24, null], E129: [0x50146c5c, 1836, 20, null], E132: [0x50146cc4, 1836, 20, null],
+  E145: [0x5015871b, 1708, 20, null],
+};
 export const PRINTIM = 'ifd0 c4a5';
 export function foldFile(ok, { model, lab, rec, block, seen }) {
   const { L } = seen, c = compare(block, seen.record, L, lab.image), family = !!FILLS[model], filled = FILLED_ON[model] ?? FILLED;
@@ -194,7 +211,9 @@ export function foldFile(ok, { model, lab, rec, block, seen }) {
   if (!['E143', 'E146', 'E147'].includes(model)) {
     ok(J(got) === J(want(2)) && got.length === filled.length, `TAKE's fills in the file: ${J(got)}, want ${J(want(2))}`);
     const left = NOT_FILLED.map(([n, tag]) => [n, tag, ...(c.tags[n] ?? []).filter((x) => x.tag === tag).map((e) => VALUE[e.type](seen.record.subarray(e.off, e.off + e.bytes)))]);
-    ok(J(left) === J(NOT_FILLED), `the flash and the white balance gains, which H-TAKEFILLS's text says are not a camera's: ${J(left)}, want ${J(NOT_FILLED)} (a fill that gives them now: change the text too)`);
+    ok(J(left) === J(NOT_FILLED), `the white balance gains, which H-TAKEFILLS's text says are not a camera's: ${J(left)}, want ${J(NOT_FILLED)} (a fill that gives them now: change the text too)`);
+    const [flash, mode] = [['exif', 0x9209], ['cam', 0x0400]].map(([n, tag]) => c.tags[n].filter((x) => x.tag === tag).map((e) => u16(seen.record, e.off))[0]);
+    ok(flash === FLASH_FILE[model][0] && mode === (FLASH_FILE[model][1] ?? 0), `the file's Flash ${flash} and flash mode ${mode}, want ${J(FLASH_FILE[model])}`);
     const rate = fact('card.movie_rate', null)?.div, zeros = div0Sites().map(([pc]) => pc - imageBase(lab.image).base + BASE).filter((pc) => pc !== rate);
     ok(!zeros.length, `the fills divide by 0 at ${zeros.map(h8)}`);
     const O = rec.fills_old;
@@ -210,6 +229,41 @@ export function foldFile(ok, { model, lab, rec, block, seen }) {
   return c;
 }
 
+// Flash (9209) and the flash mode (cam 0400, foc 1200) of a shot without a flash at each value of the flash mode, the
+// setting group 16, set as the menu sets it. What the fill reads of it: whether the flash is to fire (the setting 16 of
+// the store), red-eye, slow sync and the second curtain, all by one getter; and on the 13 after the E118 family the
+// strobe module's property that the mode is not off (E144's 62, 0x50162a1d). The values 5, 6 and 10 are fill-in, fill-in
+// with red-eye and off. (E129, E132 and E145 leave cam 0400 at 0, X)
+export async function foldFlash(ok, { model, p, lab, rec, seen }) {
+  const { setGroup } = await import('./test_seqframes.mjs');
+  const img = lab.image, F = rec.fills_old, at = F.strobe_exif.fn - BASE, by = new Map(), call = (o) => (img[o] === 0xdd ? o + (u32(img, o + 1) | 0) : -1);
+  for (let o = at - 0x200; o < at + 0x600; o++) for (const [n, id] of [[2, img[o] === 0x80 ? img[o + 1] : null], [3, img[o] === 0x2c ? u16(img, o + 1) : null]]) {
+    if (id !== null && call(o + n) > 0) { const g = call(o + n); by.set(g, (by.get(g) ?? new Set()).add(id)); }
+  }
+  const all = [...by].filter(([, ids]) => ids.has(FLASH_MODE) && ids.size >= 4);
+  ok(all.length === 1, `${model}: one getter of the flash's settings: ${J(all.map(([g, ids]) => [h8(g + BASE), [...ids]]))}`);
+  const [g, had] = all[0], ids = [...had].slice(0, 4), get = (id) => lab.call(g + BASE, { d0: id }, null, null, 200000).d0 & 0xFFFF;
+  const off = (n, tag) => seen.L.lists[n].forms.flatMap((f) => entriesOf(img, f)).find((e) => e.tag === tag)?.off, flash = off('exif', 0x9209), modes = [off('foc', 0x1200), ...(FLASH_FILE[model][1] === null ? [] : [off('cam', 0x0400)])];
+  const file = () => { const { x } = rec.exif_param(), r = lab.sim.read(x, rec.R.exif.size); return [u16(r, flash), ...new Set(modes.map((a) => u16(r, a)))]; };
+  const d = lab.descriptor(FLASH_MODE).address, w = (a) => lab.sim.u32(a) >>> 0, size = w(d + 12), values = Array.from({ length: (size & 0xFFFF) / (size >>> 16) }, (_, k) => w(w(d + 8) + 4 * k)), was = lab.get(FLASH_MODE);
+  // (E148 has no red-eye and no first-curtain slow sync)
+  const later = !FILLS[model], red = model !== 'E148', got = {}, wrong = [];
+  try {
+    for (const v of values) {
+      setGroup(p, FLASH_MODE, v); p.settle('the flash mode');
+      const [fires, eye, slow, second] = ids.map((id) => get(id) === 1), none = later && [10, 29].includes(v);
+      const want = [(none ? 16 : fires ? 8 : model === 'E122' ? 16 : 24) + (eye ? 64 : 0), (fires ? 2 : 0) + (eye ? 4 : 0) + (slow ? 8 : 0) + (second ? 32 : 0)];
+      got[v] = file();
+      if (J(got[v]) !== J(want)) wrong.push(`${v}: ${J(got[v])}, want ${J(want)}`);
+    }
+    ok(!wrong.length && values.length >= 4, `${model}: Flash and the flash mode at ${values.length} values of the flash mode: ${wrong.join('; ')}`);
+    ok(J([got[5], got[6], got[10]?.[0]]) === J([[8, 2], red ? [72, 6] : undefined, later || model === 'E122' ? 16 : 24]), `${model}: fill-in, with red-eye and off: ${J([got[5], got[6], got[10]])}`);
+    setGroup(p, FLASH_MODE, 5); p.settle('the flash mode');
+    rec.fills_old = { ...F, strobe_exif: null };
+    ok(J(file()) === '[0,0]', `${model}: the control: without the strobe sequence's fill ${J(file())}`);
+  } finally { rec.fills_old = F; setGroup(p, FLASH_MODE, was); p.settle('the flash mode'); }
+}
+
 export async function foldSession() {
   const t = tester(), { ok } = t;
   const { openSession } = await import('../host/session.mjs');
@@ -222,6 +276,7 @@ export async function foldSession() {
     for (const x of ['s1:down', 'wait:700', 's2:down', 'wait:1000', 's2:up', 's1:up', 'wait:1500']) step(x);
     const name = p.camapp.images.at(-1)?.file?.path, vol = openVolume((lba, k) => p.storage.card.read(lba, k)), b = vol.data(vol.find(name.split('\\').slice(1).join('/')));
     foldFile(ok, { model: MODEL, lab, rec, block: b.subarray(12), seen });
+    if (rec.old_fills()) await foldFlash(ok, { model: MODEL, p, lab, rec, seen });
   } catch (e) { ok(false, `threw ${e.stack ?? e}`); } finally { s.close(); }
   return t;
 }
@@ -265,6 +320,7 @@ export async function foldPoints() {
       metered.push([value, u16(seen.record, offOf('exif', 0x9207)), u16(seen.record, offOf('cam', 0x0202)) & 0xFF]);
     }
     ok(J(metered) === J(METERED), `pictures at the metering modes centre-weighted, spot and ESP have ${J(metered)}, want ${J(METERED)}`);
+    await foldFlash(ok, { model: MODEL, p, lab, rec, seen });
     // every setting of the descriptor DB (setnames.mjs descriptorLists) at its values, of a long list some 16
     const rd16 = (a) => u16(sim.read(a, 2), 0), rd32 = (a) => sim.u32(a) >>> 0, { base } = imageBase(lab.image), inImage = (a) => a >= base && a - base < lab.image.length;
     const follow = FOLLOW.map(([n, tag]) => [`${n} ${tag.toString(16)}`, offOf(n, tag), new Set()]);

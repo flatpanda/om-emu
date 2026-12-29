@@ -84,7 +84,7 @@ const h8 = (v) => '0x' + (v >>> 0).toString(16);
 // the sequence's state-4 handler after the event id and the phase (0x50c5b2f2: d0 the phase, the id at (16,sp)); the
 // sequence's phase word; the histogram's event, taken in every phase (test_take_ready.mjs)
 const SEQ_EVENT = 0x50C5B2F2, SEQ_PHASE = 0x60364A1C, HISTOGRAM = 944;
-// api_rec's take-buffer allocation and free (APIs 0x20019 and 0x2001a, docs/hle-gaps/4.3.md 4.3.13), CapBuf_TakeBuff's
+// api_rec's take-buffer allocation and free (APIs 0x20019 and 0x2001a, docs/hle-gaps/4.3a.md 4.3.13), CapBuf_TakeBuff's
 // call of the allocation (0x50b87891, returning to 0x50b87898); the rec view controller's read of the picture
 // (0x50bdb01a, which calls api_play 0x5040a86e and divides the two words of the shot's tag 0x9402 it reads, 0x50bdb830)
 const SHOT_ALLOC = 0x5040F43A, SHOT_FREE = 0x5040F52E, CAPBUF_ALLOC_RETURN = 0x50B87898, RECVIEW = 0x50BDB01A;

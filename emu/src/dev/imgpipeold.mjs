@@ -20,10 +20,11 @@
 //     +0x11c = its value | 0x11, then read without a limit until it is 0x100 (D): the model reads 0x100 at once. The
 //     way back (0x50360776): +0x108, +0x110
 //   the masks  +0x004 A and +0x00c B, KINDS. The end writes A to +0x010 and +0x000, B's low 20 bits, its
-//     bits 20 and 21 moved up by one and 0x1000 to +0x018, and B to +0x008. Their units (D, 0x503562e3..): +0x200 (A
-//     bit 13, the input), +0x400 (bit 12), +0x1c60 (bit 5, the prefilter), +0x800 (bit 6, the map), +0x510 (B bit 15,
-//     the reduction), +0x2800, +0x2900 and +0x2a00 (B 0x1700, the codec's), +0x3000 (the output), +0x9c20 (the resizer;
-//     B bit 20 goes with the map, X)
+//     bits 20 and 21 moved up by one and 0x1000 to +0x018, and B to +0x008. Their units (D, 0x503562e3..; all of them
+//     in src/dev/pipeform.mjs): +0x200 (A bit 0, the reader), +0x400 (bit 13, the main block), +0x9c00 with the program
+//     (bit 12, the output's side), +0x1c60 (bit 5, the prefilter), +0x800 (bit 6, the map), +0x510 (B bits 15 to 18, the
+//     reductions), +0x2800, +0x2900 and +0x2a00 (B 0x1700, the codec's), +0x3000 (B bit 2, the first output). B bit 20
+//     comes with the map (X), and with stage 19 in a still (X)
 //   the words of the units: FIXED, and the ones that go with the picture (W)
 //   the program  +0x10000 on, one word after the other, copied from the image each time (0x50357237). Its words are not
 //     read; PROGRAMS has the three lengths, and the words that go with each
@@ -51,9 +52,11 @@
 //                    view)
 //   0x3001 0x1704    a file decoded 1:1, without the prefilter and the map (the index view's thumbnails)
 //   0x3061 0x100004  a 770 picture in memory prefiltered and scaled down: a thumbnail into its cell, the enlarged view
-//   0x3061 0x108004  the same with the reduction (the enlarged view's navigator)
+//   0x3061 0x108004  the same with the reduction (the enlarged view's navigator; a part of it, the map's words then in
+//                    pixels of the reduced picture: the enlarged view of 5184 x 3888 and 4608 x 3456, X)
 //   0x3041 0x100004  a part of a picture in memory enlarged, the map alone
 //   0x3001 0x4       a part of a picture in memory copied 1:1
+//   the memory programs with one to four outputs more (A-IMGPIPEOLD-11): the library's scale of one image to several
 //   0 0x700          a file decoded into the work buffer and no more (MENU from playback, then enlarged by 0x3041
 //                    0x100004; 0x50356202, D): no resizer and no program. +0x00c = 0x1000 again, +0x0ec = 0x80, +0x2880
 //                    = 0, +0x01c = 0x1000 and +0x08c = 0x800000 before the codec's start, the go's last word 0x6000.
@@ -90,13 +93,33 @@
 // A-IMGPIPEOLD-10 (I; A-IMGPIPE-21): a picture of an odd size: the words may name a column or a row less than the
 //   stream has, and centre the map half a pixel off; the resizer takes the size named from the first pixel, a position
 //   before the first sample that sample. The work buffer gets the whole picture in whole pairs.
-// Refused by name: a file in another sampling than 4:2:2 and 4:2:0, a part of a file, a stream in parts for the decode
+// A-IMGPIPEOLD-11 (I): the outputs 2 to 5 of a program from memory (X: the library's scale 0x503633ae with two to five
+//   destinations, its request kind 3, on E144, E139, E130 and E148; test_imgpipeold.mjs KIND3). Each is on by its bit of
+//   B (3 to 6), its pages +0x8000, +0x8400, +0x8800 and +0x8c00 as the first's +0x3000, its address +0x9cf4.. and size
+//   +0x9d40 + 12 k. It is taken from the first output's picture as it is, or by a resizer (stages 24 to 27: A bits 30 and
+//   31, B bits 0 and 1), before which a reduction may be (stages 20 to 23, B bits 15 to 18). The route is read by
+//   pipeform.mjs. A resizer's page (+0x2c78, +0x9478, +0x9678, +0x9878) has the steps at +4 and +8, 4.12 fixed, the axes
+//   of its own prefilter at +12 (0 where the picture grows) and its five taps at +16 and +20, a byte each, 32 in all (X);
+//   the same again for the chroma. The first position is the middle of the source less +0x9d38 + 12 k, in pixels of the
+//   first output (with a reduction it is a part of a pixel off half the steps, X). The arithmetic is A-IMGPIPEOLD-2's and
+//   -4's. What an output that is off left in the words of all of them stays there (X), and is not read. The driver writes
+//   no place x for the outputs 4 and 5 (X)
+// A-IMGPIPEOLD-12 (I): what a still that imgdevold.mjs computed left in AFTER_STILL's words does nothing in a program of
+//   playback. The driver keeps its words in tables and sends them again with the next request (X: the words +0x56c on, the
+//   levels; +0x2a08.. and +0x288c, the codec's encoder; +0x30c0; single bits of +0x2884, +0x2894 and +0x9c54), for units
+//   that playback's masks have off, or the encoder's side of the codec. Only a value that a still wrote there is taken,
+//   and none before the first such still
+// The encode by the same block is src/dev/imgencold.mjs's (S-IMGENCOLD): this file has its unit masks and its scale.
+// Refused by name: another stage on a memory program's route, a file in another sampling than 4:2:2 and 4:2:0, a part of a file, a stream in parts for the decode
 // alone, the cancel of one that waits, and a file whose last MCU holds one column or one row (X: for 961 and 1601
 // columns seven bodies give +0x28c / +0x2884 7 or 8 in place of the program's 10 or 11, and for 1200 + 1 rows an MCU
 // row less).
 import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';
 import { JpegStream } from '../lab/jpeg.mjs';
 import { hex8 } from '../util/hex.mjs';
+import { FORMS, routeOf } from './pipeform.mjs';
+import { ENC_WORDS, HALVES, MEASURED, OldEncoder, SCALED, SET, SET_MEASURED, STREAMED, encoderState } from './imgencold.mjs';
+import { COLOUR_FIXED, COLOUR_MASKS, COLOUR_NEED, colour, colourOf } from './imgcolold.mjs';
 import { PRE_CODES, RUN_NS, firstOf, pairPlanes, pairRows, prefilter, reducePlanes, resample, turn, twoRows } from './imgpipe.mjs';
 
 const PIPE_SIZE = 0x20000, CODEC_SIZE = 0x2000, DOMAIN = 0;
@@ -148,7 +171,7 @@ const LEFT = [0x9c54, [0, 0x7000000, 0xa000000]];
 const PROGRAM_MAX = Math.max(...PROGRAMS.keys());
 // The programs by their masks A and B: what is not the view decode's word (X), and the pages a program leaves out,
 // whose words it does not write
-const A_PREFILTER = 0x20, A_MAP = 0x40, B_CODEC = 0x1700, B_REDUCE = 0x8000;
+const A_PREFILTER = 0x20, A_MAP = 0x40, A_COLOUR = 8, B_CODEC = 0x1700, B_REDUCE = 0x8000;
 const CODES = 0x5d0, CODES_OFF = 0x514;                                    // (the program after a reduction writes +0x514 0 too)
 const page = (...at) => at.flatMap(([a, b]) => span(a, b).map(([o]) => o));
 const PREFILTER_PAGE = page([0x1c60, 0x1c98]), MAP_PAGE = page([0x860, 0x964]), CODEC_PAGE = page([0x2880, 0x2a2c]);
@@ -158,12 +181,12 @@ const REDUCED = [[CODES_OFF, 0], [0x510, 1], [0x4dc, 0x140000], [0x4f4, 1], [0x9
 const MASK_A = 0x004, MASK_B = 0x00c, GO_LAST = 0x058;
 export const GO = [0x048, 0x040, 0x01c, 0x050, 0x01c, 0x014, 0x07c, 0x14000, 0x14004], GO_MEMORY = [0x01c, 0x014, 0x07c, 0x14000, 0x14004], GO_ONLY = [0x048, 0x01c, 0x050];
 const kind = (a, b) => {
-  const map = (a & A_MAP) !== 0, filter = (a & A_PREFILTER) !== 0, codec = (b & B_CODEC) !== 0, reduce = (b & B_REDUCE) !== 0;
-  const fixed = new Map([...FIXED, ...(map ? filter ? [] : MAP_ALONE : NO_MAP), ...(codec ? [] : [[0x9c2c, 0x10001]]), ...(reduce ? REDUCED : [])]);
+  const map = (a & A_MAP) !== 0, filter = (a & A_PREFILTER) !== 0, codec = (b & B_CODEC) !== 0, reduce = (b & B_REDUCE) !== 0, tones = (a & A_COLOUR) !== 0;
+  const fixed = new Map([...FIXED, ...(map ? filter ? [] : MAP_ALONE : NO_MAP), ...(codec ? [] : [[0x9c2c, 0x10001]]), ...(reduce ? REDUCED : []), ...(tones ? COLOUR_FIXED : [])]);
   const out = new Set([...(filter ? [] : PREFILTER_PAGE), ...(map ? [] : MAP_PAGE), ...(codec ? [] : CODEC_PAGE)]);
   for (const o of out) fixed.delete(o);
-  const need = [MASK_A, MASK_B, ...fixed.keys(), ...[...Object.values(W), ...VARIANT, ...(reduce ? [CODES] : [])].filter((o) => !out.has(o))];
-  return { a, b, map, filter, codec, reduce, fixed, need, words: new Set([...need, CODES_OFF]), variant: VARIANT.map((o, i) => [o, i]).filter(([o]) => !out.has(o)),
+  const need = [MASK_A, MASK_B, ...fixed.keys(), ...[...Object.values(W), ...VARIANT, ...(reduce ? [CODES] : []), ...(tones ? COLOUR_NEED : [])].filter((o) => !out.has(o))];
+  return { a, b, map, filter, codec, reduce, tones, fixed, need, words: new Set([...need, CODES_OFF]), variant: VARIANT.map((o, i) => [o, i]).filter(([o]) => !out.has(o)),
     gate: (codec ? 0x1c100000 : 0x100000) | (reduce ? 0x10000 : 0), go: codec ? GO : GO_MEMORY, last: codec ? 0x6800 : 0x800 };
 };
 // (the decode alone: the codec's words without the resizer's; W's by name in only())
@@ -174,7 +197,30 @@ const only = () => {
   const need = [MASK_A, MASK_B, ...fixed.keys(), ...ONLY_WORDS];
   return { a: 0, b: 0x700, only: true, map: false, filter: false, codec: true, reduce: false, fixed, need, words: new Set(need), variant: [], gate: 0x1c000000, go: GO_ONLY, last: 0x6000 };
 };
-export const KINDS = [[0x3061, 0x101704], [0x3041, 0x101704], [0x3061, 0x109704], [0x3001, 0x1704], [0x3061, 0x100004], [0x3061, 0x108004], [0x3041, 0x100004], [0x3001, 4]].map(([a, b]) => kind(a, b)).concat(only());
+export const KINDS = [[0x3061, 0x101704], [0x3041, 0x101704], [0x3061, 0x109704], [0x3001, 0x1704], [0x3061, 0x100004], [0x3061, 0x108004], [0x3041, 0x100004], [0x3001, 4], COLOUR_MASKS].map(([a, b]) => kind(a, b)).concat(only());
+// ---- the outputs 2 to 5 of a memory program (A-IMGPIPEOLD-11)
+const OUTS = 5;
+export const MANY = { pages: [0x8000, 0x8400, 0x8800, 0x8c00], resizers: [0x2c78, 0x9478, 0x9678, 0x9878], clear: 0x538, clear_resizer: 0x524, clear_reduce: 0x514, dst: 0x9cf4, x: 0x9d1c, centre: 0x9d38 };
+const A_RESIZERS = 0xc0000000, B_OUTS = 0x7c, B_REDUCES = 0x78000, B_SIDE = 0x100000, FIELDS = [0x4f4, 0x4f8, 0x4fc, 0x500, 0x504, 0x508, 0x50c], RUNS_ON = 0x510, FORMATS = 0x9ce8, SIDES = [0x9c58, 0x9c5c], SOURCES = [0x9c44, 0x9c48];
+const ones = (n) => 2 ** n - 1, row_of = (v) => v !== 0 && (v & (v + 1)) === 0, count = (v) => Math.log2(v + 1);          // (bits 0 .. n - 1 and no other)
+// the parts of the masks (A, B), or null: another program's. The writers and the resizers are used from the first on
+const MASKS = [MASK_A, MASK_B], SCALING = ['reader', 'prefilter', 'map', 'reduce', 'resizer'];
+const parts = (a, b) => {
+  const base = (a & ~A_RESIZERS) >>> 0, outs = (b & B_OUTS) >>> 2, resizers = a >>> 30 | (b & 3) << 2, reduces = (b & B_REDUCES) >>> 15, map = (base & A_MAP) !== 0;
+  if (![0x3061, 0x3041, 0x3001].includes(base) || !row_of(outs) || outs === 1 || (resizers && !row_of(resizers)) || (reduces && !row_of(reduces)) || resizers >= outs) return null;
+  return (b & ~(B_OUTS | 3 | B_REDUCES)) >>> 0 !== (map ? B_SIDE : 0) ? null : { base, outs: count(outs), resizers, reduces, map };
+};
+const manyA = (a) => [0x3061, 0x3041, 0x3001].includes((a & ~A_RESIZERS) >>> 0) && a >>> 30 !== 2;
+const manyGate = ({ outs, resizers, reduces }) => (0x100000 | ones(outs - 1) << 21 | resizers << 12 | reduces << 16) >>> 0;
+const GATES = Array.from({ length: OUTS - 1 }, (_, n) => n + 2).flatMap((outs) => [0, 1, 3, 7, 15].filter((x) => x < 2 ** (outs - 1)).flatMap((resizers) => [0, 1, 3, 7, 15].map((reduces) => manyGate({ outs, resizers, reduces }))));
+// what the outputs that are off may leave: [word, the bits that are the first output's]
+const STALE = new Map([[FORMATS, 0xff], [0x9cec, 0], ...SIDES.map((o) => [o, 0]), [MANY.x, 0], ...span(MANY.dst, 0x9d00), ...span(MANY.centre, 0x9d64)]);
+// what a still leaves for the programs after it (A-IMGPIPEOLD-12): word -> the bits that may be the still's
+export const AFTER_STILL = new Map([...[0x56c, 0x574, 0x578, 0x57c, 0x580, 0x588, 0x58c, 0x288c, 0x2a08, ...span(0x2a14, 0x2a2c).map(([o]) => o), 0x30c0].map((o) => [o, ALL]), [0x2884, 0x2000002], [0x2894, 0xffff0000], [0x9c54, 0x40000]]);
+const clears = [...span(0x514, 0x530), ...span(MANY.clear, 0x544)].map(([o]) => o);
+const writerPage = (at, value) => [...span(0x30, 0x3c), ...span(0x54, 0x58), ...span(0x60, 0x60), ...span(0x68, 0x9c), ...span(0xa8, 0xc4), [0x64, 1], [0xa0, 0x100], [0xb0, 0x102], [0xc8, 0x10], [0xd0, value], [0xd4, 1]].map(([o, v]) => [at + o, v]);
+const MANY_WORDS = [...MANY.pages.flatMap((p) => [p + 0xa4, ...writerPage(p, 0).map(([o]) => o)]), ...MANY.resizers.flatMap((p) => span(p, p + 0x30).map(([o]) => o)), ...clears, ...[0, 1, 2, 3].map((j) => CODES + 4 * j)];
+
 // the block's own words: every value the driver gives each (X); null: any (the statuses, written 1 to clear). MIRRORS:
 // those it makes from the request's masks, (A, B, the gate) -> its values
 const uniq = (l) => [...new Set(l)];
@@ -185,26 +231,38 @@ const GO_OPEN = [0x0e0, 8];
 const LIMIT = 0x2a0c, WHOLE = 0x07c, PARTS = 0x084, STOP = 0x1000000, PARTS_BITS = STOP | END[1], GO_ON = 0x4000;
 // the three words of a 4:2:0 file (A-IMGPIPEOLD-9; X)
 const SAMPLING = 0x28c8, S420 = [[SAMPLING, 0x20000], [0x2890, 1], [0x2904, 0]];
+// the picture the one-go encode scales is a memory picture's, in the codec's program (imgencold.mjs): the encode's
+// program -> the one that makes the same picture in memory: through the prefilter, without it, with the reduction first
+const ONE_GO = new Map([[[0x3061, 0x101704], [0x3061, 0x100004]], [[0x3041, 0x101704], [0x3041, 0x100004]], [[0x3061, 0x109704], [0x3061, 0x108004]]].map((l) => l.map(([a, b]) => KINDS.find((k) => k.a === a && k.b === b))));
+// (X: Resize, Trim and Aspect). +0x288c and the low half of +0x2894 go with a tile of the scale (X: 0x310018 and 48 for
+// 1280 x 960 to 1024 x 768, the tile's rows +0x9d2c 8 x 0x31) and are not read; its upper half is the codec's rows of MCUs
+const RING = (r, v) => [...ENC_WORDS, [0x2a10, r(0x2a10)], [0x28c, 0], [0x9c2c, 0x10001], [0x2880, 1], [0x2884, v | 2], [0x288c, r(0x288c)], [0x2898, 0x3be], [0x30c4, 1], [0x9d14, 2], [W.mcu_rows_b, (r(W.mcu_rows) << 16 | r(W.mcu_rows_b) & 0xffff) >>> 0]];
 // the output's direction (A-IMGPIPEOLD-7): [+0x3064, +0x30bc] for each of imgpipe.mjs's turns: none, a quarter
 // clockwise, a quarter counterclockwise, a half
 const DIR = [0x3064, 0x30bc], TURNS = [[1, 0], [4, 1], [3, 2], [2, 3]], HALF = 3;
 // the decode alone: its second mask B, what opens its go, its end's bit and the enables of its interrupt
 const ONLY_MASK = 0x1000, ONLY_OPEN = [0x08c, 0x800000], END_ONLY = 0x800000, ENABLES_ONLY = [[0x068, 0x088], [0x070, 0x08c]];
+const MANY_CLOCKS = [0x401, 0x403, 0x407, 0x40f];
 const OWN = new Map([
-  [MASK_A, uniq(KINDS.map((k) => k.a))], [MASK_B, uniq(KINDS.map((k) => k.b))], [GATE, uniq(KINDS.map((k) => k.gate))],
-  [0x014, [0x3000]], [0x040, [0x80000000]], [0x048, [0x4000]], [0x050, [0xc000]], [GO_LAST, [...uniq(KINDS.map((k) => k.last)), GO_ON]], [0x060, [0x6000]], [0x068, null], [0x070, null], [0x078, [0]], [0x088, [0]], [0x08c, [0x800000, 0]], [0x07c, [0x2000, 0]], [0x084, [0x1002000, 0]],
-  [0x0c0, [1, 0]], [0x0dc, [1, 0x18e, 2, 0x3200]], [0x0e0, [8, 0x3a00, 2, 0xc, 0x180, 1]], [0x0ec, [0x1000, 0x4e0, 0x400, 0x60, 0x80]], [0x0f0, [0x80, 0x4e0, 0x400, 0x60, 0x1000]],
+  [MASK_A, uniq(KINDS.map((k) => k.a))], [MASK_B, uniq(KINDS.map((k) => k.b))], [GATE, uniq([...KINDS.map((k) => k.gate), ...GATES])],
+  [0x014, [0x3000]], [0x040, [0x80000000]], [0x048, [0x4000]], [0x050, [0xc000]], [GO_LAST, [...uniq(KINDS.map((k) => k.last)), GO_ON]], [SET, [0x6000, SET_MEASURED]], [0x068, null], [0x070, null], [0x078, [0]], [0x088, [0]], [0x08c, [0x800000, MEASURED, STREAMED, 0]], [0x07c, [0x2000, MEASURED | SCALED, STREAMED | SCALED, 0]], [0x084, [0x1002000, 0]],
+  [0x0c0, [1, 0]], [0x0dc, [1, 0x18e, 2, 0x3200]], [0x0e0, [8, 0x3a00, 2, 0xc, 0x180, 1]], [0x0ec, [0x1000, 0x4e0, 0x400, 0x60, 0x80, ...MANY_CLOCKS]], [0x0f0, [0x80, 0x4e0, 0x400, 0x60, 0x1000, ...MANY_CLOCKS]],
   [0x14000, [2]], [0x14004, [ALL]],
 ]);
-const up = (b) => (b & 0x300000) << 1, low = (b) => b & 0xfffff, units = (a) => a === 0 ? 0 : (0x80000401 | (a & 0x60) | (a & A_MAP ? 0x8000 : 0)) >>> 0;
+const up = (b) => (b & 0x300000) << 1, low = (b) => b & 0xfffff, units = (a, b) => a === 0 ? 0 : (0x80000401 | (a & (0x60 | A_COLOUR)) | (a & A_MAP ? 0x8000 : 0) | (a >>> 30 | (b & 3) << 2) << 27) >>> 0;
 const MIRRORS = new Map([
-  [0x000, (a) => [a]], [0x010, (a) => [a]], [0x008, (a, b) => [0x1000, b]], [0x018, (a, b) => [low(b), up(b), 0x1000]], [0x01c, (a, b) => [up(b) | low(b & ~B_REDUCE), ...(a === 0 ? [ONLY_MASK] : [])]],
-  [0x0e4, (a) => [0x1000, units(a)]], [0x0e8, (a) => [0x1000, units(a)]], [0x108, (a, b, g) => [g]], [0x10c, (a, b, g) => [g]], [0x110, (a, b, g) => [g]],
+  [0x000, (a) => [a]], [0x010, (a) => [a]], [0x008, (a, b) => [0x1000, b]], [0x018, (a, b) => [low(b), up(b), 0x1000]], [0x01c, (a, b) => [up(b) | low(b & ~(B_REDUCES | 3)), ...(a === 0 ? [ONLY_MASK] : [])]],
+  [0x0e4, (a, b) => [0x1000, units(a, b)]], [0x0e8, (a, b) => [0x1000, units(a, b)]], [0x108, (a, b, g) => [g]], [0x10c, (a, b, g) => [g]], [0x110, (a, b, g) => [g]],
 ]);
 const OUTSIDE = new Set([0x0dc, 0x0ec, 0x108, 0x110, 0x0f0, 0x0e0]);       // written while the domain is off
 const READS = new Set([0x068, 0x070, 0x078, 0x07c, 0x084, 0x088, 0x08c, LIMIT, GATE_STATE, RSZ_ENABLE, RSZ_STATUS]);
 const MASK_OF = new Map([[MASK_A, 'A'], [MASK_B, 'B'], [GATE, 'of the gate'], [0x10c, 'of the gate']]);
-const UNITS = new Set(KINDS.flatMap((k) => [...k.words]));
+// the stages whose bits a refused mask has and no program here, by name
+const strangers = (off, v) => {
+  const known = off === MASK_A ? 0xc0003061 : off === MASK_B ? 0x11f77f : ALL, m = off === MASK_A ? 'a' : 'b', found = [...FORMS.e144.stages.values()].filter((s) => s.on && s.on[0] === m && s.on[1] & v & ~known).map((s) => `the stage ${s.n} (${s.op})`);
+  return found.length ? `: ${found.join(', ')}` : '';
+};
+const UNITS = new Set([...KINDS.flatMap((k) => [...k.words]), ...MANY_WORDS]);
 // the codec's words
 export const J = { encode: 0x0008, mode: 0x1000, mode2: 0x100c, lim0: 0x1028, lim1: 0x102c };
 const J_WORDS = new Map([[J.encode, 0], [J.mode2, 0x8002], [J.lim0, 0xffff], [J.lim1, 0xffff]]), J_DECODE = 0x8004, J_START = 0x8005;
@@ -217,6 +275,17 @@ function turnBytes(src, w, h, dir) {
   const out = new Uint8Array(w * h);
   for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) out[dir === HALF ? w * h - 1 - i : dir === 1 ? x * h + h - 1 - y : (w - 1 - x) * h + y] = src[i];
   return out;
+}
+
+// A-IMGPIPEOLD-11: one more output from the first's picture, w x h pixels in 770 pairs
+export function scaled(pic, w, h, { map, codes, taps }) {
+  if (!map) return pic.slice();
+  const cw = w >> 1, planes = [new Uint8Array(w * h), new Uint8Array(cw * h), new Uint8Array(cw * h)];
+  for (let i = 0, o = 0; o < pic.length; i++, o += 4) { planes[0][2 * i] = pic[o]; planes[0][2 * i + 1] = pic[o + 2]; planes[1][i] = pic[o + 1]; planes[2][i] = pic[o + 3]; }
+  const c = planes.map((samples, i) => ({ samples, width: i ? cw : w, height: h }));
+  if (codes) reducePlanes(c, codes[0] + 1, codes[1] + 1);
+  for (const x of c) taps.forEach((t, i) => { if (t) x.samples = prefilter(x.samples, x.width, x.height, t, i === 0); });
+  return resample(...c.map((x) => x.samples), c[0].width, c[1].width, map);
 }
 
 export class ImgPipeOld {
@@ -232,11 +301,16 @@ export class ImgPipeOld {
     this.go = null;                    // the block's words written since +0x0e0 = 8, or null
     this.codec = false;                // the codec started since
     this.only = false;                 // the decode alone: its second mask B written
-    this.work_runs = 0; this.reduced_runs = 0; this.memory_runs = 0; this.plain_runs = 0; this.luma_runs = 0; this.alone_runs = 0; this.turned_runs = 0; this.parts_runs = 0; this.v420_runs = 0; this.odd_runs = 0;   // A-IMGPIPEOLD-3, -4, a picture in memory, without the map, -6, the decode alone, -7, -8, -9, -10
+    this.work_runs = 0; this.reduced_runs = 0; this.memory_runs = 0; this.plain_runs = 0; this.luma_runs = 0; this.alone_runs = 0; this.many_runs = 0; this.turned_runs = 0; this.parts_runs = 0; this.v420_runs = 0; this.odd_runs = 0; this.colour_runs = 0; this.matrix_runs = 0;   // A-IMGPIPEOLD-3, -4, a picture in memory, without the map, -6, the decode alone, -11, -7, -8, -9, -10
     this.feed = null;                  // a stream given in parts: its run's words and the decoder, until the last part
     this.waiting = false;              // the codec stopped at the stream's length so far
+    this.enc_state = encoderState();   // imgencold.mjs's: a plain field, which the machine's snapshot takes
+    Object.defineProperty(this, 'enc', { value: new OldEncoder(this) });       // (not enumerable: code over enc_state)
     this.due = Infinity; this.pending = null;
     this.runs = 0; this.touched = false;
+    this.still = null;                 // S-IMGDEV's reader of a still's goes while REC_IMAGE makes one (imgdevold.mjs), or null
+    this.kept = null;                  // the words that stay from one still to the next (imgdevold.mjs)
+    this.after_still = false;          // a run took words that a still left (A-IMGPIPEOLD-12)
     this.log = [];                     // the newest runs, as ImgPipe's: {n, t_ns, stream (memory: src), bytes, width, height, dst, pitch, dst_width, dst_height, ..}
     intc.drive(cfg.irq); intc.drive(cfg.irq_work); intc.drive(cfg.irq_codec);
     addRegion({ base: cfg.base, size: PIPE_SIZE, kind: K_MMIO, name: 'om1.imgpipeold',
@@ -246,7 +320,14 @@ export class ImgPipeOld {
     clock.add({ next: () => this.due, fire: (at) => this.complete(at) });
   }
   r(off) { return this.regs.get(off) ?? 0; }
-  busy() { return this.pending !== null || this.feed !== null; }
+  busy() { return this.pending !== null || this.feed !== null || this.enc.job !== null || (this.still?.busy() ?? false); }
+  // is the word other than v in the bits of mask, but for what a still wrote there (A-IMGPIPEOLD-12)
+  differs(o, v, mask = ALL) {
+    const now = this.r(o), off = ((now ^ v) & mask) >>> 0, bits = AFTER_STILL.get(o) ?? 0;
+    if (!off) return false;
+    if ((off & ~bits) !== 0 || ![...(this.kept?.left.get(o) ?? [])].some((x) => ((x ^ now) & bits) === 0)) return true;
+    this.after_still = true; return false;
+  }
   // nothing written yet of the next request
   fresh() { this.written.clear(); this.program = 0; this.go = null; this.codec = false; this.only = false; }
   unknown(kind, addr, size, value, dbg, why = '') {
@@ -258,6 +339,7 @@ export class ImgPipeOld {
     this.intc.setLine(this.cfg.irq, on(ENABLES)); this.intc.setLine(this.cfg.irq_work, on(ENABLES_ONLY));
   }
   read(off, size, dbg) {
+    if (this.still) return this.still.read(off, size, dbg);
     if (size !== 4 || !READS.has(off)) return this.unknown('read', this.cfg.base + off, size, 0, dbg);
     return this.r(off);
   }
@@ -265,6 +347,7 @@ export class ImgPipeOld {
     const no = (why) => this.unknown('write', this.cfg.base + off, size, v, dbg, why);
     if (dbg || size !== 4 || (off & 3)) return no('');
     if (!this.power.on(DOMAIN) && !OUTSIDE.has(off)) return no('the block\'s domain is off');
+    if (this.still) return this.still.write(off, v, size, dbg);
     this.touched = true;
     if (off >= PROGRAM && off < PROGRAM + 4 * PROGRAM_MAX) {
       if (off !== PROGRAM && off !== PROGRAM + 4 * this.program) return no(`the resizer's program after its word ${this.program}`);
@@ -277,7 +360,9 @@ export class ImgPipeOld {
     if (off === MASK_B && v === ONLY_MASK && this.r(MASK_A) === 0 && this.written.has(MASK_B)) { this.only = true; return; }
     if (OWN.has(off) || MIRRORS.has(off)) {
       const seen = OWN.has(off) ? OWN.get(off) : MIRRORS.get(off)(this.r(MASK_A), this.r(MASK_B), this.r(GATE));
-      if (seen !== null && !seen.some((x) => x >>> 0 === v)) return no(MASK_OF.has(off) ? `the unit mask ${MASK_OF.get(off)}: only ${seen.map(hex8).join(', ')} modelled` : 'a value playback does not write there');
+      const many = off === MASK_A ? manyA(v) : off === MASK_B && parts(this.r(MASK_A), v) !== null;      // (A-IMGPIPEOLD-11)
+      if (off === MASK_B && v & HALVES) return no('an encode in two halves, the library\'s form of a scaled one of 3,000,000 pixels and more: not modelled');
+      if (seen !== null && !many && !seen.some((x) => x >>> 0 === v)) return no(MASK_OF.has(off) ? `the unit mask ${MASK_OF.get(off)}: only ${(off === GATE ? KINDS.map((k) => k.gate) : seen).map(hex8).join(', ')} modelled${strangers(off, v)}` : 'a value playback does not write there');
       if (off === GO_LAST) {
         const why = this.waiting ? this.goOn(v) : this.busy() ? 'a start while a run is in progress' : this.start(v);
         if (why === null) this.fresh();
@@ -285,7 +370,8 @@ export class ImgPipeOld {
       } else if (off === MASK_A) {                                // a request's first unit word: what was written before is not its
         if (this.busy()) return no('a request\'s unit mask while a run is in progress');
         this.fresh();
-      } else if ((off === GO_OPEN[0] && v === GO_OPEN[1]) || (off === ONLY_OPEN[0] && v === ONLY_OPEN[1])) this.go = [];
+      } else if ((off === GO_OPEN[0] && v === GO_OPEN[1]) || (off === ONLY_OPEN[0] && v !== 0)) this.go = [];
+      else if (off === SET && v === SET_MEASURED && !this.enc.set()) return no('a measure\'s end without one');
       else if (this.go) this.go.push(off);
       this.regs.set(off, STATUS.includes(off) ? (this.r(off) & ~v) >>> 0 : v);
       if (off === MASK_A || off === MASK_B) this.written.add(off);
@@ -300,54 +386,166 @@ export class ImgPipeOld {
     this.written.add(off); this.regs.set(off, v);
   }
   jread(off, size, dbg) {
+    if (this.still) return this.still.jread(off, size, dbg);
+    if (size === 4 && this.enc.reads(off)) return this.enc.j(off);
     if (size !== 4 || off !== J.mode) return this.unknown('read', this.cfg.codec + off, size, 0, dbg);
     return this.jregs.get(off) ?? 0;
   }
   jwrite(off, v, size, dbg) {
+    if (this.still) return this.still.jwrite(off, v, size, dbg);
     const no = (why) => this.unknown('write', this.cfg.codec + off, size, v, dbg, why);
-    if (dbg || size !== 4 || (off !== J.mode && !J_WORDS.has(off))) return no('');
+    if (dbg || size !== 4 || (off & 3)) return no('');
     if (!this.power.on(DOMAIN)) return no('the block\'s domain is off');
+    const why = this.enc.write(off, v);
+    if (why !== undefined) { if (why) no(why); this.touched = true; return; }
+    if (off !== J.mode && !J_WORDS.has(off)) return no('');
     if (off === J.mode ? v !== J_DECODE && v !== J_START : v !== J_WORDS.get(off)) return no('only the decode of a whole file is modelled');
     this.touched = true;
     if (v === J_START && off === J.mode) {
       const lost = [J.mode, ...J_WORDS.keys()].filter((o) => !this.jregs.has(o));
       if (lost.length || this.busy() || this.codec || this.go?.length !== 0) return no(lost.length ? `the codec's start without ${lost.map(name).join(', ')}` : 'the codec\'s start out of its place');
-      this.jregs.clear(); this.codec = true;
+      this.jregs.clear(); this.enc.forget(); this.codec = true;
     }
     this.jregs.set(off, v);
   }
   // The go's last word: the run the request's words describe, or the reason it is refused
   start(last) {
-    const r = (o) => this.r(o), k = KINDS.find((x) => x.a === r(MASK_A) && x.b === r(MASK_B));
+    const r = (o) => this.r(o), k = KINDS.find((x) => x.a === r(MASK_A) && x.b === r(MASK_B)) ?? this.many();
+    if (typeof k === 'string') return k;
     if (r(GATE_STATE) !== GATE_OPEN) return 'the units\' gate is not open';
     if (!k || !this.written.has(MASK_A)) return `the unit masks A ${hex8(r(MASK_A))} and B ${hex8(r(MASK_B))}: not a program that was recorded`;
     if (r(GATE) !== k.gate || r(0x10c) !== k.gate) return `the unit mask of the gate ${hex8(r(GATE))} / ${hex8(r(0x10c))}, not this program's ${hex8(k.gate)}`;
     if ((k.only ?? false) !== this.only) return `the mask B ${k.only ? 'not ' : ''}written a second time`;
-    if (k.codec !== this.codec) return `the go ${this.codec ? 'after' : 'without'} the codec's start`;
-    const parts = k.codec && !k.only && r(LIMIT) !== ALL, go = parts ? k.go.map((o) => (o === WHOLE ? PARTS : o)) : k.go;
+    if (k.codec !== (this.codec !== false)) return `the go ${this.codec ? 'after' : 'without'} the codec's start`;
+    const encode = this.codec === 'encode', parts = k.codec && !k.only && r(LIMIT) !== ALL, go = parts ? k.go.map((o) => (o === WHOLE ? PARTS : o)) : k.go;
     if (this.go === null || this.go.join() !== go.join()) return `the go's words ${(this.go ?? []).map(name).join(', ')}: only ${go.map(name).join(', ')} are modelled`;
     if (last !== k.last) return `the go's last word ${hex8(last)}, not this program's ${hex8(k.last)}`;
+    if (!k.codec && !k.outs) { const why = this.strange(k.tones); if (why) return why; }
     const lost = k.need.filter((o) => !this.written.has(o)), more = [...this.written].filter((o) => !k.words.has(o));
     if (lost.length) return `${lost.map(name).join(', ')} not written for this request`;
     if (more.length) return `${more.map(name).join(', ')} written: not this program's`;
-    if (k.only) return this.alone(k);
+    if (k.only) return encode ? this.enc.start() : this.alone(k);
+    if (encode) return this.enc.start(() => this.scaled(k));
+    const job = this.job(k, parts);
+    if (typeof job === 'string') return job;
+    if (parts) {
+      this.feed = { ...job, addr: r(W.stream), jpeg: new JpegStream(), stops: 0 };
+      return this.advance();
+    }
+    const src = k.codec ? this.file(job.g, this.decode(new JpegStream(), r(W.stream))) : this.memory(job.g);
+    return typeof src === 'string' ? src : this.run(job, src);
+  }
+  // The program and the words that go with it, checked: {k, g, axes, luma, tones, outs}, or the reason they are refused. ring: the one-go
+  // encode's words that are not the file's
+  job(k, parts, ring = null) {
+    const r = (o) => this.r(o);
     const variant = PROGRAMS.get(this.program);
     if (!variant) return `a resizer's program of ${this.program} words: the known ones have ${[...PROGRAMS.keys()].join(', ')}`;
     const luma = k.map && !k.codec && r(LUMA[0][0]) === LUMA[0][1];
     const axes = k.filter ? AXIS_WORDS.has(r(FILTER_MODE[0]) & 3) ? r(FILTER_MODE[0]) & 3 : 3 : 0;
     const v420 = k.codec && r(SAMPLING) === S420[0][1], turns = luma ? TURNS.map(([a]) => [a, 0]) : TURNS, dir = Math.max(0, turns.findIndex((t) => t.every((v, i) => v === r(DIR[i]))));
-    const words = new Map([...k.fixed, ...k.variant.map(([o, i]) => [o, i === 0 && !k.codec ? 0 : variant[i]]), [CODES_OFF, 0], ...(AXIS_WORDS.get(axes) ?? []), ...(!k.filter && LEFT[1].includes(r(LEFT[0])) ? [[LEFT[0], r(LEFT[0])]] : []), ...(luma ? [...LUMA, [VARIANT[1], variant[1] >> 1]] : []), ...(v420 ? S420 : []), ...(parts ? [[LIMIT, r(LIMIT)]] : []), ...DIR.map((o, i) => [o, turns[dir][i]])]);
-    const other = [...words].filter(([o, v]) => r(o) !== v >>> 0);
+    const words = new Map([...k.fixed, ...k.variant.map(([o, i]) => [o, i === 0 && !k.codec ? 0 : variant[i]]), [CODES_OFF, 0], ...(AXIS_WORDS.get(axes) ?? []), ...(!k.filter ? LEFT[1].filter((v) => !this.differs(LEFT[0], v)).map((v) => [LEFT[0], v]) : []), ...(luma ? [...LUMA, [VARIANT[1], variant[1] >> 1]] : []), ...(v420 ? S420 : []), ...(parts ? [[LIMIT, r(LIMIT)]] : []), ...DIR.map((o, i) => [o, turns[dir][i]]), ...(ring ?? (k.codec ? this.stay(variant[2]) : []))]);
+    if (k.outs && (luma || dir)) return 'a first output of the luma alone or turned, with others beside it: not recorded';
+    for (const [o, v] of k.outs?.words(variant[1]) ?? []) words.set(o, v);
+    const other = [...words].filter(([o, v]) => this.differs(o, v, k.outs?.stale.get(o) ?? STALE.get(o) ?? ALL));
     if (other.length) return `the words ${other.map(([o, v]) => `${name(o)} ${hex8(r(o))} (${hex8(v)})`).join(', ')}: not this program's`;
-    const g = this.geometry(k, { luma, axes, v420, dir });
-    if (typeof g === 'string') return g;
-    const job = { k, g, axes, luma };
-    if (parts) {
-      this.feed = { ...job, addr: r(W.stream), jpeg: new JpegStream(), stops: 0 };
-      return this.advance();
+    const from = ring ? ONE_GO.get(k) : k, g = this.geometry(from, { luma, axes, v420, dir, ring: ring !== null });
+    const tones = k.tones ? colourOf(r) : null;                          // imgcolold.mjs
+    if (typeof g === 'string' || typeof tones === 'string') return typeof g === 'string' ? g : tones;
+    const outs = k.outs ? this.others(k.outs.list, g) : [];
+    return typeof outs === 'string' ? outs : { k: from, g, axes, luma, tones, outs };
+  }
+  // the codec's words a decode sends as the last encode left them (X; +0x2894's upper half too, geometry()): [word, value],
+  // where they stand so
+  stay(v) {
+    const { left } = this.enc, tile = left.get(0x288c);
+    return [[0x2a14, 0x253, left.has(0x2a14)], [0x2884, v | 2, tile !== undefined], [0x288c, tile, tile !== undefined]].filter(([o, x, was]) => was && this.r(o) === x);
+  }
+  // The picture a one-go encode scales for the codec (imgencold.mjs): {out, rec} or the reason it is refused
+  scaled(k) {
+    if (!ONE_GO.has(k)) return 'an encode with the resizer by other unit masks than the scale\'s';
+    const job = this.job(k, false, RING((o) => this.r(o), PROGRAMS.get(this.program)?.[2]));
+    if (typeof job === 'string') return job;
+    const src = this.memory(job.g);
+    return typeof src === 'string' ? src : { out: this.picture(job, src), rec: { ...src.rec, width: job.g.w, height: job.g.h, ...(job.k.reduce ? { reduction: job.g.codes, reduced: job.g.size } : {}) } };
+  }
+  // the first stage of a memory program's route that this model has none of, by its name, or null; tones: a program with
+  // an edit's colours (imgcolold.mjs)
+  strange(tones = false) {
+    const outs = routeOf(FORMS.e144, (o) => this.r(o));
+    if (typeof outs === 'string') return outs;
+    for (const o of outs) { const i = o.ops.findIndex((x) => !SCALING.includes(x) && !(tones && x === 'colour')); if (i >= 0) return `the output ${o.output}'s route ${o.ops.join(' < ')}: the stage ${o.stages[i]} (${o.ops[i]}) is not modelled in a scale from memory`; }
+    return null;
+  }
+  // A-IMGPIPEOLD-11: a memory program with several outputs as a program of its own, or why it is none: the first output's
+  // words are those of the program with that one alone
+  many() {
+    const r = (o) => this.r(o), p = parts(r(MASK_A), r(MASK_B));
+    if (!p || !this.written.has(MASK_A)) return undefined;
+    const why = this.strange();
+    if (why) return why;
+    const [first, ...rest] = routeOf(FORMS.e144, r), main = first.stages[0], chain = first.stages.join(' < '), base = KINDS.find((k) => k.a === p.base && k.b === (4 | (p.map ? B_SIDE : 0) | (first.ops.includes('reduce') ? B_REDUCE : 0)));
+    if (!base || first.full || first.select || first.ops[0] === 'resizer') return `the first output's route ${chain}: not a program that was recorded`;
+    const list = [], fields = new Map(FIELDS.map((o) => [o, 0])), feed = (n, from) => { const [o, shift] = FORMS.e144.stages.get(n).field; if (fields.has(o)) fields.set(o, (fields.get(o) & ~(0x1f << shift) | from << shift) >>> 0); };
+    first.stages.slice(0, -1).forEach((n, i) => feed(n, first.stages[i + 1]));
+    fields.set(0x504, (fields.get(0x504) | main) >>> 0);
+    for (const o of rest) {
+      const at = [...o.stages], res = at[0] >= 24 ? at.shift() - 24 : null, red = at[0] >= 20 && at[0] <= 23 && at[0] !== main ? at.shift() - 20 : null;
+      if (at.join(' < ') !== chain || (red !== null && res === null) || o.full || o.select) return `the output ${o.output}'s route ${o.stages.join(' < ')} beside the first's ${chain}: not one that was recorded`;
+      const w = 0x504 + 4 * (o.output - 1 >> 1), n = o.output - 1;
+      fields.set(w, (fields.get(w) | o.stages[0] << 16 * (n & 1)) >>> 0);
+      if (res !== null) feed(24 + res, red === null ? main : 20 + red);
+      if (red !== null) feed(20 + red, main);
+      list.push({ k: o.output - 2, res, red });
     }
-    const src = k.codec ? this.file(g, this.decode(new JpegStream(), r(W.stream))) : this.memory(g);
-    return typeof src === 'string' ? src : this.run(job, src);
+    // the words of the output's side that go with them: the resizers' axes, and each source and what makes it
+    const axes = list.filter((o) => o.res !== null).map((o) => [o.res, r(MANY.resizers[o.res] + 0xc)]), n = p.outs, by = (o) => base.fixed.get(o);
+    const sides = [by(FILTER_AXES), 0], from = [0, 0], reduced = [...new Set(list.filter((o) => o.red !== null).map((o) => o.red))];
+    for (const [res, v] of axes) sides[res + 1 >> 2] |= ((v & 1 ? 2 : 0) | (v & 2 ? 0x20 : 0)) << 8 * (res + 1 & 3);
+    for (const o of list) from[o.k >> 1] |= (o.k + 2 | (o.res === null ? 0 : o.res + 1 << 3) | (o.red === null ? 0 : o.red + 1 << 6)) << 16 * (o.k & 1);
+    const values = [...fields, [RUNS_ON, p.reduces | p.resizers << 4], [0x9c28, by(0x9c28) & 0xfffffff | ones(n - 1) << 17 | p.resizers << 24 | p.reduces << 28], [0x9c2c, by(0x9c2c) | ones(n - 1) << 17],
+      [0x9c30, by(0x9c30) | (p.resizers & 3) << 30], [0x9c34, 4 | ones(n - 1) << 3 | p.resizers >> 2], ...SOURCES.map((o, i) => [o, from[i]]), [FILTER_AXES, sides[0]], [0x9c50, sides[1]],
+      ...(p.resizers ? [[0x9cd4, 0x2200070]] : []), [FORMATS, 0x20202020], ...(n > 4 ? [[0x9cec, 0x20]] : [])];
+    const pages = (value) => list.flatMap((o) => writerPage(MANY.pages[o.k], value)), used = [...MASKS, ...list.flatMap((o) => [MANY.pages[o.k] + 0xa4, ...(o.res === null ? [] : span(MANY.resizers[o.res], MANY.resizers[o.res] + 0x30).map(([x]) => x))])].filter((o) => !MASKS.includes(o));
+    const codes = reduced.map((j) => CODES + 4 * j), need = [...base.need, ...pages(0).map(([o]) => o), ...used, ...codes];
+    return { ...base, a: r(MASK_A), b: r(MASK_B), gate: manyGate(p), need, words: new Set([...need, ...clears]),
+      outs: { list, words: (value) => [...values, ...pages(value), ...clears.map((o) => [o, 0])], stale: new Map([[FORMATS, n > 3 ? ALL : ones(8 * n)], [0x9cec, n > 4 ? 0xff : 0]]) } };
+  }
+  // the outputs 2 to 5 (A-IMGPIPEOLD-11): each one's size, place and map over the first output's picture, or why not
+  others(list, g) {
+    const r = (o) => this.r(o), out = [];
+    for (const { k, res, red } of list) {
+      const what = `the output ${k + 2}`, at = MANY.centre + 12 * k, [w, h] = [r(at + 8) & 0xffff, r(at + 8) >>> 16], x = k < 2 ? r(MANY.x) >>> 16 * k & 0xffff : 0, to = r(MANY.pages[k] + 0xa4), dst = (r(MANY.dst + 4 * k) + 2 * x) >>> 0;
+      if (w < 2 || h < 2 || w & 1) return `${what}: a destination of ${w} x ${h}`;
+      if (x & 1 || 2 * (x + w) > to) return `${what}: the destination's x ${x}, ${w} pixels, at a pitch of ${to} bytes`;
+      if (!this.bus.span(dst, (h - 1) * to + 2 * w)) return `${what}: ${h} rows of ${2 * w} bytes from ${hex8(dst)} (pitch ${to}) are not on the bus's memory`;
+      const o = { dst, pitch: to, w, h, map: null, codes: null, taps: [null, null] };
+      if (res === null) {
+        const want = [[at, -(w - 1) * 2048], [at + 4, -(h - 1) * 2048]].filter(([p, v]) => r(p) !== v >>> 0);
+        if (w !== g.dw || h !== g.dh || want.length) return `${what}, taken as it is: ${w} x ${h}, not the first's ${g.dw} x ${g.dh}`;
+      } else {
+        const p = MANY.resizers[res], q = (n) => r(p + n), axes = q(0xc);
+        if (red !== null) {
+          const v = r(CODES + 4 * red);
+          o.codes = [v & 0xff, v >>> 8 & 0xff];
+          if (v >>> 16 || o.codes.some((c) => !PRE_CODES.includes(c)) || !v) return `${what}: the reduction's codes ${hex8(v)}`;
+        }
+        const [fx, fy] = o.codes ? o.codes.map((c) => c + 1) : [1, 1], [mw, mh] = [Math.floor(g.dw / fx), Math.floor(g.dh / fy)], [ax, ay] = [q(4), q(8)];
+        if (q(0) || q(0x18) || q(0x30) || axes > 3 || [4, 8, 0xc, 0x10, 0x14].some((n) => q(n) !== q(n + 0x18))) return `${what}: the resizer's page ${name(p)}: not one that was recorded`;
+        for (const [i, n] of [0x10, 0x14].entries()) {
+          if (!(axes >> i & 1)) continue;
+          const v = q(n), t = [0, 1, 2].map((b) => v << 24 - 8 * b >> 24);
+          if (v >>> 24 || t[0] + 2 * t[1] + 2 * t[2] !== TAPS / 4) return `${what}: the resizer's taps ${name(p + n)} ${hex8(v)} do not make ${TAPS / 4}`;
+          o.taps[i] = t.map((c) => 4 * c);
+        }
+        // the first and the last place, in 1/4096 of a pixel of the picture that the resizer sees
+        const from = (m, c, f) => Math.round(((m - 1) * 2048) + s32(c) / f), x0 = from(mw, r(at), fx), y0 = from(mh, r(at + 4), fy), x1 = x0 + ax * (w - 1), y1 = y0 + ay * (h - 1);
+        if (!ax || !ay || x0 < 0 || y0 < 0 || x1 > (mw - 1) * 4096 || y1 > (mh - 1) * 4096) return `${what}: the places ${x0 / 4096}..${x1 / 4096} x ${y0 / 4096}..${y1 / 4096} leave the source's ${mw} x ${mh}`;
+        o.map = { dw: w, dh: h, ax, ay, x0, y0, bytes: 2 * w };
+      }
+      out.push(o);
+    }
+    return out;
   }
   // A-IMGPIPEOLD-8: the next part of a stream, from the bytes the decoder has to the length +0x2a0c gives now: the run
   // where the stream is whole within it, the codec's stop where it is not, or the reason it is refused
@@ -373,35 +571,45 @@ export class ImgPipeOld {
     this.feed = null;
     return `${hex8(v)} with the length ${hex8(r(LIMIT))} and the enables ${hex8(r(WHOLE))}, ${hex8(r(PARTS))} while the codec waits for the rest of its stream: not its go on`;
   }
-  // One program computed from its source's planes (A-IMGPIPEOLD-4, A-IMGPIPEOLD-2), its end RUN_NS on; more: what else
-  // the log says of it
-  run({ k, g, axes, luma }, src, more = {}) {
+  // what the resizer makes of a source's planes (A-IMGPIPEOLD-4, A-IMGPIPEOLD-2)
+  picture({ k, g, axes, luma, tones }, src) {
     if (k.reduce) reducePlanes(src.components, g.codes[0] + 1, g.codes[1] + 1);
     const [cy, cb, cr] = src.components;
     if (k.filter) for (const x of [cy, cb, cr]) x.samples = axes & 2 ? prefilter(axes & 1 ? prefilter(x.samples, x.width, x.height, g.taps[0], true) : x.samples, x.width, x.height, g.taps[1], false) : prefilter(x.samples, x.width, x.height, g.taps[0], true);
     const at = { ...g, bytes: 2 * g.dw, x0: g.x0 - 4096 * src.c0, y0: g.y0 - 4096 * src.r0 };
     let out = k.map ? resample(cy.samples, cb.samples, cr.samples, cy.width, cb.width, at) : this.part(cy, cb, cr, at);
+    if (tones) colour(tones, out);
     if (luma) out = out.filter((_, i) => i % 2 === 0);                 // A-IMGPIPEOLD-6
     if (g.dir) out = luma ? turnBytes(out, g.dw, g.dh, g.dir) : turn(out, g.dw, g.dh, g.dir).out;      // A-IMGPIPEOLD-7
+    return out;
+  }
+  // One program computed from its source's planes (A-IMGPIPEOLD-4, A-IMGPIPEOLD-2), its end RUN_NS on; more: what else
+  // the log says of it
+  run(job, src, more = {}) {
+    const { k, g, axes, luma, tones, outs } = job, out = this.picture(job, src);
+    const extra = outs.map((o) => ({ dst: o.dst, pitch: o.pitch, row: 2 * o.w, rows: o.h, out: scaled(out, g.dw, g.dh, o) }));      // A-IMGPIPEOLD-11 (none with a turn or the luma alone)
     this.runs += 1;
     if (k.reduce) this.reduced_runs += 1;
     if (!k.codec) this.memory_runs += 1;
     if (!k.map) this.plain_runs += 1;
+    if (tones) this.colour_runs += 1;
+    if (tones?.m) this.matrix_runs += 1;
     if (luma) this.luma_runs += 1;
+    if (outs.length) this.many_runs += 1;
     if (g.dir) this.turned_runs += 1;
     if (g.v420) this.v420_runs += 1;
     if (src.rec.stream_size) this.odd_runs += 1;
     if (src.codec) this.work_runs += 1;
-    this.pending = { out, row: g.bytes, codec: src.codec ?? null, rec: { n: this.runs, t_ns: this.clock.t, ...src.rec, width: g.w, height: g.h, work: k.codec ? g.work : null,
+    this.pending = { out, row: g.bytes, extra, codec: src.codec ?? null, rec: { n: this.runs, t_ns: this.clock.t, ...src.rec, width: g.w, height: g.h, work: k.codec ? g.work : null,
       dst: g.dst, pitch: g.pitch, dst_width: g.tw, dst_height: g.th, dst_x: g.x, step: [g.ax, g.ay], from: [g.x0, g.y0], taps: [axes & 1 ? g.taps[0] : null, axes & 2 ? g.taps[1] : null],
-      ...(k.reduce ? { reduction: g.codes, reduced: g.size } : {}), ...(k.map ? {} : { full: true }), ...(g.whole ? {} : { part: true }), ...(luma ? { luma } : {}), ...(g.dir ? { turn: g.dir } : {}), ...more } };
+      ...(k.reduce ? { reduction: g.codes, reduced: g.size } : {}), ...(k.map ? {} : { full: true }), ...(g.whole ? {} : { part: true }), ...(luma ? { luma } : {}), ...(tones ? { tones } : {}), ...(g.dir ? { turn: g.dir } : {}), ...(outs.length ? { outs: outs.map((o) => ({ dst: o.dst, pitch: o.pitch, width: o.w, height: o.h, reduction: o.codes, step: o.map && [o.map.ax, o.map.ay], taps: o.taps })) } : {}), ...more } };
     this.due = this.clock.t + RUN_NS;
     return null;
   }
   // The decode alone: the codec's whole picture in the work buffer (A-IMGPIPEOLD-3), which must be on the bus's memory
   alone(k) {
     const r = (o) => this.r(o), w = 16 * r(W.mcu_cols), h = 8 * r(W.mcu_rows), pitch = r(W.work_pitch);
-    const want = [...k.fixed, [W.mcu_cols_b, r(W.mcu_cols)], [W.work_pitch, 2 * ceil(w, 32)], [W.work_rows, h * pitch]], other = want.filter(([o, v]) => r(o) !== v >>> 0);
+    const want = [...new Map([...k.fixed, ...this.stay(0).filter(([o]) => k.fixed.has(o))]), [W.mcu_cols_b, r(W.mcu_cols)], [W.work_pitch, 2 * ceil(w, 32)], [W.work_rows, h * pitch]], other = want.filter(([o, v]) => this.differs(o, v));
     if (this.program || !w || !h || other.length) return `the words ${other.map(([o, v]) => `${name(o)} ${hex8(r(o))} (${hex8(v)})`).join(', ')} of ${w} x ${h}, a resizer's program of ${this.program} words: not the decode alone`;
     const src = this.file({ w, h, spitch: pitch, work: r(W.work) }, this.decode(new JpegStream(), r(W.stream)));
     if (typeof src === 'string') return src;
@@ -449,7 +657,7 @@ export class ImgPipeOld {
   // The words that go with the picture, each as the library makes it from the request (X), or why not: the source's
   // size w x h and pitch, the destination, and the map from the picture the resizer sees (reduced, with the reduction's
   // codes)
-  geometry(k, { luma = false, axes = 3, v420 = false, dir = 0 } = {}) {
+  geometry(k, { luma = false, axes = 3, v420 = false, dir = 0, ring = false } = {}) {
     const r = (o) => this.r(o), size = (v) => [v & 0xffff, v >>> 16], [w, h] = size(r(W.src_size)), [dw, dh] = size(r(W.dst_size));
     if (!w || !h) return `a source of ${w} x ${h}`;
     if (dw < 2 || dh < 2 || (dw & 1)) return `a destination of ${dw} x ${dh}`;
@@ -465,12 +673,13 @@ export class ImgPipeOld {
     // centres. A file is always taken whole
     const step = (n, m) => Math.floor(((n - 1) * 4096) / (m - 1)), ax = k.map ? r(W.ax) : 4096, ay = k.map ? r(W.ay) : 4096;
     const [lx, ly] = size(r(W.dst_last)), px = (lx - (dw - 1)) / 2, py = (ly - (dh - 1)) / 2;      // (without the map: the part's first pixel)
-    const want = [[W.dcx, -(dw - 1) * 2048], [W.dcy, -(dh - 1) * 2048], [W.src_area, k.codec ? ceil(w, 16) * h : (spitch / 2) * h], [W.in_pitch, spitch], [W.tile_rows, k.codec ? r(W.tile) >>> 16 : dh]];
+    const want = [[W.dcx, -(dw - 1) * 2048], [W.dcy, -(dh - 1) * 2048], [W.src_area, k.codec ? ceil(w, 16) * h : (spitch / 2) * h], [W.in_pitch, spitch], [W.tile_rows, k.codec ? r(W.tile) >>> 16 : ring ? 8 * (r(0x288c) >>> 16) : dh]];
     if (k.map) want.push([W.ccx, r(W.cx)], [W.ccy, r(W.cy)], [W.cax, ax], [W.cay, ay], [W.x0, Math.trunc((-ax * (dw - 1)) / 2)], [W.y0, Math.trunc((-ay * (dh - 1)) / 2)], [W.dst_last, (dh - 1) * 65536 + dw - 1]);
-    if (k.map && (k.codec || codes)) want.push([W.cx, (mw - odd[0] - 1) * 8], [W.cy, (mh - odd[1] - 1) * 8], [W.ax, step(mw, dw)], [W.ay, step(mh, dh)]);
+    // (a picture in memory may be read in part behind the reduction too: X, the enlarged view of 5184 x 3888)
+    if (k.map && k.codec) want.push([W.cx, (mw - odd[0] - 1) * 8], [W.cy, (mh - odd[1] - 1) * 8], [W.ax, step(mw, dw)], [W.ay, step(mh, dh)]);
     if (k.filter) want.push([W.tap_x_b, r(W.tap_x)], [W.tap_x2_b, r(W.tap_x2)], [W.tap_y_b, r(W.tap_y)], [W.tap_y2_b, r(W.tap_y2)]);
-    if (k.codec) want.push([W.work_pitch, spitch], [W.work_rows, lines * spitch], [W.mcu_cols, cols], [W.mcu_cols_b, cols], [W.mcu_rows, rows], [W.mcu_rows_b, rows], [W.src, r(W.work)]);
-    const off = want.filter(([o, v]) => r(o) !== v >>> 0);
+    if (k.codec) want.push([W.work_pitch, spitch], [W.work_rows, lines * spitch], [W.mcu_cols, cols], [W.mcu_cols_b, cols], [W.mcu_rows, rows], [W.mcu_rows_b, ((this.enc.left.get(W.mcu_rows_b) ?? 0) + rows) >>> 0], [W.src, r(W.work)]);
+    const off = want.filter(([o, v]) => this.differs(o, v));
     if (off.length) return `${off.map(([o, v]) => `${name(o)} ${hex8(r(o))} (${hex8(v)})`).join(', ')}: not the words of ${w} x ${h} to ${dw} x ${dh}${k.codec ? ' (a part of a file is not modelled)' : ''}`;
     // the first and last pixel's place in the source, 1/4096 of a pixel
     const x0 = k.map ? r(W.cx) * 256 + s32(r(W.x0)) : px * 4096, y0 = k.map ? r(W.cy) * 256 + s32(r(W.y0)) : py * 4096, x1 = x0 + ax * (dw - 1), y1 = y0 + ay * (dh - 1);
@@ -485,7 +694,7 @@ export class ImgPipeOld {
     if (!luma && dir && tw & 1) return `a turned picture of ${tw} x ${th}: an odd width in pixel pairs is not modelled`;
     if (luma && x) return `a luma output at the destination's x ${x}: only 0 is modelled`;
     if ((x & 1) || 2 * x + bytes > to) return `the destination's x ${x}, ${tw} pixels, at a pitch of ${to} bytes`;
-    if (!this.bus.span(dst, (th - 1) * to + bytes)) return `the destination's ${th} rows of ${bytes} bytes from ${hex8(dst)} (pitch ${to}) are not on the bus's memory`;
+    if (!ring && !this.bus.span(dst, (th - 1) * to + bytes)) return `the destination's ${th} rows of ${bytes} bytes from ${hex8(dst)} (pitch ${to}) are not on the bus's memory`;
     return { w, h, spitch, size: [mw, mh], codes, filter: k.filter, dw, dh, tw, th, dir, v420, ax, ay, x0, y0, x1, y1, taps, whole, x, pitch: to, bytes, dst, work: r(W.work) };
   }
   // the stream at addr from the bytes the decoder has to its EOI, read in pieces, each as long as all before it: the
@@ -515,19 +724,30 @@ export class ImgPipeOld {
   // the lab clock: the codec's rows and the destination's written, the end raised
   complete(at) {
     if (this.due > at) return;
+    if (this.still) { this.still.complete(); return; }
     if (this.feed) {                                                   // A-IMGPIPEOLD-8: the codec at the stream's length so far
       this.due = Infinity; this.waiting = true;
       this.regs.set(END[0], (this.r(END[0]) | STOP) >>> 0);
       this.update(); return;
     }
-    const { rec, out, row, codec, alone } = this.pending;
+    if (this.enc.job) {                                                // imgencold.mjs
+      const end = this.enc.complete();
+      if (end) this.end(end.rec, end.bits | (end.scaled ? END[1] : 0), end.scaled);
+      return;
+    }
+    const { rec, out, row, codec, alone, extra = [] } = this.pending;
     this.due = Infinity; this.pending = null;
     if (codec) for (let y = 0; y < codec.rows; y++) this.bus.write(codec.dst + y * codec.pitch, codec.out, y * codec.row, codec.row);
     if (out) for (let y = 0; y < rec.dst_height; y++) this.bus.write(rec.dst + y * rec.pitch, out, y * row, row);
+    for (const o of extra) for (let y = 0; y < o.rows; y++) this.bus.write(o.dst + y * o.pitch, o.out, y * o.row, o.row);
+    this.end(rec, alone ? END_ONLY : END[1], !alone);
+  }
+  // a run logged and its end raised: +0x070's bits, and the resizer's where it ran
+  end(rec, bits, resizer) {
     this.log.push(rec);
     if (this.log.length > RUNS_KEPT) this.log.shift();
-    if (!alone) this.regs.set(RSZ_STATUS, this.r(RSZ_STATUS) | RSZ_END);
-    this.regs.set(END[0], (this.r(END[0]) | (alone ? END_ONLY : END[1])) >>> 0);
+    if (resizer) this.regs.set(RSZ_STATUS, this.r(RSZ_STATUS) | RSZ_END);
+    this.regs.set(END[0], (this.r(END[0]) | bits) >>> 0);
     this.update();
   }
   // the newest run, or null before the first end

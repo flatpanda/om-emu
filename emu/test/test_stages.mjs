@@ -1,4 +1,4 @@
-// The still's stage builders on stock firmware, called standalone (docs/hle-gaps/4.3.md 4.3.12, "The still's stage
+// The still's stage builders on stock firmware, called standalone (docs/hle-gaps/4.3a.md 4.3.12, "The still's stage
 // builders"): on E122, E143 and E147 each builder of the family the image library's stage list calls for a still
 // (the RGB gamma stage, the six-axis colour builder, the COLOR stage and its HSL builder, the luminance-LUT builder and
 // its tone selector's wrapper, the tone step, the chroma control, and beside the list the YC packing builder with the

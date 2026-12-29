@@ -16,7 +16,8 @@ import { createMachine } from '../src/machine.mjs';
 import { BUS } from '../src/core/mem.mjs';
 import { BOARD } from '../src/fw/board.mjs';
 import { RUN_NS } from '../src/dev/imgpipe.mjs';
-import { packRow, unpackRow } from '../src/dev/imgraw.mjs';
+import { AFTER_STILL, packRow, unpackRow } from '../src/dev/imgraw.mjs';
+import { STAND_INS } from '../src/lab/playui.mjs';
 
 const W = 40, H = 6, PITCH = 128, BYTES = 64;
 const throwsAs = (fn, what) => { try { fn(); return false; } catch (e) { if (e !== what) throw e; return true; } };
@@ -130,6 +131,18 @@ export function imgrawUnits() {
   put(A, (x, y) => fa(x, y) + d(x, y) - 256); put(B, d);
   ok(wrong(run(less, sums), fa) === 0, 'kind 2 with the words of a sum left in the unit: the same difference');
   put(A, fa); put(B, (x) => (x < 20 ? 2000 : 50));
+  // the words a developed still leaves in the page (4.3.126): stage 23's and its output's, which none of these kinds
+  // uses
+  const left = { 0x8bc: 0x80, 0xdac: 0x20002, 0xdb0: 2, 0xdb4: 0x80, 0xdbc: 0x80, 0xdc4: 0x80 }, clean = JSON.stringify(run(k1));
+  ok(JSON.stringify(run(k1, left)) === clean && JSON.stringify(run(sum)) === JSON.stringify(run(sum, { 0x8bc: 0x80 })), 'kinds 1 and 11 with the words of a still\'s last conversion left: the same frames');
+  put(B, d);
+  ok(JSON.stringify(run(less)) === JSON.stringify(run(less, left)), 'kind 2 too');
+  put(B, fb);
+  ok(wrong(run(pair, left), both) === 0 && wrong(get(OUT3), both) === 0, 'and kind 11 with two outputs');
+  put(B, (x) => (x < 20 ? 2000 : 50));
+  // that they have no part is an assumption, and a session's list says so with the run
+  const told = (n) => /\+0x8bc = 0x80 of the output and \+0xdac\.\.\+0xdc4 of stage 23.*no part in the result \(I; what \+0x8bc does is not read/.test(STAND_INS[n]);
+  ok(told('A-IMGRAW-1') && told('A-IMGRAW-2') && [...AFTER_STILL.keys()].every((o) => o === 0x8bc || (o >= 0xdac && o <= 0xdc4)), `the words let through are named: ${[...AFTER_STILL.keys()].map((o) => o.toString(16))}`);
   // the refusals: each a bus error with its reason, no run started
   const refused = (re, q, over, skip) => { said = ''; const n = u.raw_runs, r = throwsAs(() => { set(q, over, skip); wr(0x0f4, 0); }, BUS); const yes = r && re.test(said) && u.raw_runs === n && !u.busy(); u.written.clear(); return yes; };
   for (const [what, re, q, over, skip] of [
@@ -147,6 +160,8 @@ export function imgrawUnits() {
     ['another word of the dark frame\'s unit', /\+0x2938 0x00000002/, less, { 0x2938: 2 }],
     ['a word of neither kind', /\+0x2940 0x00300000/, sum, { 0x2940: 0x300000 }],
     ['no gain', /the unit's/, less, { 0x293c: 1024 }],
+    ['another +0x8bc than a still leaves', /\+0x8bc 0x00000040/, k1, { 0x8bc: 0x40 }],
+    ['another word of stage 23 than a still leaves', /\+0xdac 0x00020003/, k1, { 0xdac: 0x20003 }],
     ['a go word', /the raw program's go \+0x24/, sum, { 0x024: 0 }],
     ['a second output of another size', /the second output's \+0xb5b8/, pair, { 0xb5b8: 3 << 16 | 20 }],
     ['a second output off the bus\'s memory', /the second destination's 6 rows of 64 bytes from 0x01000000/, pair, { 0xb564: 0x100000 }],

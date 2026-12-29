@@ -75,7 +75,7 @@ export function job9(code, { frames, w, h, blacks, clip, black }, options) {
   }, options);
   return { got: pixels(target, w, h), cycles };
 }
-export function want9({ frames, w, h, blacks, clip, black }, { half = false, late = false } = {}) {
+export function want9({ frames, w, h, blacks, clip, black }, { half = true, late = false } = {}) {
   const n = frames.length, factor = Math.ceil(2 ** 19 / n);
   return Uint16Array.from({ length: w * h }, (_, i) => {
     const s = site(i % w, Math.floor(i / w));

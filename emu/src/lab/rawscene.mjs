@@ -193,9 +193,9 @@ function summed(n, frame, levels, who, of) {
   return [...size, sum];
 }
 // Job 9's output for a sum v of n frames (D but for the rounding, A-NDSUM-1; src/lab/dspeng.mjs): v x ceil(2^19 / n) >> 19,
-// plus the target's black level, held to 12 bits. The factor is rounded up, so the mean of equal frames is exact
+// rounded half up, plus the target's black level, held to 12 bits
 const ND_SHIFT = 19;
-const ndValue = (n, target) => { const factor = Math.ceil(2 ** ND_SHIFT / n); return (v, s) => held(Math.floor(v * factor / 2 ** ND_SHIFT) + target[s]); };
+const ndValue = (n, target) => { const factor = Math.ceil(2 ** ND_SHIFT / n); return (v, s) => held(Math.floor(v * factor / 2 ** ND_SHIFT + 0.5) + target[s]); };
 // The mean of n such frames as job 9 makes it, as one packed Bayer frame of G. noise: one frame's, as sceneRaw's; job:
 // {blacks, clips, target: the four sites'} in 12 bits, by default the levels' black everywhere and no clip
 export function meanRaw(n, frame, G, levels, noise = null, job = even(n, levels.black)) {

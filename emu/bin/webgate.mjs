@@ -46,7 +46,7 @@ import http from 'node:http';
 import { execFile } from 'node:child_process';
 import { createHash } from '../src/util/sha256.mjs';
 import { labFirmware, labNand } from '../src/fw/labfw.mjs';
-import { extractSource, decodeExtract } from '../src/fw/nand.mjs';
+import { extractSource, decodeExtract, nandSource } from '../src/fw/nand.mjs';
 import { MODEL, MODEL_INFO, LAB_MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
 import { runScenario, playWorkload } from '../web/runner.mjs';
 import { rgbaOf } from '../web/frame.mjs';
@@ -315,9 +315,10 @@ for (let k = 1; k < ROUNDS; k++) {
 // ---- B6: the page
 function nodeSession(sent) {
   // node's run of the inputs the page sent, one at a time, as the Worker took them (idle off), and every frame's RGBA
-  const a = { ...PLAYER_PARSER, no_browser: true, out: '<out>', no_wait_on_error: false, idle: 'off' };
+  const a = { ...PLAYER_PARSER, no_browser: true, out: '<out>', no_wait_on_error: false, idle: 'off', dml: 'auto' };        // (auto: the page's, with the .BIN)
   const rgbaSha = new Map();
-  const pl = new Player(a, { rom, resBlock: prefix, ...nand, createHash, wallClock: () => performance.now() / 1000,
+  const large = (addr, n) => { const f = fileReader(BIN); try { return nandSource(f.read, fw.blocks).read(addr, n); } finally { f.close(); } };
+  const pl = new Player(a, { rom, resBlock: prefix, ...nand, nand: { ...nand.nand, large }, createHash, wallClock: () => performance.now() / 1000,
     onFrame: (w, h, raw, meta) => { rgbaSha.set(meta.sha16, createHash('sha256').update(rgbaOf(w, h, raw)).digest('hex').slice(0, 16)); } });
   const api = new PlayApi(pl, { tables: Tables.of(rom), frameRgba: rgbaOf });
   try { pl.open_session(); } catch (e) { if (!(e instanceof LabError)) throw e; pl.set_phase('error', pl.describe(e)); }

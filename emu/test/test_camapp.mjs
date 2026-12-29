@@ -316,7 +316,7 @@ export async function heapSession() {
 // 19 since 2026-11-11, 21 before, when PLAY's return wrote MODE_SELF_SHOT_BEAUTY
 // (679) and MODE_SELF_SHOT_CUSTOM (680) besides 2108: the application writes those two only where the Fn lever stands
 // at API_LEVER_SW_2 with MODE_AF_CHANGE still 0, the state the refused setFocusModeChange left the lab in (X: the same
-// three writes again with S-SEQSTANDBY's standby taken away and the lever moved; docs/hle-gaps/4.3.md 4.3.8)
+// three writes again with S-SEQSTANDBY's standby taken away and the lever moved; docs/hle-gaps/4.3a.md 4.3.8)
 const HEAP_BLOCK = 256;
 const HEAP_KINDS = [['event 294', HEAP_BLOCK, 0x60EF3504], ['event 0x60dcb42c', HEAP_BLOCK, 0x60DCB42C], ['S-RPC request', HEAP_BLOCK, 0x60DE54E8]];
 const HEAP_PASS_KEPT = { default: { 'event 294': 16, 'event 0x60dcb42c': 1, 'S-RPC request': 5 }, components: { 'S-RPC request': 5 } };
@@ -384,19 +384,19 @@ export async function heapWorkloadSession() {
 // histogram's registers HIST1, HISTAREA1..3, HIST2 and HIST3 compose under A-VSCHIST-3, docs/hle-gaps/4.2.md 4.2.4)
 // (until 2026-11-11 the start, with the Fn lever at API_LEVER_SW_2, also sent 958 and 1515, setAelState's, and 955,
 // endMfAssist's, after its setFocusModeChange(1), with 994 between them: the lever's change to API_LEVER_SW_2 sends
-// them now, test_fnlever.mjs; docs/hle-gaps/4.3.md 4.3.8)
+// them now, test_fnlever.mjs; docs/hle-gaps/4.3a.md 4.3.8)
 // (until the monitor's normal start, 2026-12-13, also 1045 after 1065: the function 0x5105a258 takes the API 0x201aa
 // (0x50b53c2b, whose call 0x50ae0e7d sends 1045, X: from 0x5105a2e6 at 3290 ms) only behind 0x51051725, which answers 1
 // where MONITOR_POSITION (0x510516d7) reads 4, the selfie position (D; docs/hle-gaps/4.7.md 4.7.24); the mutant
 // monpins-selfie sends it again, X)
 const START_TRAS = [415, 598, 614, 990, 1001, 1061, 992, 1503, 994, 1065, 938, 974];
 const NATIVE_RESULT = { 992: 0xF0000058 };
-// the imgpro unit's run as the menu opens (docs/hle-gaps/4.3.md 4.3.1; X): kind 14's rectangle fill (op 3, mode 5) of the
+// the imgpro unit's run as the menu opens (docs/hle-gaps/4.3a.md 4.3.1; X): kind 14's rectangle fill (op 3, mode 5) of the
 // through image's bank, 600 rows of 1800 bytes (900 pixels) at a pitch of 11136 bytes, with the YCbCr pair 0x800b800b
 // (Y 0x0b, Cb and Cr 0x80); the GUI states the menu, playback and their returns reach
 const MENU_FILL = { op: 3, mode: 5, dst: 0x98D4D800, bytes: 1800, rows: 600, pitch: 11136, value: 0x800B800B };
 const GUI_MENU = '0x0b02', GUI_SHOOTING = '0x0108', GUI_NO_PICTURE = '0x0505';
-// the next stops (docs/hle-gaps/4.3.md 4.3.2; D unless tagged):
+// the next stops (docs/hle-gaps/4.3a.md 4.3.2; D unless tagged):
 //   CapThr's state word (getter 0x50bcccc9), whose top byte 1 the sequence parts' S1 guard 0x50bcdef7 asks for (X: 2
 //   before the menu, the static 0x02010202; 1 after it closes)
 //   playback: Play_Get_Picture_Header_Info's getter in the play module (0x518b629e) has its code in d2 at
@@ -512,7 +512,7 @@ export async function traRoutingSession() {
         `${tag}: over two passes of S1 and S2 the OXF events kept ${n0} -> ${oxf()}, S2's 1030 answered natively (${JSON.stringify([...new Set(shots.map(([id]) => id))])})`);
       ok(s.status().gui === '0x0108', `${tag}: the shooting screen after the passes: ${s.status().gui}`);
       // the menu: DISPLAY cmd 15 waits for the run's end (S-HISTEND), E_OK within two frames; then udf07, the imgpro
-      // unit's fill and the image player's stage 9 (docs/hle-gaps/4.3.md 4.3.1): the menu opens
+      // unit's fill and the image player's stage 9 (docs/hle-gaps/4.3a.md 4.3.1): the menu opens
       const unit = lab.sim.m.devices.imgpro, runs0 = unit.runs;
       const key = (k) => { const rec = s.key(k, 'down'); s.camapp.pump(); idle(100); s.key(k, 'up'); s.camapp.pump(); idle(800); return [s.status().gui, rec]; };
       const t15 = lab.lab_time();
@@ -537,7 +537,7 @@ export async function traRoutingSession() {
         `${tag}: MENU closes the menu (${closed}); CapThr's state word's top byte ${thr0} before the menu, ${thr1} after`);
       // playback shows No Picture although the card holds the passes' pictures: the play module does not run, S-MODACK
       // answers its Play_Picture request, and Play_Get_Picture_Header_Info's getter finds the picture not loaded, so
-      // the play capability's state goes to 4 (docs/hle-gaps/4.3.md 4.3.2)
+      // the play capability's state goes to 4 (docs/hle-gaps/4.3a.md 4.3.2)
       const codes = [];
       lab.observe(HEADER_INFO_CODE, (l, r) => codes.push(r.d2 & 0xFFFF), 'test: the header info getter\'s code');
       const [play] = key('play'), cap = lab.sim.read(PLAY_CAP_STATE, 2), capState = cap[0] | cap[1] << 8;
@@ -619,7 +619,7 @@ export async function traRoutingSession() {
 // camapp 1's below, run with --cpu2 stand-in (S-MODACK answers the GUI's histogram sends); with --cpu2 native
 // OSD_DRAW_CPU2's histogram adds bin 5's column (the firmware's 64 in bin 5 for an IMG1 that is off, A-VSCHIST-2)
 // and nothing else: two columns of the histogram box (FRAMES_HIST_COLUMN)
-// Against camapp 1 (docs/hle-gaps/4.3.md 4.3.8, which supersedes 4.3.7's AF item; X): the shooting screen's focus mode is
+// Against camapp 1 (docs/hle-gaps/4.3a.md 4.3.8, which supersedes 4.3.7's AF item; X): the shooting screen's focus mode is
 // MODE_AF_CHANGE (535), which the application sets from the Fn lever (the factory lever function 4) and which
 // OlyHfwOpeShoot writes only behind its standby gate (LEVER_GATE: d0 at the return of setFocusModeChange's call of
 // it). With the lever at the idle image's API_LEVER_SW_1 both camapps hold 0 and show the same screen, S-AF; at
@@ -628,7 +628,7 @@ export async function traRoutingSession() {
 // from S-SEQSTANDBY (the lab's own call of the query still reads 100: only the gate's is answered); back at
 // API_LEVER_SW_1 both write 0 and show the start's frame. Control: camapp 1 with S-SEQSTANDBY's standby taken away
 // is refused at the gate (0), keeps 0 and its frame, as before 2026-11-11. The menu's movie Card Slot Settings row
-// (docs/hle-gaps/4.3.md 4.3.7) is greyed unless both slots' media flags (MEDIA_FLAGS, 15261 and 15262) are 1. Since
+// (docs/hle-gaps/4.3a.md 4.3.7) is greyed unless both slots' media flags (MEDIA_FLAGS, 15261 and 15262) are 1. Since
 // 2026-11-11 (docs/hle-gaps/4.8.md 4.8.12) the lab's second card slot is empty by default: camapp 3's media manager finds
 // no card there (api_media's status of that slot SLOT2_STATUS, 1) and leaves the flags 1 and 0, as S-CARD does in
 // camapp 1, so the two menus are the same word for word, the row grey; with both flags set through the store's setter
@@ -734,7 +734,7 @@ export async function camapp3FramesSession() {
       `--cpu2 native: OSD_DRAW_CPU2's histogram changes ${diff.length} pixels in ${JSON.stringify(box)}, want ${FRAMES_HIST_COLUMN.pixels} in ${JSON.stringify(FRAMES_HIST_COLUMN.box)}`);
   } else ok(false, 'the two shooting frames for the histogram comparison');
   // the pinned differences against camapp 1, whose histogram is drawn (livehist.mjs) where camapp 3's is not without CPU 2
-  // native: FRAMES_HIST_COLUMN, and none against the frame with it (FRAMES_AF_MODE, FRAMES_SLOT_ROW; docs/hle-gaps/4.3.md 4.3.7)
+  // native: FRAMES_HIST_COLUMN, and none against the frame with it (FRAMES_AF_MODE, FRAMES_SLOT_ROW; docs/hle-gaps/4.3a.md 4.3.7)
   const [c3, c1] = [pinned['camapp 3'], pinned['camapp 1']], same = (d, want) => d.pixels === want.pixels && JSON.stringify(d.box) === JSON.stringify(want.box);
   const keys = ['start', 'menu', 'before', 'lever', 'back'];
   const frames = keys.every((k) => Array.isArray(c3?.[k]) && Array.isArray(c1?.[k])) && Array.isArray(c1?.flagged);

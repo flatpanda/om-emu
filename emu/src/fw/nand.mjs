@@ -204,6 +204,21 @@ export function subIndexOf(rom, base, size, type) {
 // res_nand.sprites: E134, E139, E144, E148, whose GPU drawings the lab does not make): without the type 0x8006's, 1 to
 // 7 MB there
 export const keptResources = (rom, base, size, sprites = true) => [...KEPT_RESOURCES.filter((k) => sprites || k.type !== 0x8006), { ...SETTING_NAMES, sub: subIndexOf(rom, base, size, SETTING_NAMES.type) }];
+// The records of a type of the large-data block, 0x8001 and on, by the block's own indexes, as res_read finds them:
+// [{address, size}] in the order of their ids. nand: a view of the NAND (an extract's has the indexes); the rest is
+// subIndexOf's
+export const LEARNING_TYPE = 0x800f;             // the subject networks' learning data (src/lab/mdet.mjs)
+export function recordsOf(nand, rom, base, size, type) {
+  const large = nand.areas.find((a) => a.flags === LARGE_DATA_FLAGS);
+  if (!large) throw new NandError('NAND: no large-data block');
+  const entries = (at) => {
+    const first = nandIndex(nand.read(at, NAND_HEAD + INDEX_ENTRY)).entries[0];
+    return first ? nandIndex(nand.read(at, first.address - at)).entries : [];
+  };
+  const sub = subIndexOf(rom, base, size, type), at = entries(large.load)[sub]?.address;
+  if (at === undefined) throw new NandError(`resource type 0x${type.toString(16)}: the large-data block has no sub-index ${sub}`);
+  return entries(at);
+}
 export async function nandExtract(areas, read, { skip = [], keep = KEPT_RESOURCES } = {}) {
   const ranges = [];
   const add = (a, n) => { if (n > 0) ranges.push([a, a + n]); };

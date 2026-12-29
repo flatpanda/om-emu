@@ -15,14 +15,14 @@
 // REC_IMAGE's and one the object-name list's, so nothing else posts to it (D). REC_FILE (task 27, 0x5053f1a4) waits on
 // flag 265 (0x60043182) for the pattern 3: 2 the queue (its receive 0x5054dd40, 316 bytes, then the handler 0x5053f354,
 // which returns to 0x5053f20d), 1 REC's packet ring (its receive 0x5054ebc8(1), then the same handler, returning to
-// 0x5053f249). The queue post after the image is not a normal JPEG's (E143, docs/hle-gaps/4.3.md 4.3.3, D): REC_IMAGE's
+// 0x5053f249). The queue post after the image is not a normal JPEG's (E143, hle-gaps/4.3a.md 4.3.3, D): REC_IMAGE's
 // 0x505422f1 posts there only where 0x5054ca14 gives 0 (Mode 4097 with the record's +38006 not 0 and 0x5054bf6c not 0,
 // which needs the record's +38764 to be 22); a normal JPEG goes into the ring (0x5054eaf0, 120 slots of 316 bytes at
 // 0xa3323a38) and REC_FILE's flag is set across the cores (0x5054de46, by REC's bind table 0xa332ce5c, entry 7:
 // REC_FILE's flag, pattern 1, core 0, then cpu_conn 0x50035afd). E146 and E147 (D): the packet is 276 bytes with other
 // offsets (their dump's), and REC_IMAGE keeps the image's address and size not in it but in an image record of 52
 // bytes that the packet's +180 points at, which REC_IMAGE's task keeps on its stack and inits itself; REC_FILE is
-// task 27 and REC_IMAGE task 28 there too, and a normal JPEG takes the same ring (docs/hle-gaps/4.3.md 4.3.5).
+// task 27 and REC_IMAGE task 28 there too, and a normal JPEG takes the same ring (docs/hle-gaps/4.3a.md 4.3.5).
 // The E144 family's REC version (D on E144, docs/model-survey.md findings 118 to 123): the packet is 300 bytes, every
 // field in it; REC_FILE (task 31 on E144) waits on its queue alone, with no event flag, and REC_IMAGE's
 // rec_make_image_finish posts a still's packet to that queue (S-RECIMAGE's post is that route there); the EXIF init
@@ -75,9 +75,9 @@
 //               bound to its flag (0x5002c285), its 13 settings from id 50674 on reset to their defaults (0x50041dbc;
 //               X: the values the lab's store holds already), properties copied from the settings store (0x5004188b)
 //               and the white-balance preset table 0xa31f1bd0 (0x5039950e), whose rows the EXIF set's gains read
-//               (docs/hle-gaps/4.3.md 4.3.11)
+//               (docs/hle-gaps/4.3a.md 4.3.11)
 //   H-SHOTALLOC (where the rule reads it, fact 'take_shot', src/fw/facts.mjs takeShot: E143, E146, E147;
-//               docs/hle-gaps/4.3.md 4.3.13) the picture's shot in TAKE's shot table, as the camera application takes it
+//               docs/hle-gaps/4.3a.md 4.3.13) the picture's shot in TAKE's shot table, as the camera application takes it
 //               before its take-picture request and gives it back afterwards: CapBuf_TakeBuff's call of api_rec's
 //               take-buffer allocation (API 0x20019), natively before S-EXIFPRM, which has TAKE's own allocation
 //               pick a free id and take the shot's buffers from MM by the kind the settings give (X on the three:
@@ -113,7 +113,7 @@
 //               the image library's parameter set runs natively in REC_IMAGE's task (S-JPEGENC's skip of it dropped;
 //               its status must be 0), which calls REC's white-balance callback into the maker notes' WB_RBLevels
 //   H-TAKEFILLS (where the rule reads them, fact 'take_fills', src/fw/facts.mjs takeFills: E143, E146, E147, with
-//               H-SHOTALLOC's shot; docs/hle-gaps/4.3.md 4.3.13) TAKE's own fills of the shot natively, before the rest of
+//               H-SHOTALLOC's shot; docs/hle-gaps/4.3a.md 4.3.13) TAKE's own fills of the shot natively, before the rest of
 //               S-EXIFPRM, in the still states' order on TAKE's context (0x62a4a358) and a take-picture packet of the
 //               lab's (+0 the shot's id, +8 the flags 0 of api_rec's takePicture for a single still, +60 the exposure
 //               record): RdyStart's mode bytes (0x503c28c7 on the packet), RdyFcsTake's copy (0x503c4509), Standby's
@@ -126,7 +126,7 @@
 //               exposure request at the context's +3144 built, the strobe sequence's still decision 0x501bc976 asked,
 //               its status kept at +3140, which must be 0, and its answer copied back: Sv into the context's +3346,
 //               which takepic copies into +38174; the request's +204 and the context's +3352, which takepic copies
-//               into +6720 and +38160; docs/hle-gaps/4.3.md 4.3.13 item 1c), after H-STBPROP; StlRdy2's shot-record fill (0x503bba51:
+//               into +6720 and +38160; docs/hle-gaps/4.3a.md 4.3.13 item 1c), after H-STBPROP; StlRdy2's shot-record fill (0x503bba51:
 //               the template's copy, the settings fields, the shutter range); StlTake's capture fill (0x503bcaa2: the
 //               camera's clock read into +37800 among its fields), the key (0x503baa2d), the frame count's step
 //               (0x503b23e3) and the fill after the key (0x503bc4fe); since 2026-11-17 then takepic (0x503bcd51, as
@@ -154,7 +154,7 @@
 //               does not run; the rest of it writes the pin block 0x9b800000, which the lab stub refuses, X),
 //               natively once per session, before the first strobe request. Without it the module's property read
 //               (0x501c20e0, the still decision's call at 0x501bca10) finds a row's pointer 0, fetches it and logs
-//               0x24000615 (0x501c2209..0x501c2220; X, twice in the first request). docs/hle-gaps/4.3.md 4.3.13
+//               0x24000615 (0x501c2209..0x501c2220; X, twice in the first request). docs/hle-gaps/4.3a.md 4.3.13
 //   S-AFMKNT    (with H-TAKEFILLS; on TAKE's native route the fill runs natively, take.mjs, docs/hle-gaps/4.3.md 4.3.94)
 //               takepic's AF maker-note fill (0x509b08f0, one caller: takepic's 0x503bceee), the AF module's: its first call (0x508c9bfe) writes the record's crop areas +40858 and +40866 from the AF
 //               point (0x509b01ec, which reads TAKE_FOCUS's context, the pointer 0xa33d9560 that TAKE_FOCUS's
@@ -167,7 +167,7 @@
 //               reads TAKE_FOCUS's context through a null pointer and its callback faults or, with the word set,
 //               logs 0x0f807001 for the missing buffer (X, E143 probes). The stand-in answers the call: the two crop
 //               areas the full frame {0, 0, 1, 1} (I, S-EXIFPRM's before it; the areas are checked against the
-//               rule's rec_file crop), the AF fields left as the template's. docs/hle-gaps/4.3.md 4.3.13
+//               rule's rec_file crop), the AF fields left as the template's. docs/hle-gaps/4.3a.md 4.3.13
 //   S-EXIFPRM   (with H-TAKEFILLS: nothing of the shot's record since 2026-11-17: takepic's copy, the EXIF set and,
 //               through S-AFMKNT, the crop areas are TAKE's own fills'; exif_param checks the settings fields and
 //               takepic's copy against the exposure record)
@@ -182,14 +182,14 @@
 //               0x5054a031..0x5054a0ad's arithmetic (x + 1) * width / xden - 1); the fields REC_IMAGE reads that
 //               TAKE's fill takes from the settings store (below); then, where the rule reads it (exif.set: E143, E146,
 //               E147), the EXIF set natively (0x5042992d, takepic's call at 0x503bd48e with a0 the block;
-//               docs/hle-gaps/4.3.md 4.3.11): the dates (0x5042c16a..0x5042c196: 0x5012bd20 with the format 0x4200 into
+//               hle-gaps/4.3a.md 4.3.11): the dates (0x5042c16a..0x5042c196: 0x5012bd20 with the format 0x4200 into
 //               DateTimeOriginal +4089, copied to CreateDate +4109 and DateTime +1364), the digital zoom ratio +4228
 //               (EXIF 0xa404; X: 0/100, which the header maker 0x504287f1 divides by its denominator), the maker
 //               notes' white-balance gains from H-RECPRECON's table (TAKE's arithmetic block 0x5039821c, 18 calls,
 //               X; with the table's zeros it divides by zero at 0x50398ca5, X) and the shooting values from takepic's
 //               fields (0x503bcdac..0x503bcee1: Tv +38164 and Av +38178 from its exposure record, Sv +38174 from
 //               TAKE's state); before it, where the rule reads them (fact 'take_exposure', src/fw/facts.mjs
-//               takeExposure: E143, E146, E147; docs/hle-gaps/4.3.md 4.3.13), TAKE's exposure as its still states make
+//               takeExposure: E143, E146, E147; docs/hle-gaps/4.3a.md 4.3.13), TAKE's exposure as its still states make
 //               it: StlRdy1's exposure record (96 bytes, a slot of TAKE's ring on the camera, here a record of the
 //               lab's) filled natively by its fill (with the still's flags on E143; E146 and E147 a fill of the
 //               record alone) from the settings store (Tv 41002, 41034, Av 41018, 41082), where the exposure plan
@@ -198,7 +198,7 @@
 //               and takepic's copy of the record's +6, +8, +10, +56, +58 and +60 into +38164, +38172, +38178,
 //               +38170, +38176 and +38180 (the copy alone, not takepic). The fill's own stores do not reach +56, +58
 //               or +60 (D), so those copy the lab record's 0; what the camera's ring slot holds there is not read
-//               (?: docs/hle-gaps/4.3.md 4.3.13). So on E143 ExposureTime is the plan's
+//               (?: docs/hle-gaps/4.3a.md 4.3.13). So on E143 ExposureTime is the plan's
 //               shutter as the set gives it (1/250 s for S-SCENE's default scene, X); E146 and E147 start at a GUI
 //               state where S-EXPOSE does not plan, so a shot before S1 has left it finds the settings 0 (1 s), a
 //               later one the plan's (X). Sv +38174 (TAKE's state) stays 0, so ISO is 25 (REC_IMAGE's; with H-TAKEFILLS's strobe
@@ -218,9 +218,9 @@
 //               PER_ROTATE runs (E144, E148, E139, E137, E142 and E140) Orientation from its getter's code, which
 //               takepic stores and of which the set keeps 6, 3 and 8, else 1 (D; X, the shot of a camera on its side).
 //               The file says what the shooting screen shows (X: the 16 bodies, each at two brightnesses). TAKE's own
-//               fills then run on the 16 (H-TAKEFILLS) and give the rest of the set's values, but for the flash's (the
-//               strobe sequence's fill, not run: 0) and the white balance gains (H-RECWB's step, not run: the
-//               template's; docs/model-survey.md finding 221). Also the record's fields REC_IMAGE
+//               fills then run on the 16 (H-TAKEFILLS), with the strobe sequence's for a shot without a flash, and give the
+//               rest of the set's values, but for the white balance gains (H-RECWB's step, not run: the template's;
+//               docs/model-survey.md finding 221). Also the record's fields REC_IMAGE
 //               reads (below) that TAKE's fill takes from the settings store, each read natively with the
 //               settings read 0x500417da as TAKE's fill reads it (D): the bracket's +38074,
 //               +38076, +38078, +38080 (ids 35217, 38737, 38769, 38785, halfwords) and +38086 (id 40401, a byte), from
@@ -232,10 +232,10 @@
 //               picture mode +38037 (id 38017, or 40209 where it gives 6, as TAKE's fill reads them), the code +38008
 //               (49169) and the art parameter +38772 (17601; E146 and E147 +37689, +37660, +38224), so that the
 //               image library's create takes the constructor the picture mode selects, as on the camera: on E147 at
-//               the creative dial's COLOR, MONO and ART positions not the still constructor (docs/hle-gaps/4.3.md 4.3.12)
+//               the creative dial's COLOR, MONO and ART positions not the still constructor (docs/hle-gaps/4.3a.md 4.3.12)
 //   REC_IMAGE's own task makes the packet's file buffer and header and hands it to REC_FILE natively, from the packet
-//   REC_PREPRO's task posts it (H-RECIMAGE, S-RECREQ; docs/hle-gaps/4.3.md 4.3.3; on E146 and E147 since 2026-11-10, at
-//   the addresses the rule reads, fact 'rec_image', src/fw/facts.mjs recImage, docs/hle-gaps/4.3.md 4.3.5, where the post
+//   REC_PREPRO's task posts it (H-RECIMAGE, S-RECREQ; hle-gaps/4.3a.md 4.3.3; on E146 and E147 since 2026-11-10, at
+//   the addresses the rule reads, fact 'rec_image', src/fw/facts.mjs recImage, docs/hle-gaps/4.3a.md 4.3.5, where the post
 //   to REC_IMAGE's queue is REC_RAWNR's, the task REC_PREPRO posts a normal still to there, D):
 //   H-RECSHARED REC's shared objects' init (0x5054dbe8: the packet rings' heads 0xa33235fc and slots 0xa3323a38, the
 //               flag bind table 0xa332ce5c with REC_FILE's flag at entry 7, its done byte 0xa332ce59), natively before
@@ -245,7 +245,7 @@
 //   H-RECIMGPRO the image library's IRQ attach (0x5048c3a0), its request ids' bitmap clear (0x5048ba3a) and the imgpro
 //               unit's init (0x5050a6b2) natively before the first picture where the application's start did not run
 //               them (camapp 3's H-IMGPROINIT does): REC's header clear asks the unit for a fill (below), whose end
-//               comes as IRQ 300 (docs/hle-gaps/4.3.md 4.3.1)
+//               comes as IRQ 300 (docs/hle-gaps/4.3a.md 4.3.1)
 //   H-RECIMAGE  REC_IMAGE (static task 28, 0x50541c45) started with act_tsk after REC_FILE (I: which call starts it is
 //               not read); it waits on its queue REC_EXEC_IMAGE 70 (its id at 0x60043250; its receive 0x505398bf, 316
 //               bytes) and handles each packet in its own task: rec_bracket_entry and _update (0x5053b1dc, 0x5053b39c:
@@ -255,6 +255,12 @@
 //               encode (S-JPEGENC), rec_jpeg_make_header, BuffAddr1 / BuffSize1), rec_make_image_finish (0x50541ec5) to
 //               0x505422f1, which hands the packet to REC_FILE through REC's ring (above), and pAlive's word cleared
 //               (0x50541d5f), for each frame until rec_bracket_finish (0x5053b761) finds the last done
+//   H-RECRAWNR  (E146 and E147, with OM_EMU_REC_WB=run or develop) REC_RAWNR (static task 32, E146 0x5052fedd, E147
+//               0x5053f112) started with act_tsk before the first still (Mode 4097), whose packet S-RECREQ then posts
+//               to its queue as REC_PREPRO does (E146 0x5052d3d4, D), not to REC_IMAGE's. It decides by itself
+//               (0x5052acc1), takes a buffer of MM's, runs the noise reduction over the shot's Bayer frame (S-RAWNR),
+//               puts the frame's address and its new black levels into the packet (+176, +254..+260) and posts that on
+//               to REC_IMAGE; the development reads the cleaned frame (docs/hle-gaps/4.3.md 4.3.126)
 //   H-RECSOUND  REC_MAIN (static task 29, 0x505396d1) and REC_SOUND (31, 0x50553023) started with act_tsk at the first
 //               sound memo request, after REC_FILE and REC_IMAGE (above; started here if no picture was taken). On the
 //               camera both start in the boot (REC_SOUND at 0x501e98ca, D). The memo's request is the application's
@@ -275,15 +281,16 @@
 //               ObjResponse queue (0x5053984b from its handler, 0x5053f3bb), which no requester owns in the lab
 //               (ObjResponse 0): the reply is taken there and answered as sent. Lab time runs until the reply and until
 //               REC_IMAGE and REC_FILE wait on their inputs again. (S-RECIMAGE on E146 and E147 retired 2026-11-10:
-//               REC_IMAGE runs natively there, its rec_jpeg_exec in its own task; docs/hle-gaps/4.3.md 4.3.5)
+//               REC_IMAGE runs natively there, its rec_jpeg_exec in its own task; docs/hle-gaps/4.3a.md 4.3.5)
 //               An HDR merge's packet (HDR1, HDR2; docs/hle-gaps/4.3.md 4.3.79) is REC_MAIN's own, built natively from
 //               the application's request (request_packet); so is a High Res Shot's on a tripod (4.3.93, 4.3.97)
 //   A-HDRMERGE-1  the merged picture's pixels: the lab's arithmetic on its four captures (scene.mjs mergeFrame); at
 //               RAW + JPEG the .JPG's alone, the .ORF is the second shot's (4.3.109)
 //   A-OLDSUM-1  before the OM-1 a multiple exposure's pixels: its frames' drawn pictures added in linear light
 //               (multiexp.mjs sumPictures; old_several; docs/model-survey.md finding 219)
-//   S-FOCUSMERGE  a Focus Stacking's merged picture: the image library's kind 5 (focusstack.mjs, scene.mjs stackFrame;
-//               docs/hle-gaps/4.3.md 4.3.105); its packet is REC_MAIN's own as well
+//   S-FOCUSDEV, A-FOCUSDEV-1, A-FOCUSBEST-1, H-FOCUSDRAW, S-FOCUSVEC, S-FOCUSDSP, H-FOCUSMDET  a Focus Stacking's merged
+//               picture: the image library's kind 5 runs natively, what it asks of the units is the lab's (focusrun.mjs;
+//               docs/hle-gaps/4.3.md 4.3.123); its packet is REC_MAIN's own as well
 //   S-RAWNR, A-RAWNR-1, A-RAWNR-2  the image library's noise reduction on a Bayer frame, asked for by itself (kind 18,
 //               unit 11; src/dev/rawnr.mjs, rawnoise.mjs; docs/hle-gaps/4.3.md 4.3.121): natively but for the filter
 //   S-HIRESCOMP, A-HIRESCOMP-1, A-HIRESCOMP-3  the DSP's composition of a High Res Shot's eight frames on a tripod, each at its
@@ -302,7 +309,7 @@
 //               BuffSize1 to Addr / Size (0x50549a00); then REC_IMAGE's post 0x5053990f natively, and lab time runs
 //               until REC_FILE has handled the packet (its handler's return, 0x5053f20d). On the E144 family that post
 //               to REC_FILE's queue is the route rec_make_image_finish takes for a still (docs/model-survey.md finding
-//               119); on E143 a normal JPEG goes through REC's ring (above, docs/hle-gaps/4.3.md 4.3.3). Where the body
+//               119); on E143 a normal JPEG goes through REC's ring (above, hle-gaps/4.3a.md 4.3.3). Where the body
 //               keeps the image in an image record (E146 and E147, not the E144 family) the record first: REC_IMAGE's
 //               own init of it on a record the lab allocates. On the E118 family the packet is REC_IMAGE's for a
 //               still as far as REC_FILE and rec_jpeg_exec read it (Mode 4097, HandleTarget 1, pExifParam, Media 0,
@@ -324,7 +331,7 @@
 //               (0x50542528), the run (0x50542407: 0x50492758, 0x504929e9), rec_ImgPro_Jpeg_Result (0x50542ce1) and the
 //               release (0x5054322e) (D). Where REC_IMAGE runs natively (E143; E146 and E147 at the points the rule
 //               reads, fact 'rec_image' encode, since 2026-11-11) all run natively but three steps from the first
-//               the lab cannot run (docs/hle-gaps/4.3.md 4.3.4, 4.3.9): ImageParam's call of the library's parameter set
+//               the lab cannot run (docs/hle-gaps/4.3a.md 4.3.4, 4.3.9): ImageParam's call of the library's parameter set
 //               (0x50542c97 to 0x50491c9f) is skipped with the status 0, the run returns 0, and Jpeg_Result's part from
 //               its PlayPic test to the 51200-byte copy's Size sets Size; at Jpeg_Result's entry S-JPEGENC writes the
 //               run's results where the library's destination records keep them (since 2026-12-14, 4.3.58): the stream
@@ -347,7 +354,7 @@
 //               the primary with a kind 13 request to the imgpro unit, Size grown by as much (D); the lab makes
 //               neither (with the lab's PlayPic 1 it would add the preview's length too, and set PreviewImageValid,
 //               its start and length, X, D: the part S-JPEGENC stands in). What the run would do
-//               (docs/hle-gaps/4.3.md 4.3.9): it builds one request of the image library's kind 0 (D), whose pipeline
+//               (docs/hle-gaps/4.3a.md 4.3.9): it builds one request of the image library's kind 0 (D), whose pipeline
 //               unit at 0x9c200000 starts the JPEG codec at 0x99900000 / 0x99901000, which takes no buffer address of
 //               its own (D), so the primary is made in the development's pass from the shot's Bayer source (I); the
 //               lab does not develop (the source holds S-RAWFRAME's pattern), so the run stays stood in, with the
@@ -381,14 +388,16 @@ import { MODEL, MODEL_INFO, fact, A, isUnmapped } from '../fw/model.mjs';
 import { FACTS } from '../fw/ports.mjs';
 import { REC_FILE_E143, REC_IMAGE_E143, TAKE_EXPOSURE_E143, TAKE_SHOT_E143, TAKE_FILLS_E143, DUAL_SLOT_E143, REC_REQUEST_E143,
   PIC_SIZES_E143, valueAt } from '../fw/facts-const.mjs';
-import { dspJob8, windowFlushes, stageShifts, mmAddr64 } from '../fw/facts-system.mjs';
+import { FocusRun, STILL_FRAME, SHOWN } from './focusrun.mjs';
+import { dspJob8, stackRefusal, windowFlushes, stageShifts, mmAddr64 } from '../fw/facts-system.mjs';
 import { exifTimeAt } from '../fw/facts-controls.mjs';
 import { rawNoise } from '../fw/facts-imglib.mjs';
 import { imageBase } from '../fw/facts-scan.mjs';
-import { viewJpeg } from '../fw/facts-rec.mjs';
+import { recTaskIds, recTaskQueue, viewJpeg } from '../fw/facts-rec.mjs';
 import { takeFillsOld } from '../fw/facts-takeold.mjs';
 import { mergedExposure, severalFields } from '../fw/facts-bracket.mjs';
 import { takeFillsMid } from '../fw/facts-takemid.mjs';
+import { strobeExif } from '../fw/facts-strobefill.mjs';
 import { ruleOf } from '../fw/rules.mjs';
 import { hiresRecord, hiresPool, windowHalves } from '../fw/facts-hires.mjs';
 import { JOB8, OLD_SHAPE, frameBytes, jobRecord, compose, passRecord } from './hirescomp.mjs';
@@ -400,9 +409,10 @@ import { hex8 as h8 } from '../util/hex.mjs';
 import { insnLength } from '../core/cpu.mjs';
 import { decodeJpeg, jpegOfFrame } from './jpeg.mjs';
 import { ImgDev } from '../dev/imgdev.mjs';
+import { ImgDevOld } from '../dev/imgdevold.mjs';
 import { coefficients, underLimit } from './jpegfull.mjs';
 import { frameRows } from './stillrows.mjs';
-import { stillTables, stillRate } from '../fw/facts-jpeg.mjs';
+import { stillLevels, stillTables, stillRate } from '../fw/facts-jpeg.mjs';
 import { gainFields, sumFields, SATURATION_STEPS, FROM_FILE } from './multiexp.mjs';
 import { FRAME, mergedBytes } from './hireshand.mjs';
 import { COMMON_BLACK, sceneRaw, meanRaw, meanBlack, siteWords, gainedRaw, blackRaw, rawPicture, placeOf, levelled, resized } from './rawscene.mjs';
@@ -432,7 +442,7 @@ const DEPTH14 = 10;            // the RAW codec's depth code of a 14-bit frame (
 // recFileInline: the packet of 284 bytes, no Media2 or RecordDevice (E132 RecordDevice), the context on
 // rec_make_file's stack, REC_FILE's reply) are the rule's values; docs/hle-gaps/4.8.md 4.8.10
 export const REC_NATIVE = MODEL_INFO.rec_native === true;
-// REC_IMAGE's task natively (H-RECSHARED, H-RECIMGPRO, H-RECIMAGE, S-RECREQ; docs/hle-gaps/4.3.md 4.3.3, 4.3.5), wherever
+// REC_IMAGE's task natively (H-RECSHARED, H-RECIMGPRO, H-RECIMAGE, S-RECREQ; docs/hle-gaps/4.3a.md 4.3.3, 4.3.5), wherever
 // REC_FILE runs natively in recFile's REC version (E143, E146, E147; the other bodies' form is below), at the
 // addresses the rule reads (fact 'rec_image', src/fw/facts.mjs recImage, with their evidence; E143's REC_IMAGE_E143
 // there, the values given here by hand before the rule):
@@ -448,7 +458,7 @@ export const REC_NATIVE = MODEL_INFO.rec_native === true;
 //   settings  the settings read (d0 the id, a0 0 the store, d1 0), TAKE's at each of the reads below
 //   take      TAKE's fill of the shot's record from the settings store: [setting id, record offset, bytes] as it reads
 //             each (0x503bbd26..0x503bbd98 the bracket, 0x503bc035..0x503bc044 the aspect)
-//   encode    S-JPEGENC's points inside rec_jpeg_make_image (docs/hle-gaps/4.3.md 4.3.4, 4.3.9; E143's were given here by
+//   encode    S-JPEGENC's points inside rec_jpeg_make_image (docs/hle-gaps/4.3a.md 4.3.4, 4.3.9; E143's were given here by
 //             hand, REC_ENCODE_E143, until 2026-11-11, while E146 and E147 kept rec_jpeg_make_image as a whole):
 //             rec_ImgPro_ImageParam's call
 //             set_call (a call d32, 7 bytes) of the image library's parameter set (set), which divides the request's
@@ -503,11 +513,11 @@ const TO_PC = 1;             // the transfer's kind for a picture that goes to t
 const JPEG = 1;              // FileType: the extension and DCF kind tables' index 1 (0x5053fee3; JPG, kind 1)
 const SHOT = 1;              // HandleTarget: TAKE's shot id (I: the lab's one shot; 0x5053a41e accepts 1..117) where
                              // H-SHOTALLOC does not allocate one (the bodies without REC_IMAGE natively)
-// Command: the requester's command, which REC_MAIN copies from its message (docs/hle-gaps/4.3.md 4.3.4) and dispatches on:
+// Command: the requester's command, which REC_MAIN copies from its message (docs/hle-gaps/4.3a.md 4.3.4) and dispatches on:
 // its still handler, the one that sets Mode 4097 (0x5053a349), is Command 16's case for the request's Mode 4113, and
 // its receive refuses a command below 16 (D on E143, E146 and E147). rec_ImgPro_CreateParam's extension sizes its
 // first buffer by it (16: 240 MiB); with the clear's 0 that size is 0, for which MM's bank allocation asks more blocks
-// than the bank has and retries without end (X on E147 at COLOR; docs/hle-gaps/4.3.md 4.3.12)
+// than the bank has and retries without end (X on E147 at COLOR; docs/hle-gaps/4.3a.md 4.3.12)
 const STILL_COMMAND = 16;
 const JFIF_APP0 = 0xE0;
 // REC_FILE's file context and its DCF block (src/lab/storage.mjs REC for the fnode's and dnode's fields): the same on
@@ -532,7 +542,7 @@ const HOST_STALL_MS = 2000;
 // I: the fills read +0, +8 and +60, D) and the exposure record's word, which StlRdy1's entry keeps at +60 (0x503b12e0)
 // (TAKE_PACKET_OLD: the E118 family's packet in take_fills_old, 0 past the fields it sets)
 const TAKE_PACKET = 64, TAKE_PACKET_RECORD = 60, TAKE_PACKET_OLD = 256;
-// a shot table entry's flag for the shot's record (TAKE's allocation 0x503afff1, docs/hle-gaps/4.3.md 4.3.13; D)
+// a shot table entry's flag for the shot's record (TAKE's allocation 0x503afff1, docs/hle-gaps/4.3a.md 4.3.13; D)
 const SHOT_RECORD_FLAG = 4;
 // the white-balance step CPU 2's REC_MAIN_CPU2 runs for the first frame of a series TAKE asks REC about (REC_EXEC_MAIN 19,
 // Mode 8200 with the readout word 2, S-TAKEREQ) and the word it passes as the Mode (4.3.100, D): as REC_PREPRO's, but
@@ -547,7 +557,7 @@ export const KIND_STACK = 19;          // and of a Focus Stacking's frame (docs/
 const MERGE_MODE = 4108;    // the Mode of a record request for one file of several shots
 
 // the crop areas' {x, y, xden, yden} as the full frame (I, by REC's arithmetic (x + 1) * width / xden - 1): S-EXIFPRM's,
-// and S-AFMKNT's in the AF maker-note fill's place, which writes them on the camera (docs/hle-gaps/4.3.md 4.3.13)
+// and S-AFMKNT's in the AF maker-note fill's place, which writes them on the camera (docs/hle-gaps/4.3a.md 4.3.13)
 const AF_AREA = [0, 0, 1, 1];
 // S-EXIFPRM's shooting values where the EXIF set does not run (exif_values): the settings the exposure plan publishes
 // (the property ids 0xa02a, 0xa03a and 0xc55a of src/fw/facts.mjs aePlan), and the Tv of a bulb shot, for which the set
@@ -565,7 +575,7 @@ const PRECON_INIT = 0x502A49B3;
 // for a still whose record's +7626 is 0 (0x5054f784, D) and which calls the white-balance step 0x5053823f with the
 // record, HandleTarget and (Mode & 0xf000) == 0x2000 (0x5054ef09..0x5054ef19, D); the step's write of its block into the
 // record (`mov (8,sp),a3; add GAINS,a2; mov -18,d1`, 0x50538948: 18 halfwords at GAINS, the record's +37810.., of which
-// ImageParam hands the parameter set +37810, +37816, +37812 and +37814, docs/hle-gaps/4.3.md 4.3.4)
+// ImageParam hands the parameter set +37810, +37816, +37812 and +37814, docs/hle-gaps/4.3a.md 4.3.4)
 const RECWB_E143 = { exec: 0x5054EEEB, call: 0x5054EF19, step: 0x5053823F, gains: 0x50538948 };
 const RECWB_GAINS_FORM = [0x5f, 0x08, 0xfc, 0xd2, null, null, null, null, 0x85, 0xee], RECWB_GAINS = 4, RECWB_BLOCK = 18;
 // S-PIPESTILL's resizer programs (docs/hle-gaps/4.3.md 4.3.23, 4.3.25): the copy 0x50482e38(n) (E143) writes the
@@ -1018,6 +1028,7 @@ export class RecFile {
     this.wb_on = !!this.image && !this.whole && !!this.s.rec_wb?.();
     this.wb = undefined; this.wb_skip = null;
     this.wb_runs = 0;
+    this.stacks = []; this.stack_run = null;   // the focus stacks' merges {shots, jobs, searches, requests, lost, status}; the one that runs
     this.images = [];              // each picture's REC_IMAGE run {task, encoded, reply, alive, fills, take, shot, raw: S-RAWFRAME's fill}
     // the E118 family's REC version (recFileFrame): REC_FILE's file context is rec_file_record's frame's, so each
     // picture's file is read from the registration's block at FILECLBK's reply, and REC_FILE's reply is taken (the
@@ -1025,11 +1036,13 @@ export class RecFile {
     this.frame = this.R.record !== undefined;
     this.several = null;           // the picture next recorded is of several frames (before the OM-1: old_several)
     this.raw_keep = null;          // the shot whose Bayer buffer holds a frame of its own (camapp.mjs multi_record)
+    this.raw_sum = false;          // with it: that frame is a sum of multi_sum's (camapp.mjs multi_record; a shot's number comes again)
     this.raw_pictures = 0;         // the pictures with an .ORF (S-CIC)
     this.cic_ready = false;        // the RAW codec's init has run (H-CICINIT)
     this.records = [];             // (the family) each picture's REC_FILE run {requests, allocs, reply, file}
     this.sound_tids = [];          // H-RECSOUND: REC_MAIN's and REC_SOUND's task ids once started
     this.edit_tids = [];           // the ones H-RECEDIT started (rawedit.mjs)
+    this.rawnr = undefined;        // H-RECRAWNR: REC_RAWNR's {tid, queue: the word with its queue's id}, null on a body without it
   }
   get header() { return this.R.jpeg.header; }
   // whether H-RECIMGPRO runs (or ran) at the first picture: where camapp 3's H-IMGPROINIT did not run at the start
@@ -1122,6 +1135,25 @@ export class RecFile {
     }
     this.st.log.push(['rec', `EXIF template Make '${make}', REC_FILE (task ${R.task.id})${I ? ` and REC_IMAGE (task ${I.task.id})` : ''} waiting`]);
   }
+  // H-RECRAWNR (the header): REC_RAWNR started once, before the first still it takes; null on a body that has no such
+  // task
+  rawnr_task() {
+    if (this.rawnr !== undefined) return this.rawnr;
+    const lab = this.lab, T = ruleOf(lab.image, 'recTaskIds', () => recTaskIds(lab.image)), tid = T.rawnr;
+    if (T.skip) throw new RecError(`H-RECRAWNR: ${T.skip}`);
+    if (tid === null) return (this.rawnr = null);
+    const entry = lab.nk.tasks().get(tid)?.[0], queue = entry === undefined ? null : recTaskQueue(lab.image, entry);
+    if (queue === null) throw new RecError(`H-RECRAWNR: REC_RAWNR (task ${tid}, entry ${entry === undefined ? 'none' : h8(entry)}) does not open with its queue's read as REC_IMAGE does`);
+    if (!this.edit_tids.includes(tid)) {                                             // (else H-RECEDIT started it)
+      lab.lt.allow.add(entry);
+      const [rc] = lab.nk.svc('act_tsk', { d0: tid });
+      if (rc !== 0) throw new RecError(`H-RECRAWNR: act_tsk(${tid}) = ${rc}`);
+      this.s.settle('H-RECRAWNR');
+    }
+    if (!this.waiting(tid)) throw new RecError(`H-RECRAWNR: REC_RAWNR (task ${tid}) is not waiting on its queue after its start`);
+    this.ran.add('H-RECRAWNR');
+    return (this.rawnr = { tid, queue });
+  }
   // H-RECSOUND (the header): REC_MAIN and REC_SOUND started, at the first sound memo request
   sound_bring_up() {
     if (!this.started) this.bring_up();
@@ -1169,12 +1201,15 @@ export class RecFile {
     const { lab, R } = this, { sim } = lab, P = R.packet.fields, I = this.image, u32 = (p, f) => sim.u32(p + P[f]) >>> 0;
     if (this.awaited.length > 1) return;
     lab.hook(I.reply.fn, (h, r) => {
-      if (disasm(r.mdr) !== I.reply.from) throw new RecError(`S-RECREQ: REC's reply ${h8(I.reply.fn)} from ${where(r.mdr)}: only REC_FILE's (return ${h8(I.reply.from)}) is taken`);
+      // (a focus stack with too many frames left out: REC_IMAGE's own answer, no file)
+      const lost = !!this.stack_run && disasm(r.mdr) === ruleOf(lab.image, 'stackRefusal reply', () => stackRefusal(lab.image, I.reply.fn));
+      if (disasm(r.mdr) !== I.reply.from && !lost) throw new RecError(`S-RECREQ: REC's reply ${h8(I.reply.fn)} from ${where(r.mdr)}: only REC_FILE's (return ${h8(I.reply.from)}) is taken`);
       const p = r.a0 >>> 0, shot = u32(p, 'HandleTarget'), run = this.awaited.find((q) => q.shot === shot);
       if (!run) throw new RecError(`S-RECREQ: REC_FILE's reply for the shot ${shot}, of which none is awaited (${this.awaited.map((q) => q.shot).join(', ') || 'none'})`);
       this.awaited.splice(this.awaited.indexOf(run), 1);
       run.reply = { status: r.d0 & 0xFFFF, header: u32(p, 'HeaderSize'), addr: u32(p, 'BuffAddr1'), size: u32(p, 'BuffSize1'), aspect: sim.read(p + P.ImgAspect, 1)[0], free: sim.read(p + P.Free, 1)[0],
         ...(run.second && { addr2: sim.u32(p + run.second.addr) >>> 0, size2: sim.u32(p + run.second.size) >>> 0 }) };
+      if (lost) run.lost = true;
       run.replied?.();
       if (!this.awaited.length) lab.hooks.delete(runtime(I.reply.fn));
       h.finish(r, { d0: 1 });
@@ -1285,6 +1320,22 @@ export class RecFile {
     }
     if (logs.length) throw new RecError(`${who}: REC_PREPRO's step ${h8(F.prepare)} on it left ${logs.join('; ')} (docs/hle-gaps/4.8.md 4.8.60)`);
   }
+  // REC_PREPRO's same step on the packet pk of the still made of a sum (Mode 4097, the target's record x, S-IMGDEV):
+  // the record's frame count +7626 tells it that the frame is a sum, whose sources the combine step has brought to one
+  // white balance, so with the camera's own it sets the four gains to 128, 1.0 (0x5054f116..0x5054f14f,
+  // 0x5054f464..0x5054f48d, 0x5054f599..0x5054f5f5, D), and by a ratio with another setting. Without it the development
+  // would apply the gains a second time. The black levels, which it takes from the sensor's own sums, stay the lab's
+  // declared ones (record_levels)
+  sum_prepare(pk, x, wb) {
+    const lab = this.lab, sim = lab.sim, F = this.sum_fields(), no = (why) => { throw new RecError(`S-IMGDEV: a multiple exposure's sum: ${why} (docs/hle-gaps/4.3.md 4.3.126)`); };
+    if (F.skip) no(F.skip);
+    const e0 = lab.kernel.errors.length, black = sim.read(x + F.black, 8).slice();
+    lab.call(F.prepare, { a0: pk }, null, null, 50000000);
+    sim.write(x + F.black, black);
+    const gains = unpack(`<${RECWB_BLOCK}H`, sim.read(x + F.gain, 2 * RECWB_BLOCK)), logs = this.logged(e0).map(([c]) => h8(c));
+    if (logs.length || gains.slice(0, 4).includes(0)) no(`REC_PREPRO's step ${h8(F.prepare)} left the gains ${gains.slice(0, 4).join(' ')} (error logs: ${logs.join(' ') || 'none'})`);
+    wb.gains = gains;
+  }
   // A-RAWSCENE-1: fn run with the sensor driver's saturation table, the full scale where the driver has none
   with_saturation(F, fn) {
     const lab = this.lab, sim = lab.sim, none = sim.u32(F.saturation) === 0;
@@ -1368,8 +1419,8 @@ export class RecFile {
   }
   // a view's packed Bayer frame at the sensor's size, the sensor at the stage's place `shift`, drawn at 1 / scale of its
   // resolution (hiresscene.mjs; by default whole, a scene that moves at half)
-  sensor_frame(view, G, levels, shift, noise, scale) {
-    const { qw, qh } = placeOf(G, ...this.picture_size()), high = 2 * qh, src = this.s.lv_frame();
+  sensor_frame(view, G, levels, shift, noise, scale, wh = this.picture_size()) {
+    const { qw, qh } = placeOf(G, ...wh), high = 2 * qh, src = this.s.lv_frame();
     return (this.sensor_light ??= new ShiftedFrames()).frame(view, { full: Math.max(2 * qw, 2 * Math.round(high * src[0] / src[1] / 2)), high }, G, levels, shift, noise, scale);
   }
   // the shot id's white balance under its scene's light, before its picture is drawn (scenelight.mjs): the view keeps the
@@ -1385,7 +1436,7 @@ export class RecFile {
   // where its scene has no light. view null: the shot's step runs as without one (scenelight.mjs know)
   light_know(id, view) {
     const light = this.s.scene_light;
-    if (!light) return null;
+    if (!light || light.old) return null;
     if (!this.started) this.bring_up();
     const record = this.lab.call(this.shot.record.fn, { d0: id }, null, null, 2000000).a0 >>> 0;
     return light.know(record, view) ? record : null;
@@ -1813,10 +1864,10 @@ export class RecFile {
   }
   // the stand-ins of a step of its merge, which has run (hireshand.mjs, camapp.mjs hand_open)
   hand_ran(step) {
-    if (step === 'luma') for (const n of ['S-HANDLUMA', 'A-RAWSCENE-1', 'A-RAWFRAME-1']) this.ran.add(n);
+    if (step === 'luma') for (const n of ['S-HANDLUMA', 'A-HANDLUMA-1', 'A-RAWSCENE-1', 'A-RAWFRAME-1']) this.ran.add(n);
     else if (step === 'init') this.ran.add('H-EMS1INIT');
-    else if (step === 'blocks') this.ran.add('S-HANDVEC');
-    else if (step === 'ask') this.ran.add('S-HANDMTX');
+    else if (step === 'blocks') for (const n of ['S-HANDVEC', 'A-EMS1-2', 'A-EMS1-4', 'A-EMS1-5']) this.ran.add(n);
+    else if (step === 'ask') for (const n of ['S-HHHR', 'A-HHHR-1']) this.ran.add(n);
     else for (const n of ['S-HANDCOMP', 'A-HANDCOMP-1']) this.ran.add(n);
   }
   // a frame of it: the picture [w, h, rows] as its packed Bayer frame, with the
@@ -1910,9 +1961,10 @@ export class RecFile {
   }
   // H-RECWB's and S-RAWTHUMB's reading where OM_EMU_REC_WB is not off, S-RAWFRAME in use and the body's bytes have the forms
   // they read, else null (wb_skip the reason)
-  wb_geometry() {
+  // needed: asked for with OM_EMU_REC_WB=off too, for a focus stack, whose picture the library makes of the shots' gains
+  wb_geometry(needed = false) {
+    if (!this.wb_on && !needed) return null;
     if (this.wb === undefined) {
-      if (!this.wb_on) return null;
       const why = (skip) => { this.wb = null; this.wb_skip = skip; return null; };
       if (!this.raw_geometry()) return this.raw === undefined ? null : why(`S-RAWFRAME is not in use (${this.raw_skip})`);
       const T = thumbGeometry(this.lab.sim);
@@ -1985,10 +2037,10 @@ export class RecFile {
   // the packet, RdyFcsTake's copy of them, Standby's entry with them and no packet (its context part; the tail that
   // takes the packet into the still states is not run); StlRdy1's exposure record taken from TAKE's ring and filled,
   // the packet word set to the packet (Standby's tail's keep) and StlRdy1's request to the strobe sequence (after
-  // H-STBPROP, once; its status must be 0; docs/hle-gaps/4.3.md 4.3.13 item 1c); StlRdy2's shot-record fill (the
+  // H-STBPROP, once; its status must be 0; docs/hle-gaps/4.3a.md 4.3.13 item 1c); StlRdy2's shot-record fill (the
   // template's copy, the settings fields, the shutter range); StlTake's capture fill (the camera's clock read into the record among them), the shot's key, its step of the
   // frame count and its fill after the key; takepic with S-AFMKNT for its AF maker-note fill, the lens fill and the
-  // third fill with the EXIF set (docs/hle-gaps/4.3.md 4.3.13). Each call must log nothing. Returns {record}, the exposure
+  // third fill with the EXIF set (docs/hle-gaps/4.3a.md 4.3.13). Each call must log nothing. Returns {record}, the exposure
   // record (freed into the ring by exif_param at its end, as StlEnd frees it)
   take_fills(shot) {
     const lab = this.lab, sim = lab.sim, F = this.fills, T = this.exposure, e0 = lab.kernel.errors.length;
@@ -2064,7 +2116,8 @@ export class RecFile {
   // entry with no packet, for the context's mode bytes;) Standby's builder of the context's modes; StlRdy2's (there
   // StlRdy1's) slot of the exposure ring and its fill from the settings store, its request to the strobe sequence and
   // its shot-record fill (the template's copy, so the block starts again from it); StlTake's capture fill, key and fill
-  // after it; the last three, which end in the EXIF set; StlEnd's free of the slot. Each call must log nothing. Kept
+  // after it; the strobe sequence's fill for a shot without a flash; the last three, which end in the EXIF set; StlEnd's
+  // free of the slot. Each call must log nothing. Kept
   // from before them (exif_param): a bulb shot's time, which the set makes from a measured time the lab gives S-EXIFPRM
   // alone, and the ISO, which these fills leave 0 (X): REC_IMAGE makes it from the Sv they give the record
   // (rec_bracket_after_trig), S-EXIFPRM by the same converter; and the file type with the copy TAKE's fill makes of it
@@ -2081,6 +2134,8 @@ export class RecFile {
         const mid = ruleOf(img, `takeFillsMid:${base}:${copy}`, () => takeFillsMid(img, { base, copy }));
         if (!mid.skip) this.fills_old = { ...mid, lookup: this.old_shot.record };
       }
+      const F = this.fills_old;
+      if (!F.skip) this.fills_old = { ...F, strobe_exif: ruleOf(img, `strobeExif:${F.strobe}`, () => strobeExif(img, F.strobe)) };
     }
     return this.fills_old.skip ? null : this.fills_old;
   }
@@ -2133,6 +2188,15 @@ export class RecFile {
       run("StlTake's key", F.take.key, own);
       if (F.take.count) sim.write(F.take.count, pack('<H', (u16(F.take.count) + 1) & 0xFFFF));
       run("StlTake's fill after the key", F.take.after, own);
+      // the strobe sequence's own fill for a shot without a flash (src/fw/facts-strobefill.mjs), from the request it was
+      // handed: STB_SEQ runs it at the exposure, so after the template's copy and before the last fills. No flash can be
+      // on the shoe of these bodies here (S-SHOEFLASH) and no tube is modelled, so its select is 0
+      const E = F.strobe_exif;
+      if (E) {
+        const q = F.context + E.at, held = sim.u32(q + E.record) >>> 0;
+        if (held !== x) throw new RecError(`H-TAKEFILLS: the strobe sequence's request ${h8(q)} names the record ${h8(held)}, not ${h8(x)}`);
+        run("the strobe sequence's fill without a flash", E.fn, E.mode === null ? { a0: q } : { d0: 0, d1: E.mode, a0: q, a1: 0 });
+      }
       // (the strobe module's flag that its exposure ran for the shot, which STB_SEQ's sets on the camera: set for the
       // first fill's question whether the flash fired, whose answer here is the same either way, D, and which else
       // logs)
@@ -2378,7 +2442,7 @@ export class RecFile {
     const raw = hand ? { address: hand.merged, size: mergedBytes(hand.form), bus: true } : shot && this.raw_geometry() ? rawFrame(lab, shot, this.raw, own_raw ? null : undefined, sim.m.devices.bus) : null;
     if (raw && !raw.outside && !own_raw && !hand) for (const n of ['S-RAWFRAME', 'A-RAWFRAME-1']) this.ran.add(n);
     // S-RAWTHUMB: the shot's thumbnail, a reduction of S-RAWFRAME's pattern, for REC_PREPRO's white-balance step
-    const wb = raw && this.wb_geometry() ? { thumb: rawThumb(lab, shot, this.raw, this.wb.thumb) } : null;
+    const wb = raw && this.wb_geometry(stack !== null) ? { thumb: rawThumb(lab, shot, this.raw, this.wb.thumb) } : null;
     if (wb) for (const n of ['S-RAWTHUMB', 'A-RAWTHUMB-1']) this.ran.add(n);
     const { x, clock, date, take, exposure } = this.exif_param(shot);
     // H-RECWB: REC_PREPRO's white-balance step in its place, after TAKE's fills and before REC_IMAGE
@@ -2436,16 +2500,19 @@ export class RecFile {
     }
     // S-IMGDEV (OM_EMU_REC_WB=develop, docs/hle-gaps/4.3.md 4.3.122): the picture the library's run makes is computed from
     // this frame, which therefore needs the scene and its levels for a JPEG too. Not a merge's or a composition's, whose
-    // frames the lab merges (A-HDRMERGE-1, S-HIRESCOMP, S-HANDCOMP, S-FOCUSMERGE), nor a shot without a live view, nor
-    // one whose buffer holds a frame of its own (raw_keep: a multiple exposure, whose sum REC has unit 11 leave
-    // out, X; Live ND, LIVE TIME, LIVE COMP, hot pixels), drawn at the live view's detail
-    this.develop = null;
-    if (this.s.rec_wb_develop?.()) {
-      const native = this.image && !this.whole && this.run_window(), one = raw && !raw.outside && wb && !tripod && !stack && !hand && !this.s.camapp?.takepic_request?.(), lone = native && one && !own_raw;
-      if (lone && type === TYPE_JPEG && (raw.levels = this.orf_scene(shot, wb))) this.ran.add('S-ORFSCENE');
+    // frames the lab merges (A-HDRMERGE-1, S-HIRESCOMP, S-HANDCOMP, S-FOCUSDEV), nor a shot without a live view, nor
+    // one whose buffer holds a frame of its own (raw_keep: Live ND, LIVE TIME, LIVE COMP, hot pixels), drawn at the
+    // live view's detail; but for the sum REC made itself of a multiple exposure's frames (multi_sum), whose
+    // development leaves unit 11 out on every body and reads the sum as it is (4.3.126), at that detail too
+    this.develop = null; this.old_view = null;
+    let summed = false;
+    if (this.s.rec_wb_develop?.() && this.whole) this.old_view = this.develop_view(high);
+    else if (this.s.rec_wb_develop?.()) {
+      const native = this.image && !this.whole && this.run_window(), one = raw && !raw.outside && wb && !tripod && !stack && !hand && !this.s.camapp?.takepic_request?.(), sum = own_raw && this.raw_keep === shot.id && this.raw_sum, lone = native && one && (!own_raw || sum);
+      if (lone && !sum && type === TYPE_JPEG && (raw.levels = this.orf_scene(shot, wb))) this.ran.add('S-ORFSCENE');
       if (lone && type === TYPE_RAW) this.st.log.push(['rec', `S-IMGDEV: the shot ${shot.id} has a RAW file alone: its preview is the lab's (A-STILLENC-1)`]);
-      else if (lone && raw.levels) this.develop = new ImgDev(sim.m.devices.bus);
-      else this.st.log.push(['rec', `S-IMGDEV: the picture of the shot ${shot?.id ?? '?'} is the lab's: ${!native ? 'the image library\'s run is not native on this body' : !one ? 'not a still of one Bayer frame' : own_raw ? 'its Bayer frame is not the option\'s (a multiple exposure, Live ND, LIVE TIME, LIVE COMP or hot pixels)' : 'no live view at its capture'}`]);
+      else if (lone && (sum || raw.levels)) { this.develop = new ImgDev(sim.m.devices.bus); summed = sum; }
+      else this.st.log.push(['rec', `S-IMGDEV: the picture of the shot ${shot?.id ?? '?'} is the lab's: ${!native ? 'the image library\'s run is not native on this body' : !one ? 'not a still of one Bayer frame' : own_raw ? 'its Bayer frame is not the option\'s (Live ND, LIVE TIME, LIVE COMP or hot pixels)' : 'no live view at its capture'}`]);
     }
     const device = this.destination();
     if (this.host && device === CARD) throw new RecError(`${who}: a picture for the card while REC_FILE holds ${this.hosts.length} for the PC: only another for the PC behind them is read (docs/hle-gaps/4.10.md 4.10.16)`);
@@ -2466,7 +2533,7 @@ export class RecFile {
     if (high) this.hires_fields(high, pk);
     // (image_queue's bodies: the rules read no Command in the packet, and it stays 0)
     if (this.image && P.Command !== undefined) put('Command', '<I', STILL_COMMAND);
-    // (RecordMediaMode: the fact's where the version's dump names it; a mode other than 0 on a version without it, or
+    // (RecordMediaMode: the fact's where the version's dump names it or its double-slot test reads it; a mode other than 0 on a version without it, or
     // a second Media there, is refused)
     if (P.RecordMediaMode !== undefined) put('RecordMediaMode', '<B', mode);
     else if (mode !== 0 || media2 !== NO_MEDIA) throw new RecError(`${who}: RecordMediaMode ${mode}, Media2 ${media2}: this body's packet (fact rec_file) has no RecordMediaMode`);
@@ -2487,8 +2554,7 @@ export class RecFile {
       // RAW alone is not to be had with it: the camera's quality list has it grey, X)
       if (!tripod && !hand && type !== TYPE_JPEG && type !== TYPE_RAWJPEG) throw new RecError(`${who}: an HDR merge of the file type ${type} (${TYPE_NAMES[type] ?? '?'}): the camera's menu offers a JPEG quality or RAW + JPEG with it (docs/hle-gaps/4.3.md 4.3.109)`);
       this.request_packet(pk, request, shot, media, media2, mode);
-      if (stack) this.ran.add('S-FOCUSMERGE');
-      else if (!tripod) this.ran.add('A-HDRMERGE-1');
+      if (!tripod && !stack) this.ran.add('A-HDRMERGE-1');
     }
     // (RAW alone: REC_IMAGE would make JPEGs over an .ORF's destination records, X; the camera's menu does not offer it)
     if (this.picture_mode === ART_MODE && (second || (type !== TYPE_JPEG && type !== TYPE_RAWJPEG))) throw new RecError(`${who}: the ART bracket with the file type ${type} (${TYPE_NAMES[type] ?? '?'})${second ? ' and a second image for the second slot' : ''}: only a JPEG quality and RAW + JPEG on one card are read (docs/hle-gaps/4.3.md 4.3.80, 4.3.109)`);
@@ -2497,7 +2563,9 @@ export class RecFile {
     const one = request && type === TYPE_RAWJPEG ? this.s.camapp.takepic_one_jpeg() : null, preview = one ? encoderStream(one) : stream;
     const frames = !this.image ? 1 : this.picture_mode === ART_MODE ? artModes((a, n) => sim.read(a, n), x + this.art_at.list, this.art_at).length : this.frames(x);
     if (device !== CARD && (frames > 1 || request)) throw new RecError(`${who}: ${tripod ? "a High Res Shot's picture" : stack ? "a focus stack's picture" : request ? "an HDR merge's picture" : `a bracketed shot's ${frames} pictures`} for the PC (RecordDevice ${device}) not read (docs/hle-gaps/4.10.md 4.10.14)`);
-    const { header, size, size2 = size } = this.whole ? this.image_queue(pk, stream, take, frames, high) : this.image ? this.image_native(pk, stream, take, exposure, shot, second, !!wb, type, frames, device, tripod, hand, stack, preview) ?? {} : this.image_lab(pk, stream);
+    if (summed) this.sum_prepare(pk, x, wb);
+    const { header, size, size2 = size, lost = false } = this.whole ? this.image_queue(pk, stream, take, frames, high, media2 === NO_MEDIA ? 1 : 2) : this.image ? this.image_native(pk, stream, take, exposure, shot, second, !!wb, type, frames, device, tripod, hand, stack, preview) ?? {} : this.image_lab(pk, stream);
+    if (lost) return [];                                                            // (a focus stack without a picture)
     if (raw) this.images[this.images.length - 1].raw = raw;
     if (wb) this.images[this.images.length - 1].wb = wb;
     // (for the PC: the session goes on, since only the host's own operations end REC_FILE's wait; the file, where the
@@ -2787,9 +2855,11 @@ export class RecFile {
       if (art) shown = first ??= shown;
       sim.write(x, shown);
     }, 'obs-rec-create');
+    const back = () => { if (own_record) { sim.write(x, sim.read(x, shown.length).map((v, k) => (v === shown[k] ? own_record[k] : v))); own_record = null; } };
+    if (this.old_view) return [...(B ? [J.make_image] : []), ...this.encode_old(x, done, back)];
     lab.hook(E.set_call, (h, r) => {
       ours(u32(r.sp + E.packet), "ImageParam's call of the parameter set");
-      if (own_record) { sim.write(x, sim.read(x, shown.length).map((v, k) => (v === shown[k] ? own_record[k] : v))); own_record = null; }
+      back();
       handle = r.d0 >>> 0;
       h.skip_call({ ...r, d0: 0 });
     }, 'S-JPEGENC');
@@ -2832,7 +2902,55 @@ export class RecFile {
     }, 'obs-rec-release');
     return [...(B ? [J.make_image] : []), E.set_call, E.run, E.play.test, E.release];
   }
-  // S-RECREQ's post of the packet pk to REC_IMAGE's queue (REC_PREPRO's post; on E146 and E147 REC_RAWNR's),
+  // S-IMGDEV on the bodies before the OM-1 (OM_EMU_REC_WB=develop; docs/model-survey.md finding 224): the view whose light
+  // the still's Bayer frame has, or null with the reason in the log, where the lab's picture is recorded
+  develop_view(high) {
+    const FULL_ASPECT = 1;                            // (4:3, the setting's value: test_aspect_old.mjs SIZES)
+    const pipe = this.lab.sim.m.devices.imgpipeold, view = this.s.camapp?.raw_view() ?? null, F = (this.levels_at ??= ruleOf(this.lab.image, 'stillLevels', () => stillLevels(this.lab.image)));
+    const why = !pipe ? 'the board has no pipeline block the lab models' : high || this.several ? 'not a still of one Bayer frame' : !view || view.picture ? 'no live view at its capture' : this.aspect() !== FULL_ASPECT ? 'an aspect ratio other than 4:3, whose part of the frame is not read' : F.skip ?? null;
+    if (why === null) return view;
+    this.st.log.push(['rec', `S-IMGDEV: the picture is the lab's: ${why}`]);
+    return null;
+  }
+  // ... and the library's own run of it: encode_points' place, with the parameter set, the run and Jpeg_Result native. The
+  // shot's record gets the levels that its fills left 0 on these bodies (A-OLDLEVELS-1), the pipeline block's goes are
+  // read by imgdevold.mjs, whose Bayer frame is the view's by the same levels, and the results are the library's
+  encode_old(x, done, back) {
+    const OLD_GAINS = [264, 128, 128, 225];           // (A-OLDLEVELS-1: what E143's own step finds for the lab's light, X)
+    const lab = this.lab, sim = lab.sim, J = this.R.jpeg, M = J.image, own = this.R.packet.fields.pExifParam, F = this.result_at, E = this.points_at, L = this.levels_at;
+    const pipe = sim.m.devices.imgpipeold, view = this.old_view, bare = rawView({ ...view, window: null }), u16 = (a) => { const b = sim.read(a, 2); return b[0] | b[1] << 8; }, u32 = (a) => sim.u32(a) >>> 0;
+    const ours = (at, what) => { if (u32(at + own) !== x) throw new RecError(`S-IMGDEV: ${what} on a packet ${h8(at)} that is not the lab's (its record ${h8(u32(at + own))}, want ${h8(x)})`); };
+    const levels = { black: COMMON_BLACK / 4, white: 4095, wb: OLD_GAINS }, wh = this.picture_size();
+    // (the library reads them at the create, before the set)
+    for (let k = 0; k < 4; k++) { sim.write(x + L.black + 2 * k, pack('<H', COMMON_BLACK)); sim.write(x + L.gains + 2 * k, pack('<H', levels.wb[k])); }
+    sim.write(x + L.clip, pack('<H', levels.white));
+    this.ran.add('A-OLDLEVELS-1');
+    let recs = null;
+    lab.observe(E.set_call, (l, r) => {
+      ours(u32(r.sp + E.packet), "ImageParam's call of the parameter set");
+      back();
+      recs = ((r.d0 >>> 0) + E.ctx + E.base) >>> 0;
+    }, 'obs-rec-set');
+    lab.observe(E.run, (l, r) => {
+      ours(r.a0 >>> 0, 'the run');
+      this.develop = pipe.still = new ImgDevOld(pipe, (G) => { this.ran.add('S-ORFSCENE'); this.ran.add('A-RAWSCENE-1'); return this.sensor_frame(bare.view, G, levels, [0, 0], bare.noise, undefined, wh); });
+    }, 'obs-rec-run');
+    lab.observe(E.release, (l, r) => {
+      const at = r.a0 >>> 0, D = this.develop, addr = u32(at + M.addr), size = u32(at + M.size), rec = (k) => { const a = (recs + E.size * sim.read(at + k, 1)[0]) >>> 0; return { at: a, addr: u32(a), w: u16(a + PRIMARY_W), h: u16(a + PRIMARY_W + 2), len: u32(a + E.len) }; };
+      ours(at, 'the release');
+      pipe.still = null; pipe.fresh();
+      if (D?.refused) throw new RecError(`S-IMGDEV: the picture is not computed (docs/model-survey.md finding 224; without OM_EMU_REC_WB=develop the lab's is recorded): ${D.refused}`);
+      const p = rec(E.prim), t = rec(E.thumb), made = D?.streams.filter((s) => s.what === 'primary').at(-1);
+      if (!made || made.at !== p.addr || made.bytes !== p.len || made.w !== p.w || made.h !== p.h) throw new RecError(`S-IMGDEV: the primary's destination record ${h8(p.at)} has ${p.len} bytes of ${p.w} x ${p.h} at ${h8(p.addr)}, the block wrote ${made ? `${made.bytes} of ${made.w} x ${made.h} at ${h8(made.at)}` : 'none'}`);
+      this.result = { w: p.w, h: p.h, asked: [p.w, p.h], view: u16(at + E.play.at) & 0xff, thumb: { at: t.addr - addr, len: t.len, w: t.w, h: t.h }, developed: D.computed, repeats: D.repeats, passes: D.passes };
+      for (const n of ['S-IMGDEV', 'A-DEMOSAIC-1', 'A-IMGDEV-1', 'A-IMGDEV-2', 'A-IMGDEV-3', ...(D.overs ? ['A-IMGDEV-5'] : []), ...D.ran]) this.ran.add(n);
+      D.picture = null;                                 // (about 130 MB: not read later)
+      done(at, addr, size);
+    }, 'obs-rec-release');
+    return [E.set_call, E.run, E.release];
+  }
+  // S-RECREQ's post of the packet pk to REC_IMAGE's queue (REC_PREPRO's post; on E146 and E147 REC_RAWNR's, or with
+  // H-RECRAWNR REC_PREPRO's to that task's queue, which posts it on),
   // REC_IMAGE's task natively with S-JPEGENC's encode (the lab's stream), REC_FILE natively, S-RECREQ's reply taken;
   // lab time runs until the reply and both tasks wait again. Returns {header, size} as REC_FILE's packet has them at
   // its reply. two: Dual Independent with the slots' settings different (record): REC_IMAGE's task makes the image a
@@ -2862,8 +2980,8 @@ export class RecFile {
   // RAW alone: one frame, the .ORI, and nothing composed (rec_raw_exec 0x5054fc16..0x5054fc2f, 4.3.118).
   // hand: a handheld High Res Shot's merge, or null: a still's one run of the library, over the merged frame
   // (docs/hle-gaps/4.3.md 4.3.104), whose stream is made from that frame before it (its .ORI is of the shot's own
-  // buffer, the first frame, 0x505501f8..0x5055020a). stack: a focus stack's shots, or null: the library's run is not
-  // made, the stream is S-FOCUSMERGE's picture (4.3.105)
+  // buffer, the first frame, 0x505501f8..0x5055020a). stack: a focus stack's shots, or null: the library's own run (its kind
+  // 5) makes the picture, with what it asks of the units answered by focusrun.mjs (S-FOCUSDEV, 4.3.123)
   image_native(pk, stream, take, exposure, shot, two = false, set = false, type = TYPE_JPEG, frames = 1, device = CARD, tripod = null, hand = null, stack = null, preview = stream) {
     const lab = this.lab, sim = lab.sim, R = this.R, J = R.jpeg, P = R.packet.fields, I = this.image, who = 'S-RECREQ';
     const highres = tripod !== null || hand !== null, composes = tripod !== null && type !== TYPE_RAW;
@@ -2919,6 +3037,11 @@ export class RecFile {
       const rec = (k) => (recs + T.size * sim.read(img + k, 1)[0]) >>> 0, prim = rec(T.prim), th = rec(T.thumb);
       const p = { at: prim, addr: sim.u32(prim) >>> 0, w: u16(prim + T.w), h: u16(prim + T.h) }, t = { at: th, addr: sim.u32(th) >>> 0, w: u16(th + T.w), h: u16(th + T.h) };
       if (p.addr !== addr + J.header) throw new RecError(`S-JPEGENC: the primary's destination record ${h8(prim)} gives the address ${h8(p.addr)}, not Addr ${h8(addr)} + HeaderSize ${J.header}`);
+      if (merge) {                                                                 // (S-FOCUSDEV's, as natively below)
+        written_streams("the primary's", p, t, merge.stream, addr, addr + J.header);
+        run.results.push({ prim: { ...p, len: merge.stream.length }, thumb: { ...t, len: sim.u32(th + T.len) >>> 0 } });
+        return;
+      }
       if (native) {
         // the run went through: the library's own copy put the lengths into the records (0x5049480d..0x50494876) and the
         // codec wrote the streams (S-STILLENC); nothing is written here, only checked
@@ -2926,7 +3049,8 @@ export class RecFile {
         const [pn, tn] = written_streams("the primary's", p, t, stream, addr, addr + J.header, develop ? 'computed' : "lab's");
         if (develop) {
           if (D) D.size = [p.w, p.h];
-          this.ran.add('S-IMGDEV'); for (const n of ['A-IMGDEV-6', 'A-DEMOSAIC-1', 'A-YCNR-1', 'A-IMGDEV-1', 'A-IMGDEV-2', 'A-IMGDEV-3', 'A-IMGDEV-4']) this.ran.add(n);
+          this.ran.add('S-IMGDEV'); if (develop.picture?.passes) this.ran.add('A-IMGDEV-6');
+          for (const n of ['A-DEMOSAIC-1', 'A-YCNR-1', 'A-IMGDEV-1', 'A-IMGDEV-2', 'A-IMGDEV-3', 'A-IMGDEV-4']) this.ran.add(n);
         }
         run.results.push({ prim: { ...p, len: pn }, thumb: { ...t, len: tn }, native: true, ...(develop && { developed: develop.computed, repeats: develop.repeats }) });
         return;
@@ -3007,7 +3131,7 @@ export class RecFile {
     if (listed) {
       this.watch_files(files);
     }
-    // the firmware's error logs from the post to the parameter set's call (ImageParam's sources, docs/hle-gaps/4.3.md
+    // the firmware's error logs from the post to the parameter set's call (ImageParam's sources, docs/hle-gaps/4.3a.md
     // 4.3.4): [code, caller] each; and the handle ImageParam hands the set (d0, loaded from the image right before the
     // call, the rule's form), which the run's read at the rule's id must match
     const e0 = lab.kernel.errors.length;
@@ -3021,20 +3145,32 @@ export class RecFile {
     // (natively: the set's status where ImageParam takes it back, the instruction after the call)
     if (set) lab.observe(E.set_call + 7, (l, r) => { run.set_status.push(r.d0 & 0xFFFF); }, 'obs-rec-set-status');
     // S-HIRESCOMP, and the first of a High Res Shot's two runs of the library
+    // S-FOCUSDEV: what the library's own run of a focus stack asks of the units (focusrun.mjs)
+    // (the size is asked here: the run's hooks stand inside another call of the lab's)
+    const pixels = stack ? this.picture_size() : null, merge = this.stack_run = stack ? this.focus_run(stack, (frame, size) => {
+      const view = this.s.camapp.picture_view, small = frame[0] > SHOWN ? resized(frame, [SHOWN, 2 * Math.round(SHOWN / 2 * frame[1] / frame[0])]) : frame;
+      if (view) view.picture = small;                                              // (what the camera shows of it from here on)
+      if (D) D.frame = small;
+      return stream = D ? this.full_stream(run.prim, T.len, size, (to) => frameRows(frame, to)) : streamLike(first, resized(frame, pixels));
+    }) : null;
+    if (merge) hooked.push(...merge.start());
     const dsp = tripod ? this.tripod_job(tripod, type) : null, passes = composes ? 2 : 1;
     if (hand) hooked.push(...this.composed_pass(`S-HANDCOMP: the merged frame of the shot ${hand.id}`, hand, () => true, hand.frames[0].address, type === TYPE_RAW));
     // (REC's writers of the header map the buffer into the bus window natively, src/dev/bus.mjs; their two cache flushes
     // there, facts-system.mjs windowFlushes)
-    if (stack && this.flushes_read() === null) throw new RecError("S-FOCUSMERGE: no rule finds the functions that move the bus window, through which REC writes the merged file (docs/hle-gaps/4.3.md 4.3.105)");
+    if (stack && this.flushes_read() === null) throw new RecError("S-FOCUSDEV: no rule finds the functions that move the bus window, through which REC writes the merged file (docs/hle-gaps/4.3.md 4.3.105)");
     const flush = big ? lab.wrap(K_CFLUSH, (prev) => (h, r) => this.window_flushes.includes(disasm(r.mdr)) ? (strictCacheFlush(), h.finish(r)) : prev(h, r), 'K-CFLUSH') : null;
     // the run: S-JPEGENC's (returning 0), or natively where H-RECWB's set runs and H-WINDOW's forms are read
     // (S-IMGPRO11 for its first pixel unit; its status taken where the run returns, docs/hle-gaps/4.3.md 4.3.20; the
     // pipeline block's still program kept as storage, S-PIPESTILL, and unit 12, S-IMGPRO12: 4.3.23)
-    // (a focus stack's run is the library's kind 5, whose pixels are DSP jobs: S-FOCUSMERGE's picture instead)
+    // (a focus stack's is native too, but for its units: S-FOCUSDEV)
     const native = set && !tripod && !stack ? this.run_window() : null, unit11 = sim.m.devices.imgpro11, u11runs0 = unit11?.runs ?? 0;
     const noise0 = unit11?.noise_runs ?? 0, win0 = native ? openWindow(lab).calls : 0;
     const unit12 = sim.m.devices.imgpro12, u12runs0 = unit12?.runs ?? 0, pipe = sim.m.devices.imgpipe, still0 = pipe?.still_n ?? 0, measures0 = pipe?.still_measures ?? 0, overs0 = pipe?.still_overs ?? 0, encodes0 = pipe?.still_encodes ?? 0;
     const develop = native && !hand ? this.develop : null;
+    // (a still alone: the packets of the merges, Mode 4108, whose frames the lab merges, and of the ART bracket go to
+    // REC_IMAGE as before)
+    const mode = sim.read(pk + P.Mode, 2), rawnr = native && (mode[0] | mode[1] << 8) === STILL ? this.rawnr_task() : null;
     if (native) {
       if (!unit11) throw new RecError('S-IMGPRO11: the board has no unit 11 (src/fw/board.mjs imgpro11)');
       if (!unit12 || !pipe) throw new RecError('S-IMGPRO12, S-PIPESTILL: the board has no unit 12 or no pipeline block (src/fw/board.mjs imgpro12, imgpipe)');
@@ -3057,6 +3193,7 @@ export class RecFile {
       const at = r.a0 >>> 0;
       ours(at, 'the run'); run.run += 1;
       if (composes && run.run === 1) { lab.passthrough(r); return; }
+      if (stack) { run.id = sim.u32(image(at) + E.id) >>> 0; run.prim = (run.id + T.ctx + T.base + T.size * sim.read(image(at) + T.prim, 1)[0]) >>> 0; lab.passthrough(r); return; }
       if (hand && isJpeg()) develop_hand(at);
       run.id = sim.u32(image(at) + E.id) >>> 0; h.finish(r, { d0: 0 });
     }, 'S-JPEGENC');
@@ -3093,13 +3230,13 @@ export class RecFile {
     this.reply_hook();
     let left = false;
     try {
-      const q = sim.read(I.task.queue, 2), r = lab.call(R.packet.post, { a0: pk, d0: q[0] | q[1] << 8 }, null, null, 2000000);
+      const q = sim.read(rawnr?.queue ?? I.task.queue, 2), r = lab.call(R.packet.post, { a0: pk, d0: q[0] | q[1] << 8 }, null, null, 2000000);
       this.ran.add('S-RECREQ');
-      if (r.d0 !== 1) throw new RecError(`${who}: the post ${h8(R.packet.post)} to REC_IMAGE's queue returned ${r.d0 | 0}`);
+      if (r.d0 !== 1) throw new RecError(`${who}: the post ${h8(R.packet.post)} to ${rawnr ? 'REC_RAWNR' : 'REC_IMAGE'}'s queue returned ${r.d0 | 0}`);
       const t0 = lab.lab_time();
       for (;;) {
         this.s.settle(`${who} REC_IMAGE`);
-        if (run.reply && this.waiting() && this.waiting(I.task.id)) break;
+        if (run.reply && this.waiting() && this.waiting(I.task.id) && (!rawnr || this.waiting(rawnr.tid))) break;
         if ((held || behind) && !run.reply && run.released === images && (lab.nk.state(R.task.id) & 0xF) === WAI && this.waiting(I.task.id)) { left = true; break; }
         if (behind && run.released < images && lab.lab_time() - t0 > HOST_STALL_MS * 1e6) throw new RecError(`${who}: REC_IMAGE (task ${I.task.id}, state 0x${lab.nk.state(I.task.id).toString(16)}) has not made the picture of the shot ${run.shot} in ${HOST_STALL_MS} ms with ${this.hosts.length} before it for the PC: it waits for an image buffer, which the PC's fetch of one frees; a picture left half made is not modelled (docs/hle-gaps/4.10.md 4.10.16)`);
         // (last: still asking, not a request answered since)
@@ -3116,6 +3253,7 @@ export class RecFile {
       if (develop?.wall) throw new RecError(`S-IMGDEV: the shot ${run.shot}'s picture is not computed (docs/hle-gaps/4.3.md 4.3.122): the image units' model does not go this far, with OM_EMU_REC_WB=run neither; without the option the lab's is recorded: ${develop.wall}`, { cause: e });
       throw e;
     } finally {
+      merge?.stop();
       if (!left && this.awaited.includes(run)) {                                     // (left: host_done's)
         this.awaited.splice(this.awaited.indexOf(run), 1);
         if (!this.awaited.length) hooked.push(I.reply.fn);
@@ -3125,7 +3263,10 @@ export class RecFile {
       if (flush) lab.hooks.set(runtime(K_CFLUSH), flush);
       if (native) { pipe.still = false; pipe.still_stream = pipe.still_picture = null; for (const u of [pipe, unit11, unit12]) u.develop = null; }
       this.develop = null;                                                         // (the picture, its DCT: not read later)
+      this.stack_run = null;
     }
+    if (merge) this.stacks.push({ shots: stack, jobs: merge.jobs, searches: merge.searches, requests: merge.requests.length, lost: !!run.lost, status: run.reply?.status });
+    if (run.lost) return { lost: true };
     if (native && openWindow(lab).calls > win0) { run.window = openWindow(lab).calls - win0; this.ran.add('H-WINDOW'); }
     if (unit11 && unit11.runs > u11runs0) this.ran.add('S-IMGPRO11');
     this.noise_ran(noise0);
@@ -3153,6 +3294,13 @@ export class RecFile {
     if (!H) return finish();
     this.hosts.push({ device, run, record, finish });
     return null;
+  }
+  // a focus stack's run of the library: its frames' Bayer addresses, by which the library names them, and their captures
+  focus_run(shots, encode) {
+    const { lab, s } = this, [w, h] = s.lv_frame(), views = s.camapp.picture_view?.stack ?? null;
+    const record = (id) => lab.call(this.shot.record.fn, { d0: id }, null, null, 2000000).a0 >>> 0;
+    return new FocusRun(this, { shots, addresses: shots.map((id) => bayerAt(lab, { id, record: record(id) }, this.raw).address), views, wide: STILL_FRAME[1] * w / h, full: !!this.detail, encode, like: streamLike,
+      size: ([sw, sh]) => (this.detail ? [sw, sh] : [SHOWN, 2 * Math.round(SHOWN / 2 * sh / sw)]) });
   }
   // image_native's checks at REC_FILE's reply (passes: the library's runs an image, two for a High Res Shot)
   image_check(record, run, { alive, two, set, frames, passes, orf, kinds, codec, device }) {
@@ -3197,9 +3345,9 @@ export class RecFile {
   // at its inner points (encode_points), as image_lab has it, and rec_make_image_finish's post to REC_FILE's queue; REC_FILE
   // natively, whose reply for the last frame (Free set) is taken; on E129, E132, E130, E133 and the E118 family it
   // replies for each frame, as the lab's Dst is 0. On the E118 family what REC_FILE did with each frame's packet is
-  // checked as for S-RECIMAGE's (frame_watch, frame_check). One card: record() refuses a second Media there (the packet
-  // has no RecordMediaMode). Returns {header, size} as REC_FILE's packet has them at its reply
-  image_queue(pk, stream, take, frames, high = null) {
+  // checked as for S-RECIMAGE's (frame_watch, frame_check). drives: 2 where Media2 is given with a double-slot save mode
+  // (E139, E134 and E125: REC_FILE registers each frame on both cards, X; docs/hle-gaps/4.3.md 4.3.124). Returns {header, size} as REC_FILE's packet has them at its reply
+  image_queue(pk, stream, take, frames, high = null, drives = 1) {
     const lab = this.lab, sim = lab.sim, R = this.R, J = R.jpeg, P = R.packet.fields, I = this.image, who = 'S-RECREQ';
     const alive = lab.alloc(new Uint8Array(4), 4), u32 = (p, f) => sim.u32(p + P[f]) >>> 0;
     sim.write(alive, pack('<I', 1));
@@ -3232,14 +3380,15 @@ export class RecFile {
         if (lab.lab_time() - t0 > LIMIT_MS * 1e6) throw new RecError(`${who}: no reply from REC_FILE after ${LIMIT_MS} ms of lab time (REC_IMAGE state 0x${lab.nk.state(I.task.id).toString(16)}, encoded ${run.encodes.length})`);
         lab.elapse(SLICE_MS, `${who} REC_IMAGE`);
       }
-    } finally { for (const a of hooked) lab.hooks.delete(runtime(a)); watch?.done(); if (flush) lab.hooks.set(runtime(K_CFLUSH), flush); }
+    } finally { for (const a of hooked) lab.hooks.delete(runtime(a)); watch?.done(); if (flush) lab.hooks.set(runtime(K_CFLUSH), flush); if (this.old_view) lab.sim.m.devices.imgpipeold.still = this.develop = null; }
     // (a loop that tests Dst too answers a packet whose Dst is 0 whatever its Free: one reply a frame)
     const answers = I.reply.dst !== undefined && u16(pk + I.reply.dst) === 0 ? frames : 1;
-    const image = high ? run.encodes.at(-1)?.size ?? 0 : J.header + stream.length;   // (a High Res Shot's stream is made at its run)
+    // (a High Res Shot's stream is made at its run, S-IMGDEV's too)
+    const image = high || this.old_view ? run.encodes.at(-1)?.size ?? 0 : J.header + stream.length;
     const y = run.replies.at(-1), last = run.encodes.at(-1), record = { task: last?.task ?? null, encoded: run.encodes.length, encodes: run.encodes, reply: y, replies: run.replies.length, alive: sim.u32(alive) >>> 0, take, frames, files, ...(high && { high: high.job }) };
     this.images.push(record);
-    if (run.encodes.length !== frames || run.encodes.some((e) => e.task !== I.task.id) || files.length !== frames || run.replies.length !== answers || run.replies.some((v, i) => v.status !== 0 || v.free !== (i === answers - 1 ? 1 : 0)) || y.header !== J.header || y.addr !== last.addr || y.size !== last.size || record.alive !== 0) {
-      throw new RecError(`${who}: REC_IMAGE made the images ${JSON.stringify(run.encodes)} (want ${frames} in its task ${I.task.id}), REC_FILE registered ${files.length} files and replied ${JSON.stringify(run.replies)} (HeaderSize ${J.header}), pAlive ${record.alive}`);
+    if (run.encodes.length !== frames || run.encodes.some((e) => e.task !== I.task.id) || files.length !== frames * drives || run.replies.length !== answers || run.replies.some((v, i) => v.status !== 0 || v.free !== (i === answers - 1 ? 1 : 0)) || y.header !== J.header || y.addr !== last.addr || y.size !== last.size || record.alive !== 0) {
+      throw new RecError(`${who}: REC_IMAGE made the images ${JSON.stringify(run.encodes)} (want ${frames} in its task ${I.task.id}), REC_FILE registered ${files.length} files (want ${frames * drives}) and replied ${JSON.stringify(run.replies)} (HeaderSize ${J.header}), pAlive ${record.alive}`);
     }
     if (watch) {
       if (watch.runs.length !== frames) throw new RecError(`${who}: REC_FILE opened ${watch.runs.length} files for ${frames} frames`);
@@ -3331,9 +3480,9 @@ export class RecFile {
 // that only where the application's start ran it (take.mjs bring_up, take_still). On TAKE's native route the shot and
 // its fills are the application's and TAKE_MAIN's, so H-SHOTALLOC, H-TAKEFILLS and S-EXIFPRM are not in the list
 // (docs/hle-gaps/4.3.md 4.3.55, 4.3.67)
-export const REC_STAND_INS = ['H-PICSIZE', 'H-EXIFINIT', 'H-RECPRECON', 'H-RECINIT', 'H-RECSHARED', 'H-RECIMGPRO', 'H-RECFILE', 'H-RECIMAGE', 'H-RECSOUND', 'H-SHOTALLOC', 'S-RAWFRAME', 'A-RAWFRAME-1',
-  'S-RAWTHUMB', 'A-RAWTHUMB-1', 'H-RECWB', 'H-WINDOW', 'S-IMGPRO11', 'S-PIPESTILL', 'S-IMGPRO12', 'A-IMGPRO11-1', 'S-RAWNR', 'A-RAWNR-1', 'A-RAWNR-2', 'S-STILLMEAS', 'A-STILLMEAS-1', 'A-STILLMEAS-2', 'S-STILLENC', 'A-STILLENC-1', 'S-IMGDEV', 'A-DEMOSAIC-1', 'A-YCNR-1', 'A-IMGDEV-1', 'A-IMGDEV-2', 'A-IMGDEV-3', 'A-IMGDEV-4', 'A-IMGDEV-5', 'A-IMGDEV-6', 'H-TAKEFILLS', 'H-STBPROP', 'S-AFMKNT', 'S-EXIFPRM', 'S-RECREQ', 'A-HDRMERGE-1', 'A-OLDSUM-1', 'S-FOCUSMERGE', 'S-RECIMAGE', 'S-NOORF', 'S-JPEGENC', 'A-JPEGQ-1', 'H-JPEGHALF',
-  'H-CICINIT', 'S-CIC', 'A-CIC-1', 'A-CIC-2', 'S-ORFSCENE', 'S-RAWSCENE', 'A-RAWSCENE-1', 'S-SUMSTAT', 'H-RECEDIT', 'S-RAWDEV', 'A-RAWDEV-1', 'S-HIRESCOMP', 'A-HIRESCOMP-1', 'A-HIRESCOMP-3', 'A-RAWFRAME-2', 'S-HANDLUMA', 'H-EMS1INIT', 'S-HANDVEC', 'S-HANDMTX', 'S-HANDCOMP', 'A-HANDCOMP-1',
+export const REC_STAND_INS = ['H-PICSIZE', 'H-EXIFINIT', 'H-RECPRECON', 'H-RECINIT', 'H-RECSHARED', 'H-RECIMGPRO', 'H-RECFILE', 'H-RECIMAGE', 'H-RECRAWNR', 'H-RECSOUND', 'H-SHOTALLOC', 'S-RAWFRAME', 'A-RAWFRAME-1',
+  'S-RAWTHUMB', 'A-RAWTHUMB-1', 'H-RECWB', 'H-WINDOW', 'S-IMGPRO11', 'S-PIPESTILL', 'S-IMGPRO12', 'A-IMGPRO11-1', 'S-RAWNR', 'A-RAWNR-1', 'A-RAWNR-2', 'S-STILLMEAS', 'A-STILLMEAS-1', 'A-STILLMEAS-2', 'S-STILLENC', 'A-STILLENC-1', 'S-IMGDEV', 'A-DEMOSAIC-1', 'A-YCNR-1', 'A-IMGDEV-1', 'A-IMGDEV-2', 'A-IMGDEV-3', 'A-IMGDEV-4', 'A-IMGDEV-5', 'A-IMGDEV-6', 'A-STAGE8-1', 'A-NOISECHAIN-1', 'A-LENSDATA-1', 'A-JPEGJOIN-1', 'A-OLDFRAME-1', 'A-OLDENDS-1', 'A-OLDLEVELS-1', 'H-TAKEFILLS', 'H-STBPROP', 'S-AFMKNT', 'S-EXIFPRM', 'S-RECREQ', 'A-HDRMERGE-1', 'A-OLDSUM-1', 'S-FOCUSDEV', 'A-FOCUSDEV-1', 'A-FOCUSBEST-1', 'H-FOCUSDRAW', 'S-FOCUSVEC', 'S-FOCUSDSP', 'H-FOCUSMDET', 'A-EMS1-2', 'A-EMS1-3', 'A-EMS1-4', 'S-RECIMAGE', 'S-NOORF', 'S-JPEGENC', 'A-JPEGQ-1', 'H-JPEGHALF',
+  'H-CICINIT', 'S-CIC', 'A-CIC-1', 'A-CIC-2', 'S-ORFSCENE', 'S-RAWSCENE', 'A-RAWSCENE-1', 'S-SUMSTAT', 'H-RECEDIT', 'S-RAWDEV', 'A-RAWDEV-1', 'S-HIRESCOMP', 'A-HIRESCOMP-1', 'A-HIRESCOMP-3', 'A-RAWFRAME-2', 'S-HANDLUMA', 'H-EMS1INIT', 'S-HANDVEC', 'S-HHHR', 'A-HHHR-1', 'A-HANDLUMA-1', 'A-EMS1-5', 'S-HANDCOMP', 'A-HANDCOMP-1',
   'H-DSPMODEL', 'A-NDSP-1', 'A-NDSPDMA-1',
   'S-NDSUM', 'A-NDSUM-1',
   'S-GNDSUM', 'A-GNDSUM-1', 'S-LIVECOMP', 'A-LIVECOMP-1', 'A-LIVECOMP-2', 'S-LIVEEXP', 'A-LIVEEXP-1', 'A-HOTPIX-1',

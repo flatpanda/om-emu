@@ -87,7 +87,8 @@ export class CallFault extends Error { constructor(m, detail) { super(m); this.n
 //   printf_x, printf_d, puts, puts2   the kernel's prints (src/lab/rtos.mjs _print): read the string at a0, append
 //              ['print', ...] to the kernel's event log, return with nothing written
 //   errlog     the error log (rtos.mjs _errlog): reads d0, d1 and six stack words, appends to the kernel's error and
-//              event logs, returns with nothing written
+//              event logs, returns with nothing written (at a stop a level 1 report too, which otherwise runs on
+//              natively and leaves its record: rtos.mjs native_report)
 //   clk_ctrl   the clock control (rtos.mjs _clk_ctrl): appends to the event log, answers 0 whatever its arguments
 // The kernel's two logs are read back by the run (a step's checks fail on an unexpected error-log entry, the bring-up
 // counts its prints), so at a stop the call takes their new entries into its answer (prints, errlog) and cuts the logs
@@ -234,6 +235,8 @@ export function runCall(lab, dbg, spec, { atStop = false, cap: raised = null } =
   const callEnds = guard ? new Set([...(ends ?? []), ...guard]) : ends;
   sim.stats = null; sim.observer = null; lab.stubObserver = null; sim.debug = null;
   if (cap !== own) m.setInsnLimit(cap);
+  const reports = lab.kernel?.native_report;
+  if (atStop && lab.kernel) lab.kernel.native_report = false;
   let failure = null, result = null, thrown = null;
   try {
     if (spec.scratch) {                                // OsdLab.alloc's placement, its bytes kept first
@@ -312,6 +315,7 @@ export function runCall(lab, dbg, spec, { atStop = false, cap: raised = null } =
     return out;
   } catch (e) { thrown = e; throw e; } finally {
     if (cap !== own && m.failed() === null) m.setInsnLimit(own);
+    if (atStop && lab.kernel) lab.kernel.native_report = reports;
     if (m.cores) m.cores.interleave = keep.interleave;
     sim.stats = keep.stats; sim.observer = keep.observer; lab.stubObserver = keep.stub; sim.debug = keep.debug;
     // the ring goes back to where it was unless a stand-in allocated from it during the call (its block may be in use)

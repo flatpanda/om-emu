@@ -82,7 +82,7 @@ export function mvravmUnits() {
     ok(x.rd(0x204) === units.length && units.every((q, k) => x.rd(0x20c + 4 * k) === q.length), `its ${x.rd(0x204)} NAL units`);
     x.wr(0xe4, 1);
   }
-  ok(js(x.u.encoder.status()) === js({ jobs: 3, pictures: 3, bytes: want.reduce((a, b) => a + b, 0), intra: 1 }), `the encoder's count: ${js(x.u.encoder.status())}`);
+  ok(js(x.u.encoder.status()) === js({ jobs: 3, pictures: 3, bytes: want.reduce((a, b) => a + b, 0), intra: 1, made: 0 }), `the encoder's count: ${js(x.u.encoder.status())}`);
   // the decoder's jobs with the encoder there: every word of both halves' answers is the decoder's, whatever the encoder
   // has stored at the same offset (+0x4108, +0x41bc, +0x8104 and +0x81b8). 64 x 40 of 48 coded rows, so the crop is not 0
   const AT = 0xa56b0020, head = annexB(spsOf([64, 40], 90000, 3600), PPS), slice = codedPicture([64, 40, Array.from({ length: 40 }, () => new Uint8Array(128).fill(128))]);

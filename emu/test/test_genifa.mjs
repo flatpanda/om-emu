@@ -157,8 +157,9 @@ export function genifaBlinkSession() {
   // lists empty: every expiry of 0xffff 10 Genifa ms apart, each stopping 533; the 500 divider every 510
   const f0 = pcs('0x510e88e4', 0), s0 = pcs('0x510e88f0', 0), d0 = pcs('0x510e891b', 0);
   ok(reads[1] === '00000000', `the two blink counts at first: ${reads[1]} (00000000)`);
-  // the clock moves in steps of 10 but the processing may see several at once: one expiry per processing
-  ok(f0.length >= 100 && f0.every((h) => h.R.d3 === 0xffff && h.R.d2 === 500) && deltas(f0).every((d) => d >= 10 && d % 10 === 0)
+  // the clock moves in steps of 10 but the processing may see several at once: one expiry per processing, and after such
+  // a step at times a second one at the same clock (0; X, 14 us apart)
+  ok(f0.length >= 100 && f0.every((h) => h.R.d3 === 0xffff && h.R.d2 === 500) && deltas(f0).every((d, i, all) => d % 10 === 0 && (d >= 10 || (d === 0 && all[i - 1] > 10)))
     && deltas(f0).filter((d) => d === 10).length > deltas(f0).length / 2,
     `0xffff's case: ${f0.length} expiries (>= 100), id 0xffff and d2 500 each, clock deltas ${JSON.stringify([...new Set(deltas(f0))])} (10 mostly, multiples of 10)`);
   ok(s0.length === f0.length && s0.every((h, i) => h.ns > f0[i].ns && (i + 1 === f0.length || h.ns < f0[i + 1].ns)),

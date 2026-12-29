@@ -261,7 +261,7 @@ const rec = (k) => {
 // idle to lab time t in slices that end at each of the camera's timed events due before t: src/lab/camapp.mjs tick
 // posts them only at an idle slice's end, so one slice to t would post them as late as the step's end (X: E146's and
 // E147's TFT S2 then got END_RECVIEW at the end of its 1200 ms and composed 1.2 ms later, before the GUI's redraw,
-// its OSD planes blank; docs/hle-gaps/4.3.md 4.3.5)
+// its OSD planes blank; docs/hle-gaps/4.3a.md 4.3.5)
 const idle = (t) => {
   for (let due; (due = s.camapp.timed.find(([d]) => d > lab.lab_time())?.[0]) !== undefined && due < t;) s.idle_slice(due);
   s.idle_slice(t);
@@ -348,7 +348,8 @@ const expect = JSON.parse(process.argv[6] || '[]').map((e) => {
   const at = e.at === 'card.movie_rate' ? fact('card.movie_rate', null)?.div ?? null : e.at;
   return { ...e, pc: at === null ? null : '0x' + (runtime(at) >>> 0).toString(16) };
 });
-console.log(JSON.stringify({ steps: out, probe, card: s.storage ? card : null, faults: { doc: cpuFaultsDoc(), sites: flashRamSites(), div0: div0Sites(), expect }, ...(fw ? { patch: fw.summary, audit: pl.patch_audit_doc() } : {}) }));
+const { keptOfRun } = await import(J + '/src/lab/nvstate.mjs');
+console.log(JSON.stringify({ steps: out, probe, kept: keptOfRun(pl.kept_notes()).firmware_errors ?? null, card: s.storage ? card : null, faults: { doc: cpuFaultsDoc(), sites: flashRamSites(), div0: div0Sites(), expect }, ...(fw ? { patch: fw.summary, audit: pl.patch_audit_doc() } : {}) }));
 `;
 let bad = 0;
 for (const m of models) {
@@ -366,8 +367,8 @@ for (const m of models) {
   const r = spawnSync(process.execPath, ['--max-old-space-size=6144', '--input-type=module', '-e', CHILD, path.join(REPO, 'emu'), device, JSON.stringify(path_.slice(1).map((p) => p[0])), PROBE_REDRAW[m] ?? '', JSON.stringify(OVERLAY), JSON.stringify(wantFaults)], { encoding: 'utf8', env: { ...process.env, OM_EMU_MODEL: m }, maxBuffer: 1 << 26 });
   const line = r.stdout.trim().split('\n').pop();
   for (const l of r.stderr.split('\n').filter((x) => x.startsWith('strict: '))) console.log(`${m} (${MODELS[m].name}) ${device}: ${l}`);   // OM_STRICT
-  let steps, probe, card, refused, patch, audit, faults;
-  try { ({ steps, probe, card, refused, patch, audit, faults } = JSON.parse(line)); } catch { console.log(`${m} (${MODELS[m].name}) ${device}: FAILED ${(r.stderr || r.stdout).split('\n').filter(Boolean).slice(-3).join(' | ').slice(0, 600)}`); bad++; continue; }
+  let steps, probe, kept, card, refused, patch, audit, faults;
+  try { ({ steps, probe, kept, card, refused, patch, audit, faults } = JSON.parse(line)); } catch { console.log(`${m} (${MODELS[m].name}) ${device}: FAILED ${(r.stderr || r.stdout).split('\n').filter(Boolean).slice(-3).join(' | ').slice(0, 600)}`); bad++; continue; }
   if (refused) { console.log(`${m} (${MODELS[m].name}): FAILED ${OVERLAY.main ? '--main' : '--patch'} refused: ${refused}`); bad++; break; }
   if (patch && device === 'tft') console.log(`${m} (${MODELS[m].name}): patched: ${patchLine(patch)}`);
   const problems = [], notes = [];
@@ -437,6 +438,7 @@ for (const m of models) {
   const judged = heldFaults(faults);
   problems.push(...judged.problems);
   notes.push(...judged.notes);
+  if (kept) notes.push(`the firmware kept as errors: ${JSON.stringify(kept)}`);          // (src/lab/nvstate.mjs; not judged)
   const shown = (probe?.count && !probe.back ? `, count at ${box(probe.count)}${probe.redraw ? ` (redrawn by ${probe.redraw} x ${PROBE_REDRAW[m].toUpperCase()})` : ''}` : '')
     + (card ? `; card ${card.gib} GiB ${card.kind}: ${card.type ?? '?'} '${card.label}'${card.cluster_kib ? ` at sector ${card.start} (${card.cluster_kib} KiB clusters)` : ''} ${card.formatted ? 'formatted, ' : ''}${card.shots} shots, ${card.found} file(s) read back` : '');
   console.log(`${m} (${MODELS[m].name}) ${device}: ${problems.length ? 'FAILED ' + problems.join('; ') : 'ok'} — ${steps.map(([k, st, , n, f]) => `${k} 0x${st.toString(16)} ${n} ${f}`).join(', ')}${shown}${notes.length ? '; ' + notes.join('; ') : ''}`);

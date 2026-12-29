@@ -37,7 +37,7 @@ export async function snapGate() {
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'om-emu-snapgate-'));
   try {
-    const m = mutant(root, 'no-device-restore', 'src/machine.mjs', '      restoreDevices(this.devices, snap.devices);\n', '');
+    const m = mutant(root, 'no-device-restore', 'src/machine.mjs', '      restoreDevices(devs, snap.devices);\n', '');
     const [r, c] = await Promise.all([tool(EMU, 'snapgate.mjs', ['kernel-5c', 'osd']), tool(m, 'snapgate.mjs', ['kernel-5c'])]);
     ok(r.status === 0 && /^snapgate: all identical$/m.test(r.stdout), `snapgate kernel-5c osd: ${tail(r)}`);
     ok(c.status === 1 && /^ {2}FAIL kernel-5c: /m.test(c.stdout) && /^snapgate: \d+ FAILED$/m.test(c.stdout), `the control, no device restored: snapgate kernel-5c passed or did not run: ${tail(c)}`);

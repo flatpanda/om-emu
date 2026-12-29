@@ -30,6 +30,8 @@
 //               mounts drive 1 after it, so the second card counts from file 1 again and its media status is OK, and the
 //               first card keeps its file, its next number and the lab's record of its picture; S2 at slot 2 then writes
 //               file 1 there, and All Erase of that card leaves the lab's record of the first card's picture alone
+//   the save modes  with one card the modes 1, 3 and 5 record on it and 2 and 4 (the arrow down) make no file, with two
+//               the modes 4 and 5 record on both, each packet with the mode in its RecordMediaMode (4.3.124)
 //   node emu/test/test_slot2_rule.mjs        (OM_EMU_MODEL=E139|E134|E125; exit 1 on a failed check)
 import { SdCard } from '../src/lab/sdcard.mjs';
 import { openVolume } from '../refs/volume.mjs';
@@ -78,7 +80,7 @@ if (!F?.slots || !MODEL_INFO.card_fs?.second_slot || F.hls?.ctrl) {
   console.log(`${MODEL}: not a body whose second slot the rule reads (card.slots, no HLS control)`);
   process.exit(1);
 }
-const { slot: SAVE } = F.slots.record, names = F.names;
+const { slot: SAVE, mode: MODE } = F.slots.record, names = F.names;
 const DIR = `DCIM/100${names.folder}`, file = (n) => `${DIR}/${names.file}${String(n).padStart(4, '0')}.${names.ext}`;
 const second = String.fromCharCode(names.drive.charCodeAt(0) + 1);
 const holder = (card) => ({ open: () => card, save() {} });
@@ -245,6 +247,46 @@ try {
   }
 } catch (e) { bad.push(`two cards: ${e.message.slice(0, 600)}`); }
 try { pl?.close_session(); } catch { /* closed */ }
+
+// ---- the save modes, which the packet carries as RecordMediaMode (its +281, docs/hle-gaps/4.3.md 4.3.124)
+for (const [two, control] of [[false, 1], [true, 4], [true, 2]]) {
+  const tag = two ? 'two cards' : 'one card', first = new SdCard();
+  for (const c of [cardA]) { c.state = 'idle'; c.selected = false; c.bus4 = false; }
+  try {
+    pl = player(first, two ? cardA : null);
+    const s = pl.session, store = s.storage, rec = store.rec, P = rec.R.packet.fields, seen = [], by = {}, native = rec.image_queue.bind(rec);
+    rec.image_queue = (pk, ...a) => { seen.push(s.lab.sim.read(pk + P.RecordMediaMode, 1)[0]); return native(pk, ...a); };
+    idle(s, 1500);
+    s.set(SAVE, 0);
+    const press = (m) => {
+      const n = store.files.length, k = seen.length;
+      s.set(MODE, m); idle(s, 300);
+      shoot(s);
+      const made = store.files.slice(n);
+      return [made.length, ...seen.slice(k), made.every((f) => (vol(f.path.startsWith(`${second}:`) ? cardA : first)?.find(f.path.slice(3).replaceAll('\\', '/'))?.size ?? -1) === f.size)];
+    };
+    // (still open: Dual Independent on two cards, whose second image's settings are read on E143, E146 and E147 alone)
+    if (control === 2) {
+      let why = null;
+      try { press(control); } catch (e) { why = e.message; }
+      ok(/Dual Independent \(RecordMediaMode 2\) on a body whose/.test(why ?? ''), `${tag}, Dual Independent: S2 stops by name: ${(why ?? 'no stop').slice(0, 200)}`);
+      pl.close_session();
+      continue;
+    }
+    for (const m of two ? [1, 4, 5] : [1, 3, 5, 2, 4]) by[m] = press(m);
+    // (one card: Auto Switch and the arrow up record on it, the arrow down makes no file; two: Dual Same on both)
+    const want = two ? { 1: [1, 1, true], 4: [2, 4, true], 5: [2, 5, true] } : { 1: [1, 1, true], 3: [1, 3, true], 5: [1, 5, true], 2: [0, true], 4: [0, true] };
+    ok(J(by) === J(want), `${tag}, by save mode (setting ${MODE}) [files, the packet's RecordMediaMode, read back on their cards]: ${J(by)}`);
+    // the control: a packet whose byte the lab does not know, as before, stops the session
+    const at = P.RecordMediaMode;
+    let stop = null;
+    delete P.RecordMediaMode;
+    rec.image_queue = native;
+    try { press(control); } catch (e) { stop = e.message; } finally { P.RecordMediaMode = at; }
+    ok(/this body's packet \(fact rec_file\) has no RecordMediaMode/.test(stop ?? ''), `${tag}, the byte not known: S2 stops: ${(stop ?? 'no stop').slice(0, 200)}`);
+  } catch (e) { bad.push(`${tag}, the save modes: ${(e.stack ?? e.message).slice(0, 900)}`); }
+  try { pl?.close_session(); } catch { /* closed */ }
+}
 
 // ---- the second card formatted from the menu (S-MDAEND's end with media 1)
 const goals = (what) => [{ row: ['Card Setup'] }, { pass: ['Select Card to Set Up'], key: 'ok' }, { row: [what] }, { row: ['Yes'] }];

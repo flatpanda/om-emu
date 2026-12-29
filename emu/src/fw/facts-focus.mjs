@@ -35,3 +35,17 @@ export function focusSeries(img) {
   if (end === target) throw new Error('focusSeries: no end test between the target and its store');
   return { begin, reset, plan: reset + CLEAR.length - 1 + RET, target, end, back: one(all([0xfc, 0xac, ...le(after)]), 'the return\'s movhu (return),d0') };
 }
+
+// The call by which target hands the lens driver its request block (E143 0x508c218c, a0 the block of 24 bytes), where it
+// leaves the block's byte 13 unwritten: `mov 20,d0; movbu d0,(8,a1)` (byte 12) ... `clr d0; mov d0,(104,sp); call`. The
+// builds of E146 and E147 have `movbu d0,(9,a1)` (E146 0x508dbce0) before the last store and clear it. Returns the call's
+// offset, or null where the block is whole or there is no such series
+const OPEN_BLOCK = [0x80, 0x14, 0xf8, 0x51, 0x08, 0xf8, 0x43, null, 0xf8, 0x71, 0x06, 0x00, 0x42, null, 0xdd], WHOLE_BLOCK = [...OPEN_BLOCK.slice(0, 12), 0xf8, 0x51, 0x09, ...OPEN_BLOCK.slice(12)];
+export function focusOpenBlock(img) {
+  const f = focusSeries(img);
+  if (f === null) return null;
+  const find = (l) => { for (let o = f.target; o < f.end; o++) if (l.every((b, k) => b === null || img[o + k] === b)) return o + l.length - 1; return null; };
+  const open = find(OPEN_BLOCK);
+  if (open === null && find(WHOLE_BLOCK) === null) throw new Error('focusOpenBlock: the target\'s request block is written in neither of the two known forms');
+  return open;
+}

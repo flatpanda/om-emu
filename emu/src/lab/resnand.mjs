@@ -31,9 +31,9 @@
 //              image is the lab-made one (S-SOUNDRES, src/lab/soundres.mjs). Any other access goes on to the layers
 //              below (S-FSNAND stops the session at an access outside its area). One record the extracts do not keep is
 //              served too, where the host has it (env.nand.large: node reads it from the user's unpacked blocks or
-//              .BIN): MDET's learning data (learning, serve; src/lab/mdet.mjs, docs/hle-gaps/4.3.md 4.3.99). Its
-//              destination is a bus address below the DRAM, where the CPU has no memory: the controller's DMA alone
-//              writes there
+//              .BIN, the browser player from what it kept of the .BIN, web/learning.mjs): MDET's learning data
+//              (learning, serve; src/lab/mdet.mjs, docs/hle-gaps/4.3.md 4.3.99). Its destination is a bus address below
+//              the DRAM, where the CPU has no memory: the controller's DMA alone writes there
 // The loader's reads (X, E143): 16, all served from the container but the sound index; the tables then answer
 // res_size(0, 0) = 0xe2800, res_size(3, 0) = 0x2800, res_size(0x8000, 0) = 0x167fc00, res_version = 0x01000000 (the
 // heads' version 0x0100), and with the area erased res_size(2, 0) = 0xffffffff (test/test_resnand.mjs).
@@ -56,6 +56,7 @@ import { loadAddress } from './resources.mjs';
 import { nandReads } from './lens.mjs';
 import { runtime, where, FirmwareError } from './hle.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
+import { giveBack } from '../util/bytes.mjs';
 
 export class ResNandError extends FirmwareError {}
 
@@ -191,6 +192,7 @@ export class ResNand {
     try { bytes = this.nand.read(rec.address, size); } catch (e) { if (!(e instanceof NandError)) throw e; bytes = this.host.large?.(rec.address, size) ?? null; }
     if (bytes === null) return false;
     const got = this.s.env.createHash('sha256').update(bytes).digest('hex'), want = this.info.learning_sha256[id];
+    if (got !== want) this.host.damaged?.(id);          // (a host that keeps the items drops them)
     if (got !== want) throw new ResNandError(`S-RESNAND: the learning data's item ${id} the host gives (${h8(rec.address)}, sha256 ${got.slice(0, 16)}...) is not the body's (${String(want).slice(0, 16)}...)`);
     this.held = { address: rec.address, bytes };
     return true;
@@ -203,6 +205,7 @@ export class ResNand {
     if (held === null || op !== this.f.read || at !== held.address || n !== held.bytes.length) return false;
     if (mem < 0x80000000 || bus.dram(mem) || !bus.span(mem, n)) throw new ResNandError(`S-RESNAND: the learning data's read of ${n} bytes at ${h8(at)} from ${where(from)} goes to ${h8(mem)}, no bus range below the DRAM`);
     bus.write(mem, held.bytes);
+    giveBack(held.bytes);               // (the host's copy was made for this read)
     this.held = null;
     this.reads += 1;
     this.log.push(['nand', `read ${n} bytes at ${h8(at)} to the bus at ${h8(mem)} from ${where(from)}`]);

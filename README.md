@@ -32,7 +32,8 @@ Control Panel, the viewfinder and the monitor, S1, S2 and REC with a synthetic s
 is on the card, and the AF beep at a half press, played by the firmware's own sound driver (the sound itself is a
 lab-made one: the camera's own sounds are not in any update). You can put your own pictures on the card or in front of
 the lens, choose one of 76 lenses, add a person, a bird or another subject to the scene for the camera to find, and put
-a flash on the hot shoe.
+a flash on the hot shoe. On the OM-1, OM-1 Mark II and OM-3 the camera also finds the birds, animals, people and
+vehicles in your own pictures by its own network.
 
 Pictures are written to the card as the camera names and tags them: a JPEG, or a RAW file (.ORF) that holds the lab's
 scene. The sequential drives, the brackets, HDR, Multiple Exposure, Pro Capture, Focus BKT, Live ND, LIVE TIME and LIVE

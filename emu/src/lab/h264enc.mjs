@@ -84,11 +84,14 @@ export function planesOf([w, h, rows]) {
 }
 // The IDR picture of a frame w wide (whole macroblocks) at the quantizer qp: {unit: its NAL unit with idr_pic_id 1,
 // made: the planes a decoder makes of it}. frame_num_bits: the sequence's; the parameter sets' quantizer 26, deblocking
-// control present. withId(unit, 2) is the same picture for the next IDR, whose id has to be another one [7.4.3]
-export function intraPicture(frame, qp, frame_num_bits) {
-  const [w] = frame, [sy, sc] = planesOf(frame), mw = w / 16, mh = sy.length / w / 16, out = new Out(1 << 20);
+// control present. planes: the frame's own [Y, C] in whole macroblocks, for a frame without rows; order: the bits of
+// a picture order count of 0, where the sequence has them [7.3.3]. withId(unit, 2) is the same picture for the next
+// IDR, whose id has to be another one [7.4.3]
+export function intraPicture(frame, qp, frame_num_bits, { planes = planesOf(frame), order = 0 } = {}) {
+  const [w] = frame, [sy, sc] = planes, mw = w / 16, mh = sy.length / w / 16, out = new Out(1 << 20);
   if (!(qp >= LEAST_QP && qp <= 51)) throw new Error(`h264enc: the quantizer ${qp}`);
-  out.put(0x65, 8); out.ue(0); out.ue(7); out.ue(0); out.put(0, frame_num_bits); out.ue(1); out.put(0, 2); out.se(qp - 26); out.ue(1);    // slice header [7.3.3]
+  out.put(0x65, 8); out.ue(0); out.ue(7); out.ue(0); out.put(0, frame_num_bits); out.ue(1);         // slice header [7.3.3]
+  out.put(0, order + 2); out.se(qp - 26); out.ue(1);
   const y = new Uint8Array(sy.length), c = new Uint8Array(sc.length), Q = quantizer(qp), qc = chromaQp(qp), C = quantizer(qc);
   const scale = SCALE[qp % 6], q = Math.floor(qp / 6), cscale = SCALE[qc % 6], cq = Math.floor(qc / 6);
   const lw = 4 * mw, cw = 2 * mw, luma = new Uint8Array(lw * 4 * mh), chroma = [new Uint8Array(cw * 2 * mh), new Uint8Array(cw * 2 * mh)];

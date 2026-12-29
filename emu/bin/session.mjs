@@ -6,7 +6,7 @@
 //   node emu/bin/session.mjs [--model CODE] [--patch FILE... | --main FILE] [--card FILE] [--no-card] [--card-locked]
 //                            [--card-put DOS/PATH=LOCAL]... [--card-get DOS/PATH=LOCAL]... [--nvram off|FILE]
 //                            [--loaded auto|on|off] [--sec-ready] [--cpu-faults strict|lenient|report] [--strict on|cache|off] [--creative-dial K] [--held KEY]... [--lens KEY|none|list] [--nand extract|bin] [--a15 auto|off|on] [--device tft|evf]
-//                            [--hdmi off|on] [--usb cable|host|storage|charger] [--battery PERCENT[:RATE]|silent|empty] [--rotate auto|off|on] [--cpu2 auto|stand-in|native] [--loader stand-in|native] [--jpeg blocks|full] [--lv-frames auto|off|on] [--speaker-drc off|on] [--af stand-in|native] [--wifi stand-in|native] [--irq any] [--time lab|machine [--insn-ns NS]]
+//                            [--hdmi off|on] [--usb cable|host|storage|charger] [--battery PERCENT[:RATE]|silent|empty] [--rotate auto|off|on] [--cpu2 auto|stand-in|native] [--loader stand-in|native] [--jpeg blocks|full] [--lv-frames auto|off|on] [--speaker-drc off|on] [--af stand-in|native] [--dml scene|net|auto] [--wifi stand-in|native] [--irq any] [--time lab|machine [--insn-ns NS]]
 //                            [--camapp auto|1|2|3] [--play-native auto|on|off] [--lang CODE] [--sleep off|on]
 //                            [--osd-errors fail|report] [--on-reset fail|restart] [--frame-errors fail|report] [--mask-report] [--image-requests]
 //                            [--settle MS] [--out DIR] [--script FILE]... [TOKEN...]
@@ -31,6 +31,10 @@
 // has on (src/lab/codecfx.mjs A-WM8946-4): quiet sounds up to 19.5 dB louder, loud ones held at one level.
 // --af native (E143, E146, E147 with TAKE and CPU 1 native; off by default): C-AF runs in the camera's own phase AF task,
 // on frames whose defocus follows from the scene's distance and the lens's position (src/lab/afnative.mjs); slower.
+// --dml net (E143, E146, E147; scene by default): subject detection finds what the subject network in the user's firmware
+// finds in the picture, not the scene's own subjects where they are; auto: only for a picture of the user's own in which
+// no subject is marked. It takes one to two seconds of CPU for each picture and kind, so a scene that moves runs far slower
+// than a camera (15 pictures a second). A weak subject takes up to 11 pictures, 0.7 s, to appear, and lone frames may blink.
 // --lens KEY puts a lens on the mount (play's --lens: a key of --lens list, or a part only one has); --nand bin reads the
 // whole NAND from the model's .BIN, for a record the unpacked extract does not keep (src/fw/nand.mjs).
 // --irq any, the default and the only choice, accepts interrupts at every instruction boundary where PSW IE and IM
@@ -72,10 +76,13 @@
 // sound:tone=HZ[,level=DB], sound:off (S-SOUNDIN, a tone at the sound input; L/R for the two
 // channels, level=off a silent one), flash:on, flash:off and flash:KEY=VALUE[,KEY=VALUE]
 // (S-SHOEFLASH, an invented flash on the hot shoe of E143, E146 and E147, which the camera finds within half a second or
-// so; mode=manual, or ttl, auto, fp-ttl, fp-manual, charge=camera (the camera switches its charge), ready=0, code=20),
+// so; mode=manual, or ttl, auto, fp-ttl, fp-manual, multi, charge=camera (the camera switches its charge), ready=0,
+// code=20, caps=ttl+manual (the modes it has), manual_light=0 (no light commands in its manual modes), warning=1, closed=1,
+// form=new or relative (how it takes the light; a guide value by default)),
 // position:lat=DEG,lon=DEG (S-PHONEPOS, the position a phone sends, a minus for
 // south and west; E143, E146, E147, E144, E148, E145), position:search (switched on, none yet), position:off,
-// battery:PERCENT (with --battery), usb:plug,
+// battery:PERCENT (with --battery), heat:VALUE (with --heat) and pack-temp:VALUE (with --battery, --usb charger or --heat;
+// the temperature of the camera and of its battery pack: degrees, with a rate a minute after them, or the sensor's reading; --heat's forms), usb:plug,
 // usb:unplug (the USB cable; with --usb host a host answers and the camera shows its USB select screen), with --usb storage usb:eject,
 // usb:put:DOS/PATH=LOCAL (a file, or a directory with all it holds), usb:mkdir:DOS/PATH, usb:rm:DOS/PATH and
 // usb:rmtree:DOS/PATH (the computer that has the card), hdmi:plug, hdmi:unplug (the HDMI cable, with --hdmi on),
@@ -85,6 +92,12 @@
 // wifi:get:/NAME.cgi?QUERY and wifi:post:/NAME.cgi?QUERY=FILE (a request, the body from FILE: the record has the
 // status, the errorcode and the head, and --out gets the answer's body) and wifi:frame:FILE.jpg (the next picture of
 // the live view that the request exec_takemisc startliveview opens, its items in the record),
+// with --wifi native --ble shutter (S-BLEPEER, a wireless shutter release of the lab's; no radio, no real device),
+// ble:pair (the camera at Start Pairing), ble:connect (the paired remote comes back), ble:half, ble:full and ble:up
+// (its shutter button), ble:movie, ble:sleep and ble:awake (what it tells the camera), ble:wake (it wakes the sleeping
+// camera), ble:drop (the link ends); with --ble phone ble:key and ble:key:wrong (the pass key), ble:go, ble:wifi (the
+// phone asks for the camera's access point), ble:remote (for the remote control over Bluetooth), and position: goes to
+// the camera as the phone's own packets,
 // switch:ID=V,
 // switch:ID+N or switch:ID-N (creative_dial, mode_dial, still_movie, lever, ...), power:off, restart[:card=FILE] (a new session in this process
 // on the same nvram file and card, or the card FILE), shot:FILE.png (the last published frame, /api/frame's pixels),
@@ -153,13 +166,17 @@ export const SPEC = [
   { opt: '--battery', type: 'str', metavar: 'PERCENT[:RATE]|silent|empty' },   // the body's battery, RATE percent a minute of lab time lost; the token battery:PERCENT sets it (src/lab/battery.mjs)
   { opt: '--rotate', type: 'str', choices: ['auto', 'off', 'on'], default: 'auto' },
   { opt: '--sleep', type: 'str', choices: ['off', 'on'], default: 'off' },
+  { opt: '--heat', type: 'str', metavar: 'C[:RATE]|raw=N' },        // the heat module runs, with the camera's temperature (src/lab/heat.mjs); the token heat:VALUE sets it
+  { opt: '--pack-temp', type: 'str', metavar: 'C[:RATE]|raw=N' },   // the battery pack's; the token pack-temp:VALUE
   { opt: '--cpu2', type: 'str', choices: ['auto', 'stand-in', 'native'], default: 'auto' },
   { opt: '--lv-frames', type: 'str', choices: ['auto', 'off', 'on'], default: 'auto' },   // the through image's own frames (src/lab/take.mjs S-THRSRC)
   { opt: '--jpeg', type: 'str', choices: ['blocks', 'full'], default: 'blocks' },   // a picture's file: each 8 x 8 block its mean, or all its detail (src/lab/rec.mjs S-JPEGENC)
   { opt: '--speaker-drc', type: 'str', choices: ['off', 'on'], default: 'off' },   // the sound IC's DRC on the speaker (src/lab/codecfx.mjs A-WM8946-4)
   { opt: '--af', type: 'str', choices: ['stand-in', 'native'], default: 'stand-in' },   // the phase AF's own task (src/lab/afnative.mjs)
+  { opt: '--dml', type: 'str', choices: ['scene', 'net', 'auto'], default: 'scene' },   // what subject detection finds (src/lab/mdetnet.mjs)
   { opt: '--loader', type: 'str', choices: ['stand-in', 'native'], default: 'stand-in' },   // the section loads by the firmware (src/lab/loader.mjs)
   { opt: '--wifi', type: 'str', choices: ['stand-in', 'native'], default: 'stand-in' },   // the wireless manager on CPU 1 (src/lab/wifimgr.mjs)
+  { opt: '--ble', type: 'str', choices: ['none', 'shutter', 'phone'], default: 'none' },   // with --wifi native: a remote or a phone of the lab's at the other end of the Bluetooth (src/lab/blepeer.mjs)
   { opt: '--irq', type: 'str', choices: ['any'], default: 'any' },
   { opt: '--time', type: 'str', choices: ['lab', 'machine'], default: 'machine' },   // machine (the default since 2026-12-03): src/dev/sched.mjs
   { opt: '--insn-ns', type: 'int', metavar: 'NS' },                               // --time machine's rate (A-INSNTIME)
@@ -199,7 +216,7 @@ async function main(argv) {
   let s;
   try {
     s = await openSession({ patch: a.patch, main: a.main, card: a.card, noCard: a.no_card, cardLocked: a.card_locked, cardPut: a.card_put, cardGet: a.card_get, nvram: a.nvram, loaded: a.loaded, cpuFaults: a.cpu_faults, secReady: a.sec_ready, strict: a.strict ?? undefined,
-      creativeDial: a.creative_dial, held: a.held, lens: a.lens, nand: a.nand, a15: a.a15, device: a.device, hdmi: a.hdmi, usb: a.usb, battery: a.battery, rotate: a.rotate, sleep: a.sleep, cpu2: a.cpu2, loader: a.loader, jpeg: a.jpeg, lvFrames: a.lv_frames, speakerDrc: a.speaker_drc, af: a.af, wifi: a.wifi, irq: a.irq, time: a.time, insnNs: a.insn_ns ?? null, camapp: a.camapp, playNative: a.play_native, lang: a.lang, osdErrors: a.osd_errors, onReset: a.on_reset, frameErrors: a.frame_errors, maskReport: a.mask_report, imageRequests: a.image_requests, settle: a.settle, out: a.out, tokens, say: err, onRecord: line });
+      creativeDial: a.creative_dial, held: a.held, lens: a.lens, nand: a.nand, a15: a.a15, device: a.device, hdmi: a.hdmi, usb: a.usb, battery: a.battery, rotate: a.rotate, sleep: a.sleep, heat: a.heat, packTemp: a.pack_temp, cpu2: a.cpu2, loader: a.loader, jpeg: a.jpeg, lvFrames: a.lv_frames, speakerDrc: a.speaker_drc, af: a.af, dml: a.dml, wifi: a.wifi, ble: a.ble, irq: a.irq, time: a.time, insnNs: a.insn_ns ?? null, camapp: a.camapp, playNative: a.play_native, lang: a.lang, osdErrors: a.osd_errors, onReset: a.on_reset, frameErrors: a.frame_errors, maskReport: a.mask_report, imageRequests: a.image_requests, settle: a.settle, out: a.out, tokens, say: err, onRecord: line });
   } catch (e) {
     if (!(e instanceof SessionRefused)) throw e;
     err(e.message);

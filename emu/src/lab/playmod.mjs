@@ -27,11 +27,33 @@
 //                stop 0x518be87b with its fade in ms (kept at 0x62ce0818), 4 an abort, 8 progress (0x518bee04). A stop
 //                sends command 70 with a fade of 0 or 1000 ms (0x518bed3d) and waits for bit 1 too; then command 73
 //                (0x518bed9a) and the player's close. Bit 1 needs the driver's own end of a sound (A-AUDIO-3)
+//   H-EFFECTSTART  the slideshow's fade (docs/model-survey.md finding 223; the thirteen bodies before the OM-1): USTART5
+//                calls the inits of EFFECT_EXE and EFFECT and starts both (fact 'play_effects', facts-play.mjs effectTasks;
+//                D), and so does the lab, after H-PLAYSTART. The show's Set_Effect and Start_Effect send EFFECT their
+//                requests synchronously, and the application then waits without a timeout for the event EFFECT_EXE posts
+//                when the fade is over (D): S-MODACK leaves EFFECT's queue. The mutant no-effectstart leaves the tasks out (test_playfuncs.mjs's control)
+//   S-PLAYBGM    the slideshow's music. The show's start has the music's task load a sound resource (type 2) from the NAND
+//                (D). No update carries the sounds (hle-gaps/4.5.md 4.5), and on a body
+//                without H-RESINIT their index is not loaded, so the resource reader asks for its least, 1024 bytes, at
+//                flash address 0 (operation 0x101; X, E130, E125, E142). That one read is answered as erased flash, as
+//                S-RESNAND answers the sound area; the show has no music. E130 and E125 stop in the NAND driver without
+//                it (0x98d011c0; the mutant no-playbgm)
+//   H-EVENTRING  the application's event ring at an edit (docs/model-survey.md finding 223). The application's receive parks
+//                in a ring the messages that came while it was busy; the settings init chain's step 10 gives the ring its
+//                size, 300 (hle-gaps/4.6.md 4.6.10). On E125, E129, E130, E132, E133, E134, E137, E140, E142 and E145 the
+//                lab does not run that chain (H-STOREINIT), the size stays 0 and every parked message is dropped (X): a
+//                save's end came with its last progress, was dropped, and the application stayed busy for good (X, E142
+//                and E145). The camera's boot runs the init before the application starts; the lab runs the firmware's
+//                own (fact 'event_ring') at the first edit PLAY_EXEC is asked for (command 2), if the size is 0 then, so
+//                that sessions without an edit stay as they were. The mutant no-eventring leaves it out
+//                (test/test_playedit3.mjs's control)
 //   H-MOVESTART  the movie editor behind it (MoviePlayer; docs/hle-gaps/4.8.md 4.8.59): USTART5's call of its init and
 //                its starts of MOVE_MAIN, MOVE_VIDEO, MOVE_AUDIO, MOVE_TRIM, MOVE_FILEREAD, MOVE_FILEWRITE and
 //                MOVE_TIMELAPSE, between H-MOVPSTART's two groups, each then waiting. The synchronous sends to
 //                MOVE_MAIN's queue, and those one of these tasks makes to another's, go to them (owns). The mutant
-//                no-movestart leaves them out (test_playmovie.mjs's control)
+//                no-movestart leaves them out (test_playmovie.mjs's control). MOVE_TIMELAPSE makes Interval Shooting's
+//                movie by itself at the last picture (docs/hle-gaps/4.8.md 4.8.62): it encodes, through the AV middleware
+//                and not through MVR, so the encoder unit's stand-in (src/dev/venc.mjs S-VENC) is there with these tasks
 //   H-MOVPSTART  the movie player (MoviePlayer below; docs/hle-gaps/4.8.md 4.8.46), with CPUs 1 and 2 native: USTART5's
 //                call of its init (0x501ea271 -> 0x518ccee0) and its starts through OlyTaSt, MOVP_MAIN (71, entry
 //                0x518ccf32), MOVP_VIDEO (72), MOVP_AUDIO (73) and, on CPU 2, MOVP_ASB (0x2014) at 0x501ea278..
@@ -84,12 +106,14 @@
 //                table whose code count is not 12 and an AC table whose count is not 162 (0x5042928a, 0x504292c0:
 //                12428, X: the lab's tables failed there and the header getter answered 6152). I: the encoder's own
 //                output is not read
+import { Venc } from '../dev/venc.mjs';
 import { FirmwareError, where, disasm, runtime } from './hle.mjs';
 import { NativeKernel } from './kernel.mjs';
 import { CPU2_TASKS } from './cpu2.mjs';
 import { startsFor, OLY_TA_ST, AV_ON_DEMAND, AV_INIT_SITE } from './cpu1.mjs';
 import { dhtTables } from './jpeg.mjs';
 import { A, fact, ON_LAB_MODEL, MODEL } from '../fw/model.mjs';
+import { OLYQEWR } from './display.mjs';
 import { PLAY_TASKS_E143, PLAY_DECODE_E143, PLAY_DHT_E143, valueAt } from '../fw/facts-const.mjs';
 import { boardKnows } from '../fw/board.mjs';
 import { FACTS } from '../fw/ports.mjs';
@@ -127,6 +151,8 @@ const playModule = (tasks, d, dht) => ({
 const CIC_INIT = 0x51017051;     // the RAW codec's module init (src/lab/rec.mjs RECRAW_E143)
 const WAI = 4;
 const PLAY_OPEN = 6, OPEN_IMG1 = 8;   // DISPLAY's command that opens playback, and its request's place for IMG1 (display_message)
+const PLAY_EDIT = 2;                              // PLAY_EXEC's command that edits a picture, its message's third word (H-EVENTRING)
+const BGM_READ = { op: 0x101, bytes: 1024 };      // S-PLAYBGM: the resource reader's read of an entry of an index not loaded
 // the play module runs natively where the rules read its start and its decode and the board has the pipeline block the
 // decode runs on: E143, E146 and E147, and the thirteen bodies with src/dev/imgpipeold.mjs (docs/model-survey.md
 // findings 193 and 213). On the E118 family the rules read four tasks' starts and no decode
@@ -145,8 +171,25 @@ export class PlayModule {
     this.waits = 0;
     this.rows_off = 0;             // H-REQEND: the through image's vertical scaler taken off at playback's opening
     this.movie = null;             // H-MOVPSTART: the movie player, once started
+    this.effects = this.s.opts.mutant === 'no-effectstart' ? null : valueAt(FACTS[MODEL], 'play_effects') ?? null;   // H-EFFECTSTART
+    this.effect_queue = this.effects && this.id16(this.effects.queue);
+    this.effect_sends = 0;         // the requests EFFECT was sent
+    this.bgm_reads = 0;            // S-PLAYBGM: reads answered
+    this.ring = this.s.opts.mutant === 'no-eventring' ? null : valueAt(FACTS[MODEL], 'event_ring') ?? null;                 // H-EVENTRING
+    this.ring_asked = false;
+    this.ring_inits = 0;
     this._dht = null;
   }
+  // H-EVENTRING: the ring's init, from the lab's own turn after the request that asked for it
+  tick() {
+    if (!this.ring_asked) return;
+    this.ring_asked = false;
+    const r = this.lab.call(this.ring.init, null, null, null, 200000), size = this.id16(this.ring.size);
+    if (r.d0 !== 0 || size === 0) throw new PlayModError(`H-EVENTRING: the event ring's init ${h8(this.ring.init)} = ${r.d0}, size ${size}`);
+    this.ring_inits += 1;
+    this.ca.log.push(['eventring', `the event ring's init ${h8(this.ring.init)}: ${size} messages`]);
+  }
+  id16(at) { const b = this.lab.sim.read(at, 2); return b[0] | b[1] << 8; }
   // A-JPEGDHT-1: the firmware's DHT segment, read from the image and checked (one segment of the four tables)
   get dht() {
     if (this._dht) return this._dht;
@@ -232,23 +275,42 @@ export class PlayModule {
       this.ca.log.push(['playraw', `the RAW codec's decoder asked from ${h8(disasm(r.mdr))}`]);
       lab.passthrough(r);
     }, 'H-CICINIT');
+    const exec = this.queue_id;
+    if (this.ring && exec !== null) lab.observe(OLYQEWR, (l, r) => {                             // H-EVENTRING
+      if ((r.d0 & 0xFFFF) === exec && u32(u32(r.a0 >>> 0) + 8) === PLAY_EDIT && this.id16(this.ring.size) === 0) this.ring_asked = true;
+    }, 'H-EVENTRING');
     lab.img_decoded = () => this.unit.log;
     this.unit.mm_bank0 = () => bank0(sim);               // (a decode's work buffer in MM's bank 0, 4.8.51)
     // the frames the imgpro unit filled (its rectangle fills clear the view's frame before the decode, X: E147's EVF),
     // for the guard's fill frame (src/lab/display.mjs decoded_fit)
     lab.img_filled = () => sim.m.devices.imgpro?.log ?? [];
   }
+  start_task(what, word, name) {
+    const lab = this.lab, tid = this.id16(word), entry = lab.nk.entry(tid);
+    if (!tid || entry === null) throw new PlayModError(`${what}: ${name}'s id word ${h8(word)} names task ${tid}, which has no entry`);
+    lab.lt.allow.add(entry);
+    const [rc] = lab.nk.svc('act_tsk', { d0: tid });
+    if (rc !== 0) throw new PlayModError(`${what}: act_tsk(${tid}) for ${name} = ${rc}`);
+    this.s.settle(`${what} ${name}`);
+    this.tids.push([tid, name]);
+  }
   // H-PLAYSTART: the six tasks in USTART5's order; each waits on its input afterwards
   start() {
-    const lab = this.lab, sim = lab.sim;
-    for (const [word, name] of this.P.tasks) {
-      const b = sim.read(word, 2), tid = b[0] | b[1] << 8, entry = lab.nk.entry(tid);
-      if (!tid || entry === null) throw new PlayModError(`H-PLAYSTART: ${name}'s id word ${h8(word)} names task ${tid}, which has no entry`);
-      lab.lt.allow.add(entry);
-      const [rc] = lab.nk.svc('act_tsk', { d0: tid });
-      if (rc !== 0) throw new PlayModError(`H-PLAYSTART: act_tsk(${tid}) for ${name} = ${rc}`);
-      this.s.settle(`H-PLAYSTART ${name}`);
-      this.tids.push([tid, name]);
+    const lab = this.lab;
+    for (const [word, name] of this.P.tasks) this.start_task('H-PLAYSTART', word, name);
+    for (const [init, word, name] of this.effects?.tasks ?? []) {                  // H-EFFECTSTART
+      lab.call(init, null, null, null, 200000);
+      this.start_task('H-EFFECTSTART', word, name);
+    }
+    if (valueAt(FACTS[MODEL], 'play_effects') && !this.s.resnand && this.s.storage && this.s.opts.mutant !== 'no-playbgm') {      // S-PLAYBGM
+      const at = this.s.storage.f.nand.access;
+      lab.wrap(at, (prev) => (h, r) => {
+        if (r.a1 >>> 0 !== 0 || r.d1 >>> 0 !== BGM_READ.op || r.d0 >>> 0 !== BGM_READ.bytes) return prev(h, r);
+        lab.sim.write(r.a0 >>> 0, new Uint8Array(BGM_READ.bytes).fill(0xFF));
+        this.bgm_reads += 1;
+        this.ca.log.push(['playbgm', `sound resource read to ${h8(r.a0)} from ${where(r.mdr)}: erased`]);
+        return h.finish(r, { d0: 0 });
+      }, `${lab.hooks.get(runtime(at))[1]}, S-PLAYBGM`);
     }
     const busy = this.tids.filter(([t]) => (lab.nk.state(t) & 0xF) !== WAI || lab.nk.timed_waiters().includes(t));
     if (busy.length) throw new PlayModError(`H-PLAYSTART: ${busy.map(([t, n]) => `${n} (task ${t}, state 0x${lab.nk.state(t).toString(16)})`).join(', ')} not waiting after the start`);
@@ -311,6 +373,8 @@ export class MoviePlayer {
       } finally { if (!known) CPU2_TASKS.delete(entry); }
       this.tids.push([id, name]);
     }
+    // (one for the session: mvrec.mjs takes the same one with --mvr avm)
+    if (move) { const { vdec, imgpipe } = sim.m.devices; vdec.encoder ??= new Venc(vdec, imgpipe); }
     const p = s.cpu1.problem() ?? s.cpu2.problem();
     if (p) throw new PlayModError(`H-MOVPSTART: ${p}`);
     const busy = this.tids.filter(([t]) => (this.kernel((t >> 12) & 3).state(t) & 0xF) !== WAI);

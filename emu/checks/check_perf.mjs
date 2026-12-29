@@ -766,8 +766,10 @@ function p10aPin() {
 // between the lab's doorbells; 124_056_213 until the lab task's calls and the idle dispatch started with a task's PSW
 // (H-TASKPSW, 1faf68e9, 2026-12-03): 6,030 more, register digest 28da68e2227d8211 (X: that commit's parent gives the
 // earlier count and digest), as the tasks those calls wake now take interrupts; 124_062_243 until the exposure
-// module's parameter init ran before the DB init (src/lab/menu.mjs, 2026-12-23): 11,785 more (X)
-const FIXED_INSNS = 124_074_028;
+// module's parameter init ran before the DB init (src/lab/menu.mjs, 2026-12-23): 11,785 more (X); 124_074_028 until the start
+// ran the damage recorder, the factory store's binding and the kept errors (src/lab/nvstate.mjs, 2026-12-28): 2,025,283
+// more (X: that change alone, on its own branch, gives this count)
+const FIXED_INSNS = 126_099_311;
 const CHECK_MENU = path.join(path.dirname(fileURLToPath(import.meta.url)), 'check_menu.mjs');
 // why a child failed: what the spawn says (a timeout, an output too long), the signal, and the end of its output
 const childWhy = (p) => [p.error?.message, p.signal, (p.stderr || p.stdout || '').trim().slice(-1500)].filter(Boolean).join(': ');

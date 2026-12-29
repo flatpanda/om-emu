@@ -18,6 +18,7 @@
 //   walkFoundDisplay   (the process's model) LV just after a movie recording began, with the menu opened and closed or S1
 //                      pressed between, and LV with the monitor turned to the body, the menu open and nothing on; soon
 //                      (E146, part soon): the switch that does not wait for the DISPLAY task finds no output change
+//                      (without H-F1BLANK, whose start has the task done in time)
 //   walkFoundControl   (E147) the same dial step with the cores not told of a kick ends in a loop without an end
 //   OM_EMU_MODEL=E147 node emu/test/test_walkfound.mjs [units|session|touch|stills|zoom|zoomcontrol|afon|afoncontrol|display|soon|control]     (exit 1 on a failure)
 import { fileURLToPath } from 'node:url';
@@ -100,6 +101,8 @@ export async function walkFoundDisplay(soon = false) {
   const t = tester(), { openSession } = await import('../host/session.mjs'), { MODEL } = await import('../src/fw/model.mjs');
   const M = MOVIE_MODE(MODEL), cases = [['wait:1500', ...M, 'rec', 'wait:800', 'menu', 'menu', 'lv'], [M[0], 'rec', 's1', 'lv'],
     [M[0], 'rec', 'rec', STILL_MODE(MODEL)[0], 'rotate:down', 'monitor:down', 'menu', 'right', 'ok', 'lv']];
+  const { PlaySession } = await import('../src/lab/play.mjs'), created = PlaySession.prototype.lab_created;
+  if (soon) PlaySession.prototype.lab_created = function (lab) { created.call(this, lab); lab.mutant = 'no-f1'; };
   for (const tokens of soon ? cases.slice(0, 1) : cases) {
     const s = await openSession({ model: MODEL, nvram: 'off', settle: 400, goOn: true });
     try {
@@ -111,6 +114,7 @@ export async function walkFoundDisplay(soon = false) {
       if (soon) t.ok(!r.ok && /made no output change/.test(first(r)), what); else t.ok(r.ok && ps.device === 'evf', what);
     } catch (e) { t.ok(false, `${MODEL}: ${(e.stack ?? String(e)).slice(0, 1200)}`); } finally { s.close(); }
   }
+  PlaySession.prototype.lab_created = created;
   return t;
 }
 
@@ -183,8 +187,8 @@ export async function walkFoundStills() {
       const n = pipe.texture_runs, stills = lab.stills?.length ?? 0;
       for (const k of ['s2', 'wait:3000']) { r = s.step(k); if (!r.ok) break; }
       t.ok(r.ok && !s.stopped() && pipe.texture_runs === n + 1 && pipe.log.some((x) => x[ran]), `${MODEL}: ${name}: a still: ${pipe.texture_runs - n} such runs, ${stills} ${first(r)}`);
-      // the still's go kept once where the body has one (E143), and only it
-      if (wb) t.ok(pipe.still_n === (MODEL === 'E143' ? 1 : 0) && pipe.still_encodes > 0, `${MODEL}: ${name}: ${pipe.still_n} goes kept, ${pipe.still_encodes} encodes of a still`);
+      // the still's go kept once, and only it
+      if (wb) t.ok(pipe.still_n === 1 && pipe.still_encodes > 0, `${MODEL}: ${name}: ${pipe.still_n} goes kept, ${pipe.still_encodes} encodes of a still`);
       r = s.step('play');
       t.ok(r.ok && r.gui === STILL, `${MODEL}: ${name}: the picture in playback: ${r.gui} ${first(r)}`);
     } catch (e) { t.ok(false, `${MODEL}: ${name}: ${(e.stack ?? String(e)).slice(0, 1200)}`); } finally { s.close(); if (was === undefined) delete process.env.OM_EMU_REC_WB; else process.env.OM_EMU_REC_WB = was; }

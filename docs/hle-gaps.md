@@ -13,9 +13,10 @@ from the module map (section 2.2). Every effort figure is a rough estimate of fo
 ## Files
 
 The document is split by chapter, and chapter 4 by block. Section N.M... lives in `hle-gaps/N.md`, except that
-chapter 4's sections 4.B... live in `hle-gaps/4.B.md`; section numbers are the same in every file. A reference
-names the file and the section, as `docs/hle-gaps/4.6.md 4.6.5`; inside the document a bare section number
-(4.6.5) means the file this rule gives.
+chapter 4's sections 4.B... live in `hle-gaps/4.B.md`, and of those 4.3.1 to 4.3.13 in `hle-gaps/4.3a.md` (4.3.md
+came near the audit's limit of 1 MiB a file). Section numbers are the same in every file. A reference names the file
+and the section, as `docs/hle-gaps/4.6.md 4.6.5`; inside the document a bare section number (4.6.5) means the file
+this rule gives.
 
 | Section | File | Title |
 |---|---|---|
@@ -24,7 +25,7 @@ names the file and the section, as `docs/hle-gaps/4.6.md 4.6.5`; inside the docu
 | 3 | [hle-gaps/3.md](hle-gaps/3.md) | The blocks |
 | 4.1 | [hle-gaps/4.1.md](hle-gaps/4.1.md) | TAKE module and the HLS shooting sequence |
 | 4.2 | [hle-gaps/4.2.md](hle-gaps/4.2.md) | Sensor, ISP front end and live view (with EXP) |
-| 4.3 | [hle-gaps/4.3.md](hle-gaps/4.3.md) | Still capture, image processing and recording |
+| 4.3 | [hle-gaps/4.3.md](hle-gaps/4.3.md); 4.3.1 to 4.3.13: [hle-gaps/4.3a.md](hle-gaps/4.3a.md) | Still capture, image processing and recording |
 | 4.4 | [hle-gaps/4.4.md](hle-gaps/4.4.md) | AF, lens and body IS |
 | 4.5 | [hle-gaps/4.5.md](hle-gaps/4.5.md) | Movie, audio and the AV back end |
 | 4.6 | [hle-gaps/4.6.md](hle-gaps/4.6.md) | CPUs 1-3, inter-core services and the A53 |

@@ -72,6 +72,12 @@
 //                 +0xb564 its address >> 4, +0xb5b0 and +0xb5b4 its centre, +0xb5b8 its size
 //   the end       the first output's, as in the other kinds (+0xb47c bit 0: the handler 0x5048bcb5 asks for no other)
 // A-IMGRAW-1 for it: the first unit's result goes to the second as it is, without a rounding between.
+// After a still that the library's own run developed (OM_EMU_REC_WB=run or develop) its copy of the page keeps the
+// words of that run's last conversion, stage 23's +0xdac..+0xdc4 and its output's +0x8bc, and writes them for these
+// kinds too (X, kinds 1, 11 and 2 on E143 and E146: docs/hle-gaps/4.3.md 4.3.126; I for two outputs). Stage 23 is not on
+// their chain, and their output's set-up leaves +0x8bc as it is (0x504751b9: nothing for the format 1031, D). What
+// +0x8bc does is not read. All six are taken to have no part in the result (I, a part of A-IMGRAW-1 and A-IMGRAW-2):
+// those values alone are let through, as AFTER_STILL has them.
 // The words above are required as they are; another chain, format, phase or a word of the units with another value is
 // refused, as are +0xda0 other than 3 and black levels of the sum that differ between the sites (none seen). Words the
 // runs write that say nothing the model uses are storage: +0xb4b4, +0xb4dc, +0xb544, +0xb54c, +0xb558, +0xb5a4, +0xb5a8,
@@ -104,6 +110,7 @@ const KINDS = {
 };
 const PAIR = { fixed: [...INPUT(2), ...OUTPUT, ...FORMAT(0x8000), ...CHAIN(0x50100, 0x1060106), ...SUM_FIXED, ...WB_FIXED],
   free: [...KINDS[11].free, ...WB_FREE, OUT2.pitch, OUT2.dst, ...OUT2.centre, OUT2.size], left: DARK_LEFT };
+export const AFTER_STILL = new Map([[0x8bc, 0x80], [0xdac, 0x20002], [0xdb0, 2], [0xdb4, 0x80], [0xdbc, 0x80], [0xdc4, 0x80]]);
 const PLACES = [PITCH_IN, PITCH_OUT, SRC, SRC2, DST, SRC_SIZE, DST_SIZE, DST_LAST, ...CENTRE];
 
 // A row of `w` 12-bit pixels (whole tens) between its packed bytes and halfwords (A-RAWFRAME-1)
@@ -135,7 +142,7 @@ export function rawProgram(u, kind, pair = false) {
   const r = (o) => u.r(o), at = (o) => `+0x${o.toString(16)} ${hex8(r(o))}`, K = pair ? PAIR : KINDS[kind], who = `the raw program of kind ${kind}${pair ? ' with two outputs' : ''}`;
   const need = [...K.fixed.map(([o]) => o), ...K.free, ...K.left ?? [], ...PLACES].filter((o) => !u.written.has(o));
   if (need.length) return `${who}: ${need.slice(0, 8).map((o) => '+0x' + o.toString(16)).join(', ')} not written since the last run`;
-  const bad = K.fixed.filter(([o, v]) => r(o) !== v);
+  const bad = K.fixed.filter(([o, v]) => r(o) !== v && r(o) !== AFTER_STILL.get(o));
   if (bad.length) return `${who}: ${bad.slice(0, 8).map(([o]) => at(o)).join(', ')}: only the words of the library's request kinds 1, 2 and 11 on the image format 1031 are modelled`;
   const w = r(SRC_SIZE) & 0xffff, h = r(SRC_SIZE) >>> 16, bytes = w / 10 * 16, pitch = (o) => ((r(o) >>> 3) & 0x3fff) * PITCH_BYTES, sp = pitch(PITCH_IN), dp = pitch(PITCH_OUT);
   if (!w || !h || w % 10 || sp < bytes || dp < bytes) return `${who}: ${w} x ${h} pixels in rows of ${sp} and ${dp} bytes`;

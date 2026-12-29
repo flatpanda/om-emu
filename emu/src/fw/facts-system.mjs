@@ -797,6 +797,23 @@ export function imageLibrary(img) {
   return { dispatch: 0x50000000 + d[0], kind_at: img[d[0] + 2], go: 0x50000000 + g[0] };
 }
 
+// Where a request of the image library has its pictures (src/lab/focusrun.mjs S-FOCUSDEV; 4.3.123): its kind 21, a
+// development chained behind another, holds the second's own request at `inner`: its handler (row 21 of the dispatch's table;
+// E143 0x5046dfaa, E146 0x5045f94e, E147 0x5046e1ba) adds it to the request's address, `add INNER,d0; mov d0,(Q,sp); add
+// 16,d0` (D). The offsets go with it (X, the requests of a focus stack): form, a picture record's word of format and pitch,
+// behind the addresses; dests, the first destination by kind (0 development, 3 scale); stride, from one to the next.
+// Undefined where there is no imageLibrary; throws on another form
+const REQUEST_FORMS = { 456: { form: 8, dests: { 0: 916, 3: 596 }, stride: 56 }, 504: { form: 16, dests: { 0: 1084, 3: 704 }, stride: 68 } };
+export function libraryRequest(img) {
+  const L = imageLibrary(img);
+  if (!L) return undefined;
+  const { base } = imageBase(img), table = u32(img, L.dispatch - 0x50000000 + 5), h = u32(img, table - base + 4 * 21) - base, r = new Set();
+  for (let p = h; p < h + 0x50; p++) if (bytesAt(img, p, [0xfa, 0xc0, null, null, 0x42, null, 0x28, 0x10])) r.add(img[p + 2] | img[p + 3] << 8);
+  const [inner] = r;
+  if (r.size !== 1 || !REQUEST_FORMS[inner]) throw new Error(`libraryRequest: the handler ${h8(0x50000000 + h)} of kind 21 adds ${[...r].join(', ') || 'nothing'}, not one of ${Object.keys(REQUEST_FORMS).join(', ')}`);
+  return { inner, ...REQUEST_FORMS[inner] };
+}
+
 // The DSP driver's function of a job whose program it loads at its first call: job 8, a High Res Shot's composition on a
 // tripod (src/lab/hirescomp.mjs S-HIRESCOMP; docs/hle-gaps/4.3.md 4.3.93), job 9, the sum of Live ND's frames
 // (src/lab/dspeng.mjs S-NDSUM; 4.3.100), and job 2, LIVE COMP's merge (S-LIVECOMP; 4.3.107), whose btst has the short form
@@ -805,10 +822,10 @@ export function imageLibrary(img) {
 // btst 1 << JOB,d0; beq` over `clr d0; mov d0,(4,sp); mov 0x8007,d0; mov JOB,d1; mov PROGRAM,a0; mov 0,a1; call LOAD`, the program's load, to `mov
 // JOB,d0; mov SIZE,d1; mov a2,a0; call SUBMIT`, a0 the job's record. Returns {at, load, program}: the function, its call of
 // LOAD and PROGRAM; undefined where there is none; throws on two
-const DSP_JOB = (job, size) => {
+const DSP_JOB = (job, size, level = null) => {
   const bit = 1 << job, test = job < 8 ? [0xf8, 0xec, bit] : job < 16 ? [0xfa, 0xec, bit & 0xff, bit >> 8] : [0xfc, 0xec, 0, 0, bit >> 16, 0], a = test.length;   // (btst of 8 bits, 16 or 32)
   return { job, head: [0xfc, 0xa4, null, null, null, null, 0x92, ...test, 0xc8, null, 0x00, 0x42, 0x04, 0xfc, 0xcc, 0x07, 0x80, 0x00, 0x00, 0x85, job, 0xfc, 0xdc, null, null, null, null, 0x95, 0x00, 0xdd],
-    submit: [0x80, job, ...(size ? [0x85, size] : [0x04]), 0x98], skip: a + 7, program: a + 22, load: a + 28 };
+    submit: level === null ? [0x80, job, ...(size ? [0x85, size] : [0x04]), 0x98] : [0xf8, 0x02, level, 0x85, size, 0xa0, 3, 0xc4, 3, 0x04, 0x80, job, 0x98], skip: a + 7, program: a + 22, load: a + 28 };
 };
 const DSP_JOB2 = DSP_JOB(2, 0), DSP_JOB8 = DSP_JOB(8, 0x20), DSP_JOB9 = DSP_JOB(9, 0x10), DSP_JOB18 = DSP_JOB(18, 0x10), DSP_JOB19 = DSP_JOB(19, 0x10);
 function dspJob(img, { job, head, submit, skip, program, load }) {
@@ -826,6 +843,31 @@ export const dspJob2 = (img) => dspJob(img, DSP_JOB2);
 export const dspJob8 = (img) => dspJob(img, DSP_JOB8), dspJob9 = (img) => dspJob(img, DSP_JOB9);
 // Live GND's two, the composition of its frames and the blend after it (src/lab/gndsum.mjs; 4.3.106); E143 has neither
 export const dspJob18 = (img) => dspJob(img, DSP_JOB18), dspJob19 = (img) => dspJob(img, DSP_JOB19);
+// Focus Stacking's five (src/lab/focusrun.mjs S-FOCUSDSP; docs/hle-gaps/4.3.md 4.3.123), one after the other (E143
+// 0x50426341, 0x50426387, 0x504263d5, 0x5042641a, 0x50426468): the jobs 4 and 6 take one channel more below level 3, which
+// is a word of the record: `mov (LEVEL,a2),d0; mov 16,d1; cmp 3,d0; bcs; clr d1` before the submit. {3: {at, load,
+// program}, ..}, or undefined where there is none of them; throws on some
+const STACK_JOBS = [DSP_JOB(3, 0x10), DSP_JOB(4, 0x10, 40), DSP_JOB(5, 0), DSP_JOB(6, 0x10, 28), DSP_JOB(7, 0)];
+export function stackJobs(img) {
+  const jobs = Object.fromEntries(STACK_JOBS.map((J) => [J.job, dspJob(img, J)])), n = Object.values(jobs).filter(Boolean).length;
+  if (n && n !== STACK_JOBS.length) throw new Error(`stackJobs: ${Object.keys(jobs).filter((k) => !jobs[k])} not found, want all of 3 to 7`);
+  return n ? jobs : undefined;
+}
+// Where REC_IMAGE answers a focus stack's request itself, with no file (src/lab/rec.mjs; 4.3.123): its handler of a finished
+// packet compares the packet's status with 40662, too many frames left out (E143 0x50541f29: `cmp 40662,d0; beq; jmp`), and
+// for a shot of the kind 19 publishes the take-free event, frees the packet's buffers and calls REC's reply, `clr d0; mov
+// d3,a0; movhu d0,(a0); mov a3,a0; call REPLY` (0x50541fdc). reply: REC's reply. The call's return address, or undefined where
+// no body code has the comparison; throws on two places
+export const STACK_LOST = 40662;
+export function stackRefusal(img, reply) {
+  const cmp = [0xfc, 0xc8, STACK_LOST & 0xff, STACK_LOST >> 8, 0, 0, 0xc8], r = [];
+  for (let p = img.indexOf(0xfc); p >= 0; p = img.indexOf(0xfc, p + 1)) {
+    if (img[p + 1] !== 0xc8 || !bytesAt(img, p, cmp)) continue;
+    for (let q = p; q < p + 0x100; q++) { const c = callAt(img, q); if (c && 0x50000000 + c.to === reply) r.push(0x50000000 + q + c.len); }
+  }
+  if (r.length > 1) throw new Error(`stackRefusal: ${r.length} places (${r.map(h8).join(', ')}), want one`);
+  return r[0];
+}
 
 // Live GND in TAKE_MAIN (src/lab/take.mjs; docs/hle-gaps/4.3.md 4.3.106; D, one place each and the same bytes on E146 and
 // E147, none on E143):

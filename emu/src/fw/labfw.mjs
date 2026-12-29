@@ -8,7 +8,7 @@
 // block, no container). Worker-safe: the reader and the hash come in as arguments.
 import { labBlocks, ContainerRefused } from './olyfw.mjs';
 import { bodyOfDigest, identifyFirmware } from './identify.mjs';
-import { nandSourceAsync, nandExtract, encodeExtract, keptResources } from './nand.mjs';
+import { nandSourceAsync, nandExtract, encodeExtract, keptResources, recordsOf, LEARNING_TYPE, NandError } from './nand.mjs';
 import { resPrefix } from './resprefix.mjs';
 import { MODEL, MODEL_INFO } from './model.mjs';
 import { MODELS } from './models.mjs';
@@ -82,4 +82,14 @@ export async function labNand(read, blocks, createHash, res_load, rom) {
 export function checkNand(sha256) {
   const want = MODEL_INFO.res_nand?.extract_sha256 ?? null;
   if (sha256 !== want) throw new Error(`the NAND extract is not ${MODEL}'s (sha256 ${String(sha256).slice(0, 16)}..., ${MODEL} ${String(want).slice(0, 16)}...): choose ${MODEL_INFO.bin}`);
+}
+// The learning data of the subject networks, which no extract keeps (MODELS res_nand.learning_sha256; --dml net and auto
+// read it, src/lab/mdetnet.mjs): [{address, size, sha256}], an item a kind, or null on a body without it. nand: a view of
+// the body's NAND; rom: the main code block, as labFirmware has it
+export function labLearning(nand, rom) {
+  const want = MODEL_INFO.res_nand?.learning_sha256;
+  if (!want) return null;
+  const items = recordsOf(nand, rom, MODEL_INFO.image_base, MODEL_INFO.res_nand.size, LEARNING_TYPE);
+  if (items.length !== want.length) throw new NandError(`the learning data has ${items.length} items, ${MODEL}'s ${want.length}`);
+  return items.map((r, i) => ({ ...r, sha256: want[i] }));
 }

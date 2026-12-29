@@ -17,7 +17,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { itemsOf, readRecord, recordText, workTree, changedBlocks, RECORD_FILE, REPO } from './changed.mjs';
+import { itemsOf, readRecord, recordText, setsOf, setsText, workTree, changedBlocks, RECORD_FILE, REPO } from './changed.mjs';
 import { blockNames, notRun } from './testrun.mjs';
 
 const tally = () => { const t = { checks: 0, bad: [], ok(cond, what) { t.checks++; if (!cond) t.bad.push(what); } }; return t; };
@@ -55,8 +55,11 @@ export function recordUnits() {
   const t = tally();
   if (!fs.existsSync(RECORD_FILE)) { notRun('the committed record', 'no test/blockcode.json: node emu/bin/test-all.mjs --record'); return t; }
   const text = fs.readFileSync(RECORD_FILE, 'utf8'), rec = readRecord(text);
-  t.ok(text.length < 950000, `the record is ${text.length} bytes: under the publication audit's 1 MiB with room`);
+  t.ok(text.length < 700000, `the record is ${text.length} bytes: under the publication audit's 1 MiB with room`);
   t.ok(recordText({ ...rec, node: rec.node }) === text, 'the record written again is the same text');
+  // sets as differences: none, one block, all, a set and its neighbour, and one like a set further back than is looked
+  const mark = (f) => Uint8Array.from({ length: 80 }, (_, i) => (f(i) ? 1 : 0)), odd = mark((i) => i % 2), sets = [mark(() => 0), mark((i) => i === 79), mark(() => 1), odd, mark((i) => i % 2 || i === 40), ...Array.from({ length: 70 }, (_, k) => mark((i) => i === k)), odd], out = setsText(sets);
+  t.ok(setsOf(out, 80).every((s, i) => s.join() === sets[i].join()) && out[4] === '1:14' && out[0] === '' && !out.at(-1).includes(':') && setsOf([...out.slice(0, 4), '2:14'], 80)[4].join() !== sets[4].join(), `sets of blocks are written and read back, one as another's difference: ${out.slice(0, 5).join(' | ').slice(0, 60)}`);
   const names = blockNames(fs.readFileSync(path.join(REPO, 'emu/bin/test.mjs'), 'utf8')), gone = rec.blocks.filter((b) => !names.includes(b));
   t.ok(rec.blocks.length - gone.length > names.length / 2, `the record knows ${rec.blocks.length - gone.length} of the suite's ${names.length} blocks`);
   return t;

@@ -60,6 +60,7 @@ import { imageBase, funcMovie, movieSecond, movieSecondFile, movieSecondRate, mo
   TAKE_REQUESTS_E143, takeRequests, TAKE_COMPLETE_E143, takeComplete, AF_RESULT_E143, afResult, HALF_AF_E143, halfAf, TAKE_FREE_E143, takeFree, REC_REQUEST_E143, recRequest, MOVIE_ZOOM_E143, movieZoom, objectAfWait, MOVIE_FRAMES_E143, movieFrames, MDET_E143, mdetFacts, MOVIE_LEFT_E143, movieLeft, MOVIE_TIMECODE_E143, movieTimecode, MOVIE_FILE_E143, movieFile, OLYQEWR_E143, TAKE_EXPOSURE_E143, takeExposure, TAKE_SHOT_E143, takeShot,
   TAKE_FILLS_E143, takeFills, mmBank0, lvBank, throughApi, AD_E143, TOUCH_E143, OLYTASS_E143, touchWake, onSearch, exposureParams, EXPOSURE_PARAMS_E143, objectNameId } from '../src/fw/facts.mjs';
 import { bluetoothEnds, rawEditMode, wifiSetup } from '../src/fw/facts-rec.mjs';
+import { effectTasks, eventRing, playEdits } from '../src/fw/facts-play.mjs';
 import { menuTables, pairingCode } from '../src/fw/facts-ui.mjs';
 import { loadAddress } from '../src/lab/resources.mjs';
 import { SettingsIds, customCount } from '../src/lab/settings_ids.mjs';
@@ -819,14 +820,14 @@ const REC_FILE_FOUND = {
     exif: { init: 0x5030881F, cflush: null, template: 0x6212A480, copy: 0x50308851, size: 29068, time: 25868,
       date: QD(0x500F1243, 0x50003022, 1785), tags: { make: 1480, model: 1504, zoom: 1920 }, crop: [28910, 28918] },
     init: 0x503EE061, task: { id: 30, entry: 0x503F3C67, flag: null, queue: 0x6004165A, handled: 0x503F3CCD },
-    packet: { size: 300, post: 0x503EE30A, fields: QF(298) }, jpeg: QJ(0x503FDF6B, 0x503FE1E2),
+    packet: { size: 300, post: 0x503EE30A, fields: { ...QF(298), RecordMediaMode: 281 } }, jpeg: QJ(0x503FDF6B, 0x503FE1E2),
     contexts: [0x62165420, 0x6216547C], clock_set: 0x500F0D63, clock_read: 0x500F0D89,
   },
   E134: {
     exif: { init: 0x50323E3F, cflush: null, template: 0x6234109C, copy: 0x50323E71, size: 29068, time: 25868,
       date: QD(0x500EA85D, 0x500029A3, 1785), tags: { make: 1480, model: 1504, zoom: 1920 }, crop: [28910, 28918] },
     init: 0x50404513, task: { id: 30, entry: 0x50409F07, flag: null, queue: 0x600418D8, handled: 0x50409F6D },
-    packet: { size: 300, post: 0x504047BC, fields: QF(296) }, jpeg: QJ(0x50413E50, 0x504140CD),
+    packet: { size: 300, post: 0x504047BC, fields: { ...QF(296), RecordMediaMode: 281 } }, jpeg: QJ(0x50413E50, 0x504140CD),
     contexts: [0x6237BDB8, 0x6237BE14], clock_set: 0x500EA37D, clock_read: 0x500EA3A3,
   },
   E137: {
@@ -854,7 +855,7 @@ const REC_FILE_FOUND = {
     exif: { init: 0x50316724, cflush: null, template: 0x6226330C, copy: 0x50316756, size: 27620, time: 23984,
       date: QD(0x500E5411, 0x50002C11, 1785), tags: { make: 1480, model: 1504, zoom: 1900 }, crop: [27462, 27470] },
     init: 0x503F34CD, task: { id: 31, entry: 0x503F9238, flag: null, queue: 0x6004107C, handled: 0x503F929E },
-    packet: { size: 300, post: 0x503F3776, fields: QF(296) }, jpeg: QJ(0x50402BF6, 0x50402E5A),
+    packet: { size: 300, post: 0x503F3776, fields: { ...QF(296), RecordMediaMode: 281 } }, jpeg: QJ(0x50402BF6, 0x50402E5A),
     contexts: [0x622713A0, 0x622713FC], clock_set: 0x500E4F49, clock_read: 0x500E4F67,
   },
   E130: {
@@ -990,6 +991,40 @@ const PLAY_FOUND = {
       request: { src: 0, format: 8, width: 12, height: 14, area_width: 16, area_height: 18, work: 28, bytes: 36 }, dest: { addr: 0, format: 8, pitch: 10, width: 12, height: 14, x: 16, y: 18 } } }])),
   ...Object.fromEntries([['E118', 0x60040CFA, 0x60645B38], ['E122', 0x60040D0E, 0x60641134], ['E120', 0x60040C6E, 0x60618B0C]].map(([code, main, dht]) => [code, { dht, tasks: playTasksAt(main), decode: undefined }])),
 };
+// The slideshow's two fade tasks (play_effects; src/fw/facts-play.mjs effectTasks; docs/model-survey.md finding 223) on
+// the bodies whose decode runs on the older block: EFFECT's queue word, then EFFECT_EXE's and EFFECT's inits and id words
+const PLAY_EFFECTS_FOUND = Object.fromEntries([
+  ['E125', 0x60041106, 0x50CB58C2, 0x60040C6A, 0x50CB48AB, 0x60040C68],
+  ['E129', 0x604213EC, 0x50B62FE3, 0x60420F20, 0x50B6200D, 0x60420F1E],
+  ['E130', 0x60420F36, 0x50BC7C3C, 0x60420AB8, 0x50BC6C5E, 0x60420AB6],
+  ['E132', 0x6042149C, 0x50B65D30, 0x60420FC8, 0x50B64D5A, 0x60420FC6],
+  ['E133', 0x60421080, 0x50BE236F, 0x60420BFC, 0x50BE1391, 0x60420BFA],
+  ['E134', 0x60041960, 0x50CB113B, 0x60041420, 0x50CB0124, 0x6004141E],
+  ['E137', 0x60041036, 0x50C16446, 0x60040B84, 0x50C1542F, 0x60040B82],
+  ['E139', 0x600416E2, 0x50C6E8E9, 0x600411B8, 0x50C6D8D2, 0x600411B6],
+  ['E140', 0x60040DC8, 0x50C59332, 0x60040924, 0x50C5831B, 0x60040922],
+  ['E142', 0x60040DF6, 0x50C5B673, 0x60040950, 0x50C5A65C, 0x6004094E],
+  ['E144', 0x600418EC, 0x50CC1E8D, 0x600413A6, 0x50CC0E76, 0x600413A4],
+  ['E145', 0x6004170C, 0x50B904D7, 0x60041228, 0x50B8F4C8, 0x60041226],
+  ['E148', 0x60041906, 0x50CC1E2C, 0x600413BE, 0x50CC0DC3, 0x600413BC],
+].map(([code, queue, exe, exeId, effect, effectId]) => [code, { tasks: [[exe, exeId, 'EFFECT_EXE'], [effect, effectId, 'EFFECT']], queue }]));
+// The init of the application's event ring and its size's address (event_ring; src/fw/facts-play.mjs eventRing; finding
+// 223), on the same bodies
+const EVENT_RING_FOUND = Object.fromEntries([
+  ['E125', 0x502D79F0, 0x6225926C],
+  ['E129', 0x502981D8, 0x6262DF60],
+  ['E130', 0x502C7F7C, 0x6265DEE0],
+  ['E132', 0x50298872, 0x626300F4],
+  ['E133', 0x502B7783, 0x626264D8],
+  ['E134', 0x502E5AA8, 0x62336138],
+  ['E137', 0x502C2E62, 0x6211DE90],
+  ['E139', 0x502CAFFE, 0x6211F3E4],
+  ['E140', 0x502B80A7, 0x6224CBAC],
+  ['E142', 0x502A9065, 0x6224DC08],
+  ['E144', 0x502CD84E, 0x620DF77C],
+  ['E145', 0x502A8DE7, 0x61CEB750],
+  ['E148', 0x502D0C66, 0x620E22F8],
+].map(([code, init, size]) => [code, { init, size }]));
 // REC_IMAGE's task natively (rec_image; src/fw/facts.mjs recImage), where recFile reads REC_FILE's parts: E143's as
 // src/lab/rec.mjs gave them by hand before the rule (REC_IMAGE_E143, D), E146's and E147's as read in their code (D,
 // 2026-11-10: REC_IMAGE task 28 at E146 0x5051ee03 / E147 0x5052def3 reading the queue word 0x6004328e / 0x60043200
@@ -1128,7 +1163,7 @@ const TAKE_COMPLETE_FOUND = {
 // 0x040800f0 with HandleTarget where +196 is set (E146 0x5051f3e2..0x5051f465, E147 0x5052e4d2..0x5052e555)
 const AF_RESULT_FOUND = { E143: AF_RESULT_E143, ...Object.fromEntries(['E146', 'E147', ...OLD_TAKE, ...FAMILY_TAKE].map((code) => [code, { ok: 0x04040024, ng: 0x04040025 }])) };
 // the ids of the sequence parts' focus-mode test (half_af; src/fw/facts.mjs halfAf) on every body: E143's as
-// HALF_AF's values (docs/hle-gaps/4.3.md 4.3.8), E146's and E147's as read in their code by hand (D, 2026-12-03,
+// HALF_AF's values (docs/hle-gaps/4.3a.md 4.3.8), E146's and E147's as read in their code by hand (D, 2026-12-03,
 // docs/hle-gaps/4.1.md 4.1.24): the test E146 0x50cddf7b / E147 0x50ce91e3 reads the property 25 through E146
 // 0x503ea5ec / E147 0x503f82f5 and the settings `mov 1933 / 2092 / 1934,d0` (E146) and `mov 1961 / 2120 / 1962,d0`
 // (E147) through the setting getter E146 0x503c53db / E147 0x503cf37d; the star-mode test E146 0x50bda14c / E147
@@ -1178,6 +1213,12 @@ const PLAY_SPANS_FOUND = Object.fromEntries([[['E144', 'E137', 'E148'], [[0xB5F4
   [['E133'], [[0xB0C22AC0, 0xB85A2AC0]]]]
   .flatMap(([codes, spans]) => codes.map((code) => [code, spans])));
 const EDIT_POOL_FOUND = { E139: [0x84000000, 0x87000000], E134: [0x84000000, 0x87000000], E125: [0x84000000, 0x87000000] };
+// where its edits put their pictures (play_edits; playEdits; D: E144 0x503ec835, E145 0x503c6226), and Red-eye Fix's pool
+const PLAY_EDITS_FOUND = Object.fromEntries([[['E144', 'E148', 'E137', 'E125'], [[0xB0000000, 0xB5F40600]]],
+  [['E139'], [[0xB0000000, 0xB99C6000], [0xB99C6000, 0xC33C6000]]], [['E134'], [[0xB0000000, 0xB5F40600], [0xB5F40600, 0xBBEC0600]]],
+  [['E145'], [[0xBE74F900, 0xC0000000]]], [['E142', 'E140'], [[0xBD284400, 0xC0000000]]], [['E130'], [[0xACD40740, 0xAEBA0740]]],
+  [['E129'], [[0xADEA7200, 0xAF757900]]], [['E132'], [[0xADE73200, 0xAF723900]]], [['E133'], [[0xAD34CAC0, 0xB0C22AC0]]]]
+  .flatMap(([codes, spans]) => codes.map((code) => [code, spans])));
 const PLAY_ROWS_FOUND = { E129: 0x5016117E, E139: 0x50188C1F, E134: 0x5017A7BA, E125: 0x5018385B, E145: 0x50170227, E130: 0x5016A936,
   E142: 0x50169C98, E132: 0x5016116C, E140: 0x50169C0A, E133: 0x501646D7, E137: 0x5017456B };
 // REC_MAIN's receive of a request, which S-RECREQ runs for an HDR merge (rec_request; src/fw/facts.mjs recRequest):
@@ -2949,6 +2990,21 @@ function factsRules(ok, not_run, part) {
     }
     if (code === 'E143' || PORTS[code]) ok(same(placed?.rec_image, REC_IMAGE_FOUND[code] ?? null), `${code}: rec_image ${hx(placed?.rec_image ?? placed)}, found ${hx(REC_IMAGE_FOUND[code] ?? 'none')}`);
     if (code === 'E143' || PORTS[code]) ok(same(placed?.play?.tasks, PLAY_FOUND[code]?.tasks) && same(placed?.play?.decode, PLAY_FOUND[code]?.decode) && placed.play.dht === PLAY_FOUND[code]?.dht, `${code}: play.tasks, play.decode and play.dht ${hx(placed?.play ? { tasks: placed.play.tasks, decode: placed.play.decode, dht: placed.play.dht } : placed)}, found ${hx(PLAY_FOUND[code] ?? 'none')}`);
+    if (code === 'E143' || PORTS[code]) ok(same(placed?.play_effects, PLAY_EFFECTS_FOUND[code]), `${code}: play_effects ${hx(placed?.play_effects ?? 'none')}, found ${hx(PLAY_EFFECTS_FOUND[code] ?? 'none')}`);
+    if (code === 'E143' || PORTS[code]) ok(same(placed?.event_ring, EVENT_RING_FOUND[code]), `${code}: event_ring ${hx(placed?.event_ring ?? 'none')}, found ${hx(EVENT_RING_FOUND[code] ?? 'none')}`);
+    // eventRing takes no other size, and refuses a second init
+    if (code === 'E145') {
+      const at = EVENT_RING_FOUND.E145.init - 0x50000000, less = img.slice(), two = img.slice();
+      less[at + 1] = 0x2B; two.copyWithin(0x100, at, at + 40);
+      let why = 'read';
+      try { eventRing(two); } catch (e) { why = e.message; }
+      ok(eventRing(less) === undefined && /2 inits of the event ring/.test(why), `eventRing: another size not read, two inits refused: ${why}`);
+    }
+    // effectTasks refuses E144's image with EFFECT's init in another form
+    if (code === 'E144') {
+      const at = PLAY_EFFECTS_FOUND.E144.tasks[1][0] - 0x50000000, why = [[at + 1, 0xAD]].map(([o, v]) => { const m = img.slice(); m[o] = v; try { effectTasks(m); return 'read'; } catch (e) { return e.message; } });
+      ok(img[at + 1] === 0xAC && /does not open with its queue's id word/.test(why[0]), `effectTasks: EFFECT's init without its queue refused: ${why}`);
+    }
     // playDecode refuses a builder without the destination's offsets: E143's image with the y offset's store
     // `movhu d1,(18,a2)` (0x518b4697) made `movhu d1,(20,a2)`, a field no rule reads (docs/hle-gaps/4.1.md 4.1.49)
     if (code === 'E143') {
@@ -3049,6 +3105,9 @@ function factsRules(ok, not_run, part) {
     const held = Object.hasOwn(PLAY_SPANS_FOUND, code);
     if (PORTS[code]) ok(same(placed?.play_spans, PLAY_SPANS_FOUND[code]) && (!held || same(placed?.edit_pool, EDIT_POOL_FOUND[code])) && same(placed?.play_rows, PLAY_ROWS_FOUND[code]),
       `${code}: play_spans ${hx(placed?.play_spans ?? 'none')}, edit_pool ${hx(placed?.edit_pool ?? 'none')}, play_rows ${hx(placed?.play_rows ?? 'none')}, found ${hx(PLAY_SPANS_FOUND[code] ?? 'none')}, ${hx(EDIT_POOL_FOUND[code] ?? 'none')}, ${hx(PLAY_ROWS_FOUND[code] ?? 'none')}`);
+    if (PORTS[code]) ok(same(placed?.play_edits, PLAY_EDITS_FOUND[code]), `${code}: play_edits ${hx(placed?.play_edits ?? 'none')}, found ${hx(PLAY_EDITS_FOUND[code] ?? 'none')}`);
+    // (E137's image with its bank 0x51's number changed, 0x503d602b + 20: its bank 0x54 holds no picture, so none is found)
+    if (code === 'E137' && placed) { const m = run.slice(); m[0x3d602b + 20] = 0x50; ok(playEdits(run)?.length === 1 && playEdits(m) === undefined, 'playEdits: without its bank 0x51 E137 has none'); }
     if (code === 'E143' || PORTS[code]) ok(same(placed?.rec_request, REC_REQUEST_FOUND[code]), `${code}: rec_request ${hx(placed?.rec_request ?? placed)}, found ${hx(REC_REQUEST_FOUND[code] ?? 'none')}`);
     if (code === 'E143' || PORTS[code]) ok(same(placed?.half_af, HALF_AF_FOUND[code]), `${code}: half_af ${hx(placed?.half_af ?? placed)}, found ${hx(HALF_AF_FOUND[code] ?? 'none')}`);
     // and refuses a form it does not know: E143's image with the test's S-AF compare made `cmp 2,d1` (0x50ccef6e:
@@ -3204,7 +3263,7 @@ function factsRules(ok, not_run, part) {
       ok(got.every((r) => r === true), `movieFile: the start's other byte, another rate, another code, another op and the time code's frame elsewhere refused: ${got.join(', ')}`);
     }
     // TAKE's exposure for a still's record (take_exposure, src/fw/facts.mjs takeExposure) where recFile reads: E143's
-    // equals the values S-EXIFPRM uses there; E146's and E147's as found (docs/hle-gaps/4.3.md 4.3.13)
+    // equals the values S-EXIFPRM uses there; E146's and E147's as found (docs/hle-gaps/4.3a.md 4.3.13)
     if (code === 'E143' || PORTS[code]) ok(same(placed?.take_exposure, TAKE_EXPOSURE_FOUND[code]), `${code}: take_exposure ${hx(placed?.take_exposure ?? placed)}, found ${hx(TAKE_EXPOSURE_FOUND[code] ?? 'none')}`);
     // and refuses a form it does not know: E143's image with the fill's shutter read made another setting
     // (0x503bf6bf: 41002 -> 41003), with takepic's copy storing Tv through a3 (0x503bcdb7: movhu d0,(a0) -> (a3)) and
@@ -3221,7 +3280,7 @@ function factsRules(ok, not_run, part) {
       ok(tv === true && copy === true && range === true, `takeExposure: the fill without the shutter's read, takepic's copy through another register and the range copied through another register refused: ${tv}, ${copy}, ${range}`);
     }
     // TAKE's shot for a still (take_shot, src/fw/facts.mjs takeShot) where recFile reads: E143's equals the values
-    // H-SHOTALLOC uses there; E146's and E147's as found (docs/hle-gaps/4.3.md 4.3.13)
+    // H-SHOTALLOC uses there; E146's and E147's as found (docs/hle-gaps/4.3a.md 4.3.13)
     if (code === 'E143' || PORTS[code]) ok(same(placed?.take_shot, TAKE_SHOT_FOUND[code]), `${code}: take_shot ${hx(placed?.take_shot ?? placed)}, found ${hx(TAKE_SHOT_FOUND[code] ?? 'none')}`);
     // and refuses a form it does not know: E143's image with the allocation's kind for the setting's value made 2
     // (0x5040f47d: mov 1,d0 -> mov 2,d0), with the lookup testing the entry's bit 2 (0x503afc54: btst 4,d1 -> btst
@@ -3237,7 +3296,7 @@ function factsRules(ok, not_run, part) {
       ok(kind === true && look === true && free === true, `takeShot: another kind for the setting's value, a lookup by another bit and the free handing on another register refused: ${kind}, ${look}, ${free}`);
     }
     // TAKE's own fills (take_fills, src/fw/facts.mjs takeFills) where recFile reads: E143's equals the values
-    // H-TAKEFILLS uses there; E146's and E147's as found (docs/hle-gaps/4.3.md 4.3.13)
+    // H-TAKEFILLS uses there; E146's and E147's as found (docs/hle-gaps/4.3a.md 4.3.13)
     if (code === 'E143' || PORTS[code]) ok(same(placed?.take_fills, TAKE_FILLS_FOUND[code]), `${code}: take_fills ${hx(placed?.take_fills ?? placed)}, found ${hx(TAKE_FILLS_FOUND[code] ?? 'none')}`);
     // and refuses a form it does not know: E143's image with the frame count's step made a decrement (0x503b23e9:
     // inc d1 -> inc d0), with Standby's entry taking its block by d0 (0x503b09e2: mov d1,a1 -> mov d0,a1) and with

@@ -584,7 +584,7 @@ export async function check(mode = 'default', write_notes = false) {
     const props = [...r.gui_props.keys()];
     const propOk = props.some((k) => k[0] === r.prop_device && k[1] === '0x503eff61') && props.every((k) => k[0] === r.prop_device && PROP_SITES.has(k[1]));
     if (!eq(!!propOk, true)) p1.push(`${r.label}: S-PROP reads ${show(r.gui_props)}`);
-    if (STORE === 'native' && !eq(!!(deepEqual(r.store_prints, MM.REGISTRY_PRINTS) && !r.store_phases.some(([, ok, err]) => !ok || err.length)), true)) {
+    if (STORE === 'native' && !eq(!!(deepEqual(r.store_prints, [...MM.REGISTRY_PRINTS, 'F1lD.']) && !r.store_phases.some(([, ok, err]) => !ok || err.length)), true)) {
       p1.push(`${r.label}: store init prints ${show(r.store_prints)}, phases ${show(r.store_phases)}`);
     }
     if (!eq(r.unvalued.length, 0)) p1.push(`${r.label}: native settings reads without a recorded value ${show(r.unvalued.slice(0, 3))}`);

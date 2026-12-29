@@ -1,4 +1,4 @@
-// H-SHOTALLOC over many shots (src/lab/rec.mjs; src/fw/facts.mjs takeShot; docs/hle-gaps/4.3.md 4.3.13): the picture's
+// H-SHOTALLOC over many shots (src/lab/rec.mjs; src/fw/facts.mjs takeShot; docs/hle-gaps/4.3a.md 4.3.13): the picture's
 // shot in TAKE's shot table, allocated through api_rec as the application's CapBuf_TakeBuff allocates it and freed
 // through api_rec after REC_FILE's reply, must leave nothing behind: TAKE's table and MM's handles are the camera's own
 // state, and a shot that kept its entry or a buffer would starve a later one.

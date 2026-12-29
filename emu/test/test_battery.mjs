@@ -10,6 +10,10 @@
 //                   control, it is never shown); at 0 the camera warns over the whole screen and about 10 s later
 //                   powers itself off by its own shutDown(1, 5) to the sub-CPU's 0x85, and says so. The control, a
 //                   session without the option: no percent (E147 shows a full sign alone), no check after the start's
+//   packSession     (likewise) the pack's temperature (S-PACKTEMP): --battery 60 shows 59 at 2048, 57 at 2600 and 53 at
+//                   3100 (E143's record; on every body three pictures) and stays at 53 back at 25 C: on the battery
+//                   the camera raises no percent; the pack's record has its tenths of a kelvin, its voltage passes the use test (byte 24). The control, the
+//                   voltage channel at 0 as until 2026-12-28: the same picture, byte 24 at 0
 //   chargerSession  (likewise) --usb charger with a pack that drains: at the plug the main CPU takes the supply, the
 //                   sign is the USB one, and the pack holds its percent; at the unplug the battery's sign is back and
 //                   it drains again; the lever's off with the cable in leaves the camera on, as its settings item 8130
@@ -151,6 +155,32 @@ export async function batterySession() {
   return { checks: t.checks, bad: t.bad, skipped: [] };
 }
 
+const PACK_RECORD = 0x62963CA4, SHOWN = 34, USABLE = 24;    // E143's record of the two packs (0x50045b6b, 0x500467a6)
+export async function packSession() {
+  const t = tester(), { ok } = t;
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const { PlaySession } = await import('../src/lab/play.mjs');
+  const x = await open({ battery: '60' }), byte = (at) => x.lab().sim.read(PACK_RECORD + at, 1)[0];
+  const shown = () => (MODEL === 'E143' ? byte(SHOWN) : null), pictures = [];
+  for (const [token, want] of [[null, 59], ['pack-temp:raw=2600', 57], ['pack-temp:raw=3100', 53], ['pack-temp:25', 53]]) {
+    if (token) x.step(token);
+    pictures.push(x.step('wait:3000').frame);
+    if (MODEL === 'E143') ok(shown() === want && byte(USABLE) === 1, `E143, ${token ?? 'at 25 C'}: 60 percent shown as ${shown()}, want ${want}; usable ${byte(USABLE)}`);
+  }
+  ok(new Set(pictures.slice(0, 3)).size === 3 && pictures[3] === pictures[2], `${MODEL}: a picture for each band, the last again at 25 C: ${pictures}`);
+  const used = x.s.player.stand_ins_in_use();
+  ok(x.lab().scpu_dev.batteryKelvin?.() === 2982 && used.includes('S-PACKTEMP') && used.includes('A-PACKTEMP-1') && !used.includes('H-CCDTEMP'), `${MODEL}: the record's 0.1 K ${x.lab().scpu_dev.batteryKelvin?.()}, ${used.filter((n) => /TEMP/.test(n))}`);
+  x.s.close();
+  const was = PlaySession.prototype.ad_value;
+  PlaySession.prototype.ad_value = function (k) { const c = this.ad_channels?.get(k); return c >= 2 && c <= 5 ? 0 : was.call(this, k); };
+  try {
+    const o = await open({ battery: '60' }), frame = o.step('wait:3000').frame;
+    ok(frame === pictures[0] && (MODEL !== 'E143' || o.lab().sim.read(PACK_RECORD + USABLE, 1)[0] === 0), `${MODEL}, control: with channels 2 to 5 at 0 the same picture (${frame}), the pack not usable by its voltage`);
+    o.s.close();
+  } finally { PlaySession.prototype.ad_value = was; }
+  return { checks: t.checks, bad: t.bad, skipped: [] };
+}
+
 export async function chargerSession() {
   const t = tester(), { ok } = t;
   const { MODEL } = await import('../src/fw/model.mjs');
@@ -180,8 +210,9 @@ export async function chargerSession() {
   x.s.input({ type: 'control', op: 'power', value: 1 });
   x.step('usb:unplug'); x.step('wait:2000');
   ok(pct() < held && x.count(WHITE, ...PERCENT) > 40, `${MODEL}: unplugged, the battery's sign is back and the pack drains: ${pct()}, ${x.count(WHITE, ...SIGN)} pixels`);
-  x.step('usb:plug'); x.step('wait:500');
-  const dev = x.lab().scpu_dev;
+  const again = x.step('usb:plug'), dev = x.lab().scpu_dev;
+  ok(again.usb?.power === 'supplies the camera' && dev.supply, `${MODEL}: a second plug supplies it again: ${JSON.stringify(again.usb)}`);
+  x.step('wait:500');
   x.lab().call(STATE_WRITE, { d0: 8130, d1: 0, a1: 0, a0: 0 }, null, null, 200000);
   x.step('power:off');
   ok(x.s.player.phase === 'off' && dev.power === 'bkground' && dev.charging && !dev.supply, `${MODEL}: with another value in item 8130 it switches off and charges: ${x.s.player.phase}, ${dev.power}, charging ${dev.charging}`);
@@ -228,7 +259,7 @@ export async function refusalSession() {
 }
 
 if (process.argv[1] === new URL(import.meta.url).pathname) {
-  const parts = [['units', batteryUnits], ...(process.argv.includes('--units') ? [] : [['the refusals', refusalSession], ...(process.env.OM_EMU_MODEL === 'E144' ? [] : [['the battery', batterySession], ['the charger', chargerSession]])])];
+  const parts = [['units', batteryUnits], ...(process.argv.includes('--units') ? [] : [['the refusals', refusalSession], ...(process.env.OM_EMU_MODEL === 'E144' ? [] : [['the battery', batterySession], ['the pack\'s temperature', packSession], ['the charger', chargerSession]])])];
   let bad = 0;
   for (const [name, fn] of parts) {
     const r = await fn();

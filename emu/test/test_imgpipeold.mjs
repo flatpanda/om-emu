@@ -11,7 +11,8 @@
 //                    out of order
 //                    Then the same decode turned three ways (A-IMGPIPEOLD-7), given in three parts (A-IMGPIPEOLD-8: the
 //                    codec's stops, the go on, and what is refused meanwhile), of a 4:2:0 file (A-IMGPIPEOLD-9), of one
-//                    of 1599 x 1199 (A-IMGPIPEOLD-10) and without the prefilter, each against the test's own picture
+//                    of 1599 x 1199 (A-IMGPIPEOLD-10) and without the prefilter, each against the test's own picture; the
+//                    words a computed still leaves (A-IMGPIPEOLD-12): each refused before one, all taken after it
 //   imgpipeOldPrograms  (firmware-free) the other programs by the words five bodies' drivers wrote (X; finding 213): each
 //                    destination, and each decode's work buffer, holds the picture computed apart from the model; its end
 //                    is on its own interrupt; a changed, a missing and another program's word are refused
@@ -19,10 +20,15 @@
 //                    called with a request of the test's, a JPEG file on the bus: the driver's words are taken, the
 //                    kernel runs its handler of IRQ 148, the wait returns 0 and the picture is the expected one. Twice,
 //                    at two sizes. Control: a 4:4:4 file stops at the block by name
-//   node emu/test/test_imgpipeold.mjs [--units] [--session]      (OM_EMU_MODEL=E144 | another of the 13 for --session)
+//   kind3Session     (E144, E139, E130, E148) the library's own scale of one image to one, two, three and five others:
+//                    the request its scale makes is given to its issue and its wait, and each destination holds the
+//                    picture computed apart from the model, with nothing beside it. Refused by the stage's name: the same
+//                    request with the colour stage on (R+658) and with stage 13 (R+656 = 261). Controls: another step and
+//                    another tap in the test's arithmetic give another picture
+//   node emu/test/test_imgpipeold.mjs [--units] [--session] [--kind3]      (OM_EMU_MODEL=E144 | another of the 13 for --session)
 import { createMachine } from '../src/machine.mjs';
 import { BUS } from '../src/core/mem.mjs';
-import { ImgPipeOld, FIXED, PROGRAMS, GO, KINDS } from '../src/dev/imgpipeold.mjs';
+import { ImgPipeOld, AFTER_STILL, FIXED, PROGRAMS, GO, KINDS } from '../src/dev/imgpipeold.mjs';
 import { PowerDomains, PD } from '../src/dev/pwrdom.mjs';
 import { RUN_NS } from '../src/dev/imgpipe.mjs';
 import { jpegOfFrame } from '../src/lab/jpeg.mjs';
@@ -248,6 +254,19 @@ export function imgpipeOldUnits() {
     clock.advance(clock.t + RUN_NS, false);
     wr(0x70, 0x2000);
   }
+  // what a computed still leaves in units that are off (A-IMGPIPEOLD-12; X: the words of E144's PLAY after one): refused
+  // while no still ran, then taken with the same picture, and another value than the still's refused
+  const LEFT_OVER = [[0x56c, 0x40], [0x574, 0x4000400], [0x578, 0x4000400], [0x57c, 0x800108], [0x580, 0xe10080], [0x588, 0x3bfcc404], [0x58c, 3], [0x288c, 0x300015], [0x2a08, 0xdb2d3fc0], [0x2a14, 0x253], [0x2a18, 0x510000], [0x2a1c, 2],
+    [0x2a20, 0x60008], [0x2a24, 0xe0010], [0x2a28, 0x30004], [0x2a2c, 0x6000d], [0x30c0, 4], [0x9c54, 0x7040000], [0x2884, 0x20b0002], [0x2894, 0x600096]];
+  ok(LEFT_OVER.length === AFTER_STILL.size && LEFT_OVER.every(([o]) => AFTER_STILL.has(o)), `the words a still leaves: ${[...AFTER_STILL.keys()].map(hx)}`);
+  taken = u.runs;
+  for (const [o, v] of LEFT_OVER) no(`with no still before it, ${hx(o)} of one`, new RegExp(`\\+${hx(o)} `), ch([o, v]));
+  u.kept = { left: new Map(LEFT_OVER.map(([o, v]) => [o, new Set([v])])) };
+  ok(!u.after_still, 'A-IMGPIPEOLD-12 is not in use before it');
+  runs('with every word a still left', ch(...LEFT_OVER), e.out, Q.dw, Q.dh);
+  ok(u.after_still, 'A-IMGPIPEOLD-12 is in use');
+  for (const [o, v] of [[0x56c, 0x41], [0x2a2c, 0x6000e], [0x9c54, 0x7050000], [0x2884, 0x20b0003], [0x2884, 0x20a0002], [0x2894, 0x610096], [0x2894, 0x600097], [0x504, 11]]) no(`after a still, ${hx(o)} ${hx(v)}, which is not its`, new RegExp(`\\+${hx(o)} `), ch([o, v]));
+  u.kept = null;
   ok(GO.length === GO_WORDS.length - 1 && FIXED.size > 200, `${FIXED.size} words the same for every picture`);
   return t;
 }
@@ -406,6 +425,22 @@ export function imgpipeOldPrograms() {
   }
   ok(u.reduced_runs === 3 && u.work_runs === 4 && u.memory_runs === 11 && u.plain_runs === 2 && u.luma_runs === 4 && u.turned_runs === 3 && u.v420_runs === 1 && u.alone_runs === 1,
     `the counts of the player's list: reduced ${u.reduced_runs}, work buffer ${u.work_runs}, memory ${u.memory_runs}, without the map ${u.plain_runs}, luma ${u.luma_runs}, turned ${u.turned_runs}, the decode alone ${u.alone_runs}`);
+  // a part of a picture behind the reduction (X: the enlarged view of 5184 x 3888, whose words are formed as these)
+  {
+    const c = RECORDED.find((x) => x.b === 0x108004), words = new Map(c.words.split(' ').map((x) => x.split('=').map((y) => parseInt(y, 16)))), [dw, dh] = [0xe4, 0xac], src = pic(1600, 1200).pic;
+    const at = (cx, cy, w, h) => { const e = expectedView(src, dw, dh, TAP((o) => words.get(o), 0x1c64, 0x1c68), [3, 3], false, { w, h, cx, cy }), X = (2 * cx - 1) * 8, Y = (2 * cy - 1) * 8; return { e, more: new Map([[0x89c, X], [0x8a4, X], [0x8a0, Y], [0x8a8, Y], [0x8ac, e.ax], [0x8bc, e.ax], [0x8b0, e.ay], [0x8c0, e.ay], [0x9c70, Math.trunc(-e.ax * (dw - 1) / 2) >>> 0], [0x9c74, Math.trunc(-e.ay * (dh - 1) / 2) >>> 0]]) }; };
+    words.set(0x9ce0, SRC); words.set(0x9cf0, OUT); bus.write(SRC, pairs(src, words.get(0x26c))); bus.write(OUT, new Uint8Array(words.get(0x30a4) * dh).fill(0x5a));
+    const { e, more } = at(220, 130, 200, 150), g = new Uint8Array(words.get(0x30a4) * dh);
+    said = '';
+    try { issue(c, words, more); clock.advance(clock.t + RUN_NS, false); wr(0x70, 0x2000); wr(0x7c, 0); } catch (x) { if (x !== BUS) throw x; }
+    bus.read(OUT, g);
+    const d = compare(g, e.out, 2 * dw, dh, words.get(0x30a4));
+    ok(d.join() === '0,0' && u.last().part, `a part of a picture behind the reduction: ${d[0]} bytes other than expected, ${d[1]} beside them changed ${said}`);
+    let no = false;
+    said = '';
+    try { issue(c, words, at(330, 130, 200, 150).more); } catch (x) { if (x !== BUS) throw x; no = /leave the source's 400 x 300/.test(said); }
+    ok(no, `one that leaves the reduced picture is refused: ${said || 'taken'}`);
+  }
   // the prefilter's word +0x9c54, which the programs without it send as the last one left it: any of its three values
   // there, another refused; with the prefilter its own alone
   for (const c of RECORDED.filter((x) => x.b & 4 && !(x.b & 0x8700) && x.model === 'E144')) for (const v of [0, 0x7000000, 0xa000000, 0x1000000]) {
@@ -485,6 +520,111 @@ export async function decodeSession() {
   } finally { try { pl.close_session(); } catch { /* closed */ } }
   return t;
 }
+// ---- the library's scale of one image to several (A-IMGPIPEOLD-11): by body, the scale (its a0 the source, a1 the
+// destinations, 56 bytes each, d0 their count, d1 0), what it calls with the finished request in a0 (issue and wait), the
+// issue (a0 a job of the caller's, a1 the request) and the wait (a0 the job) (D: E144 0x503637e7, 0x50364cab, 0x50364cb8)
+export const KIND3 = { E144: [0x503633AE, 0x50364CA0, 0x50364C63, 0x50364B3F], E139: [0x5035F06D, 0x5036095F, 0x50360922, 0x503607FE], E130: [0x5035B38C, 0x5035CA3B, 0x5035C9FE, 0x5035C8DA], E148: [0x50367E24, 0x5036978A, 0x5036974D, 0x50369629] };
+const REQUEST = 712;
+// one output from the first's picture, apart from the model: blocks of [fx, fy] meaned, five taps of 32 in all along x
+// and y, then linear at c - from + step i, c the middle, in 4.12
+const another = (pic, w, h, { block: [fx, fy], taps, step, from }, dw, dh) => {
+  const get = (x, y, c) => (c === 0 ? pic[2 * (y * w + x)] : pic[2 * (y * w + 2 * x) + (c === 1 ? 1 : 3)]), out = new Uint8Array(2 * dw * dh);
+  [0, 1, 2].forEach((c) => {
+    const lw = Math.floor(w / fx), n = c ? Math.ceil(lw / 2) : lw, m = Math.floor(h / fy), full = c ? w / 2 : w;
+    let s = Array.from({ length: m }, (_, y) => Array.from({ length: n }, (_, x) => { let sum = 0, k = 0; for (let j = 0; j < fy; j++) for (let i = 0; i < fx && x * fx + i < full; i++) { sum += get(x * fx + i, y * fy + j, c); k++; } return Math.round(sum / k); }));
+    const five = ([a, b, d], at) => Math.max(0, Math.min(255, Math.floor((a * at(0) + b * (at(-1) + at(1)) + d * (at(-2) + at(2)) + 16) / 32))), hold = (v, k) => Math.max(0, Math.min(k - 1, v));
+    if (taps[0]) s = s.map((l) => l.map((_, x) => five(taps[0], (k) => l[hold(x + k, n)])));
+    if (taps[1]) s = s.map((l, y) => l.map((_, x) => five(taps[1], (k) => s[hold(y + k, m)][x])));
+    const mid = [(lw - 1) / 2 * 4096, (m - 1) / 2 * 4096];
+    for (let y = 0; y < dh; y++) for (let x = 0; x < dw; x += c ? 2 : 1) {
+      const X = Math.floor(Math.max(0, Math.round(mid[0] - from[0] / fx) + step[0] * x) / (c ? 2 : 1)), Y = Math.max(0, Math.round(mid[1] - from[1] / fy) + step[1] * y), i = Math.floor(X / 4096), j = Math.floor(Y / 4096), p = X % 4096, q = Y % 4096, r = hold(i + 1, n), b = hold(j + 1, m);
+      const v = (s[j][i] * (4096 - p) + s[j][r] * p) * (4096 - q) + (s[b][i] * (4096 - p) + s[b][r] * p) * q;
+      out[2 * (y * dw + x) + (c === 2 ? 3 : c)] = Math.floor((v + 2 ** 23) / 2 ** 24);
+    }
+  });
+  return out;
+};
+export async function kind3Session() {
+  const t = tester(), { ok } = t;
+  if (!KIND3[MODEL]) { ok(false, `${MODEL}: not one of ${Object.keys(KIND3).join(', ')}`); return t; }
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { PORTS } = await import('../src/fw/ports.mjs');
+  const { runtime } = await import('../src/lab/hle.mjs');
+  const camapp3 = MODEL !== 'E130', [scale, both, issue, wait] = KIND3[MODEL];
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, card: 'off', nvram: 'off', ...(camapp3 ? { camapp: '3', play_native: 'off' } : { camapp: '1' }) },
+    { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 });
+  try {
+    pl.open_session();
+    const lab = pl.session.lab, sim = lab.sim, { imgpipeold: u, clock, bus } = sim.m.devices, P = PORTS[MODEL];
+    let said = '';
+    const err = sim.m.stderr;
+    sim.m.stderr = (s) => { if (/imgpipeold|pwrdom/.test(s)) said = s; else err(s); };
+    if (!camapp3) for (const a of [LIB.ATTACH_E143, LIB.IDS_E143]) lab.call(P[a], null, null, null, 200000);
+    const w = (b, o, v, k) => { for (let i = 0; i < k; i++) b[o + i] = v >>> (8 * i); }, SOURCE = 0xa8000000, at = (i) => 0xa9000000 + 0x1000000 * i;
+    // (the outputs' x: the driver writes the first three's alone; it takes a pitch up to whole 32 pixels, X)
+    const wide = (dw, x) => Math.ceil((dw + x) / 32) * 32;
+    const make = (sw, sh, outs) => {
+      const src = new Uint8Array(64), dst = new Uint8Array(56 * outs.length);
+      for (const [o, v, k] of [[0, SOURCE, 4], [8, 770, 2], [10, sw, 2], [12, sw, 2], [14, sh, 2], [16, sw, 2], [18, sh, 2], [24, sw >> 1, 2], [26, sh >> 1, 2]]) w(src, o, v, k);
+      outs.forEach(([dw, dh, x = 0], i) => { for (const [o, v, k] of [[0, at(i), 4], [8, 770, 2], [10, wide(dw, x), 2], [12, dw, 2], [14, dh, 2], [16, x, 2]]) w(dst, 56 * i + o, v, k); });
+      let R = null;
+      const a0 = lab.alloc(src, 16), a1 = lab.alloc(dst, 16);
+      lab.hook(both, (h, r) => { R = sim.read(r.a0 >>> 0, REQUEST).slice(); h.finish(r, { d0: 0 }); }, 'test');
+      try { lab.call(scale, { a0, a1, d0: outs.length, d1: 0 }, null, null, 4000000); } finally { lab.hooks.delete(runtime(both)); }
+      return R;
+    };
+    const send = (R) => {
+      const a1 = lab.alloc(R, 16), a0 = lab.alloc(new Uint8Array(64), 16), issued = lab.call(issue, { a0, a1, d0: 0 }, null, null, 4000000).d0 & 0xffff;
+      if (!u.busy()) return [issued, null];
+      clock.advance(u.due, false); lab.kernel.deliver();
+      return [issued, lab.call(wait, { a0 }, null, null, 4000000).d0 & 0xffff];
+    };
+    const s32 = (v) => v | 0, read = (a, n) => { const b = new Uint8Array(n); bus.read(a, b); return b; };
+    const CASES = [[640, 480, [[480, 360]]], [640, 480, [[480, 360, 8], [240, 180, 4]]], [640, 480, [[480, 360], [480, 180], [480, 360]]], [320, 240, [[320, 240], [280, 200], [120, 92]]],
+      [640, 480, [[480, 360, 16], [240, 180, 8], [120, 90, 4], [300, 220], [100, 80]]], [320, 240, [[160, 120], [480, 360]]]];
+    for (const [sw, sh, outs] of CASES) {
+      const what = `${MODEL}, ${sw} x ${sh} to ${outs.map(([a, b]) => `${a} x ${b}`).join(', ')}`, [py, pb, pr] = picture(sw, sh), pic = { width: sw, height: sh, components: [[py, sw], [pb, sw >> 1], [pr, sw >> 1]].map(([samples, width]) => ({ samples, width, height: sh })) };
+      bus.write(SOURCE, pairs(pic, 2 * sw));
+      outs.forEach(([dw, dh, x = 0], i) => bus.write(at(i), new Uint8Array(2 * wide(dw, x) * dh).fill(0x5a)));
+      said = '';
+      let got = null;
+      try { got = send(make(sw, sh, outs)); } catch (e) { ok(false, `${what}: ${said || String(e?.message ?? e).slice(0, 300)}`); return t; }
+      ok(got.join() === '0,0' && u.last()?.n === u.runs, `${what}: the issue and the wait ${got}: ${said}`);
+      const v = (o) => u.r(o), first = outs[0], [dw, dh] = first, plain = dw === sw && dh === sh;
+      const taps = v(4) & 0x20 && !plain ? [[v(0x1c64) & 0xffff, v(0x1c64) >>> 16, v(0x1c68) << 16 >> 16], [v(0x1c6c) & 0xffff, v(0x1c6c) >>> 16, v(0x1c70) << 16 >> 16]] : null;
+      const base = plain ? pairs(pic, 2 * sw) : expectedView(pic, dw, dh, taps).out;
+      outs.forEach(([ow, oh, x = 0], i) => {
+        let want = base, wrong = [];
+        if (i && (ow !== dw || oh !== dh)) {
+          // (the resizer of this output, by the count of those before it that have one)
+          const n = outs.slice(1, i).filter(([a, b]) => a !== dw || b !== dh).length, page = [0x2c78, 0x9478, 0x9678, 0x9878][n], c = 0x9d38 + 12 * (i - 1), field = v(n < 2 ? 0x4fc : 0x500) >>> 16 * (n & 1) & 0x1f, code = field >= 20 ? v(0x5d0 + 4 * (field - 20)) : 0;
+          const bytes = (y) => [y << 24 >> 24, y << 16 >> 24, y << 8 >> 24], on = v(page + 12);
+          const q = { block: [(code & 0xff) + 1, (code >>> 8) + 1], taps: [on & 1 ? bytes(v(page + 16)) : null, on & 2 ? bytes(v(page + 20)) : null], step: [v(page + 4), v(page + 8)], from: [-s32(v(c)), -s32(v(c + 4))] };
+          want = another(base, dw, dh, q, ow, oh);
+          wrong = [another(base, dw, dh, { ...q, step: [q.step[0] - 16, q.step[1]] }, ow, oh), ...(on & 2 ? [another(base, dw, dh, { ...q, taps: [q.taps[0], null] }, ow, oh)] : [])];
+          // (what the page says against the sizes: the middle of the one on the middle of the other, to the edges within the blocks of the reduction)
+          ok(q.from.every((f, k) => Math.abs(2 * f / 4096 - ([dw, dh][k] - 1)) < 1.5 * q.block[k]), `${what}: the output ${i + 1} is the whole of the first: ${q.from.map((f) => 2 * f / 4096)}`);
+        }
+        const pitch = 2 * wide(ow, x), raw = read(at(i), pitch * oh), all = new Uint8Array(raw.length).fill(0x5a);
+        all.set(raw.subarray(2 * x));
+        const d = compare(all, want, 2 * ow, oh, pitch);
+        ok(d[0] === 0 && raw.every((b, k) => { const c = k % pitch; return (c >= 2 * x && c < 2 * x + 2 * ow) || b === 0x5a; }), `${what}: the output ${i + 1}: ${d[0]} bytes other than expected`);
+        for (const x2 of wrong) ok(compare(all, x2, 2 * ow, oh, pitch)[0] > 100, `(control) ${what}: the output ${i + 1} with another step or without a filter is another picture`);
+      });
+    }
+    ok(u.many_runs === CASES.length - 1 && pl.stand_ins_in_use().includes('A-IMGPIPEOLD-11'), `${MODEL}: ${u.many_runs} runs with several outputs, and the session names A-IMGPIPEOLD-11`);
+    // refused by the stage's name: a fault of the harness call ends the session, so one of the two alone
+    const R = make(640, 480, [[480, 360]]), n = u.runs, [o, v2, re] = process.env.KIND3_STAGE === '13' ? [656, 261, /the stage 13 \(artycc\) is not modelled/] : [658, 1, /the stage 7 \(colour\)/];
+    w(R, o, v2, 2);
+    said = '';
+    let stopped = false;
+    try { send(R); } catch { stopped = true; }
+    ok(stopped && re.test(said) && u.runs === n, `${MODEL}: a request with R+${o} = ${v2} stops at the block by the stage's name: ${said || 'taken'}`);
+  } catch (e) { ok(false, `${MODEL}: the session stopped: ${String(e?.stack ?? e).slice(0, 900)}`); } finally { try { pl.close_session(); } catch { /* closed */ } }
+  return t;
+}
 // E143's addresses of the library's start, ported: the attach of its interrupts, the clear of its request ids, the issue
 const LIB = { ATTACH_E143: 0x5048C3A0, IDS_E143: 0x5048BA3A, ISSUE_E143: 0x5048F331 };
 async function expanded() {
@@ -495,11 +635,12 @@ async function expanded() {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const all = !process.argv.includes('--units') && !process.argv.includes('--session');
+  const all = !['--units', '--session', '--kind3'].some((x) => process.argv.includes(x));
   let fail = 0;
   const say = (name, r) => { console.log(`${name}: ${r.checks - r.bad.length}/${r.checks}`); r.bad.forEach((x) => console.log('  ', x)); fail += r.bad.length; };
   if (all || process.argv.includes('--units')) say('the older boards\' pipeline block, its codec and domain switch (S-IMGPIPEOLD)', imgpipeOldUnits());
   if (all || process.argv.includes('--units')) say('its other programs by their recorded words', imgpipeOldPrograms());
   if (process.argv.includes('--session')) say(`the image library's own view decode on the older pipeline block (${MODEL})`, await decodeSession());
+  if (process.argv.includes('--kind3')) say(`the image library's own scale to several outputs (${MODEL})`, await kind3Session());
   process.exit(fail ? 1 : 0);
 }

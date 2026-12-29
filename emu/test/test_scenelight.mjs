@@ -24,6 +24,7 @@ import { applySceneChange, defaultScene, renderFrame, sensorLight, MID_GREY } fr
 import { sensorLight as sensorRows } from '../src/lab/hiresscene.mjs';
 import { thumbScale } from '../src/lab/rawframe.mjs';
 import { disasm } from '../src/lab/hle.mjs';
+import { stackScene } from './test_focusbkt.mjs';
 import { screenTexts } from '../src/lab/menuwalk.mjs';
 import { openVolume } from '../refs/volume.mjs';
 import { decodeJpeg } from '../refs/jpeg.mjs';
@@ -177,7 +178,7 @@ const ROUTES = {
   hdr: { set: { MODE_BRACKET_HDR: 30 }, hold: 1200 },
   nd: { set: { MODE_DIGITAL_ND_NUMBER: 1, MODE_DIGITAL_ND: 1 }, dial: 'S', menu: 2, own: true },
   multi: { set: { 267: 1, 266: 2 }, menu: 2, presses: 2, own: true, again: true },
-  stack: { set: { MODE_FOCUS_STACKING_ONOFF: 1, MODE_FOCUS_STACKING_NUMBER: 3 }, menu: 2, hold: 2500, after: 3000 },
+  stack: { layers: true, set: { MODE_FOCUS_STACKING_ONOFF: 1, MODE_FOCUS_STACKING_NUMBER: 3 }, menu: 2, hold: 2500, after: 3000 },
   tripod: { set: { MODE_PIXSHIFT_SR_MENU: 1, MODE_QUALITY: 34 }, hold: 1500, after: 3000 },
   hot: { scene: HOT, own: true },
   dark: { scene: { ...HOT, ev: -1 }, set: { MODE_NR: 16 }, dial: 'S', tv: -512, after: 12000, own: true },
@@ -232,13 +233,15 @@ export const slRoutes = (only = Object.keys(ROUTES)) => part(async (ok) => {
       for (const light of R.none ? [TUNGSTEN] : ['neutral', TUNGSTEN]) {
         t = `${name}, ${light === TUNGSTEN ? `${light} K` : 'without a light'}`;
         x.scene({ ...R.scene, light });
+        // (the library refuses a stack of a scene without detail: 4.3.123)
+        if (R.layers) { stackScene(await import('../src/lab/scene.mjs'), x.s.scene); x.idle(400); }
         if (light === 'neutral' || R.none || R.again) await prepare(x, light === 'neutral' || R.none ? R : { set: R.set, menu: R.menu });
         const p = take(x, R), lit = light === TUNGSTEN && !R.none;
         ok(p.files > 0 && apart(p.file, p.view) <= 1, `${t}: the file's cast is the view's: ${J({ ...p, kept: 0 })}`);
         if (p.files) ok(lit ? p.file[0] < -2 && p.file[1] > 2 : Math.hypot(...p.file) < 2, `${t}: ${lit ? 'yellow and red' : 'no cast'}: ${J({ ...p, kept: 0 })}`);
         // (the same colour: the cast by the brightness)
         if (p.files && lit) ok(p.gains[0] !== 128 && p.gains[3] !== 128, `${t}: the firmware's gains: ${p.gains}`);
-        if (p.files && name === 'stack') { const all = [...x.ca.views.values()], v = x.ca.views.get(x.ca.images.at(-1).release); ok(v.stack.length === 3 && v.stack.every((f) => !all.includes(f)), `${t}: the merge's views are its own: its one gain does not reach the frames'`); }
+        if (p.files && name === 'stack') { const m = x.s.storage.rec.stacks.at(-1); ok(m?.shots.length === 3 && !m.lost && !m.status, `${t}: the merge of the three frames is the library's: ${J(m && { shots: m.shots, lost: m.lost, status: m.status })}`); }
         if (p.files && R.own && lit) ok(apart(p.file.map((v) => v * still.luma / p.luma), still.file) <= 1, `${t}: as a still's: ${J([p, still].map((v) => ({ ...v, kept: 0 })))}`);
       }
     } catch (e) { ok(false, `${t}: ${e.stack.slice(0, 900)}`); } finally { try { x.end(); } catch { /* the session has stopped */ } }

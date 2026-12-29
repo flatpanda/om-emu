@@ -20,6 +20,7 @@
 //                               pool.at(block) the MN's view of a block the MN allocated (isc_olnet's port 20)
 //     hhhr(req)                 the hhhr back end (ports 30/31): takes the 48-byte request, returns the 112-byte reply
 //     olnet(cmd, data)          isc_olnet's command back end (ports 20/19): returns { result, data, extra } (below)
+//     bleSeen(cmd, rec)         told of a command blebridge answers 0 by its default (129, the standby)
 //     upnp, mdns, remocon, ble  the back ends of wifi_upnp (24), wifi_mdns (25), wifi_remocon (1/2) and blebridge
 //                               (28/29): what their system() calls, sockets and BSA calls do (below)
 //   start()                     sccore's start-complete
@@ -248,9 +249,9 @@ const fail = (what) => { throw new Error(`A53 ISC: ${what}`); };
 
 export class A53Isc {
   constructor({ send, mem = null, net = null, pool = null, hhhr = null, olnet = null, upnp = null, mdns = null,
-    remocon = null, remoWin = REMO_WIN, ble = null }) {
+    remocon = null, remoWin = REMO_WIN, ble = null, bleSeen = null }) {
     this.send = send; this.mem = mem; this.net = net; this.pool = pool; this.hhhr = hhhr; this.olnet = olnet;
-    this.upnp = upnp; this.mdns = mdns; this.remocon = remocon; this.remoWin = remoWin; this.ble = ble;
+    this.upnp = upnp; this.mdns = mdns; this.remocon = remocon; this.remoWin = remoWin; this.ble = ble; this.bleSeen = bleSeen;
     this.kinds = { upnp: { busy: false, queue: [] }, mdns: { busy: false, queue: [] } };
     this.remo = { open: false, ip: 0, port: 0, seq: 0, ts: 0, result: 0 };   // wifi_remocon's globals (0x10f58)
     this.bleBusy = null; this.bleQueue = [];
@@ -898,7 +899,7 @@ export class A53Isc {
     if (d.length !== BLE_REC) fail(`port-28 record of ${d.length} bytes`);
     if (this.bleBusy) { this.bleQueue.push(d); return; }
     const cmd = u32(d, 0);
-    if (cmd < 1 || cmd > 19 || BLE_UNHANDLED.includes(cmd)) return this.bleAnswer(Uint8Array.from(d), 0);
+    if (cmd < 1 || cmd > 19 || BLE_UNHANDLED.includes(cmd)) { this.bleSeen?.(cmd, Uint8Array.from(d)); return this.bleAnswer(Uint8Array.from(d), 0); }
     if (!this.ble) fail('blebridge without a back end');
     const r = Uint8Array.from(d), v = this.ble(cmd, Uint8Array.from(d));
     if (v === PENDING) { this.bleBusy = r; return; }
@@ -911,6 +912,14 @@ export class A53Isc {
     this.bleBusy = null;
     this.bleAnswer(r, v);
     while (!this.bleBusy && this.bleQueue.length) this.bleStep(this.bleQueue.shift());
+  }
+
+  // a record blebridge sends by itself (D: its senders in src/lab/blepeer.mjs): to node 1's port 28, no answer wanted
+  bleSend(cmd, value, data = null) {
+    const r = new Uint8Array(BLE_REC);
+    put32(r, 0, cmd); put32(r, 4, value);
+    if (data) { if (data.length > BLE_REC - 0x10) fail(`blebridge's record ${cmd} with ${data.length} bytes`); r.set(data, 0x10); }
+    this.send(NODE_CPU1, PORT.BLE, r);
   }
 
   bleAnswer(r, v) {

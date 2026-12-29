@@ -24,7 +24,8 @@
 //               live(), the conditions S-SUBJECT had), mdet_dl_start(kind) once, mdet_dl_change_mode(kind) at a change
 //               of kind, and one mdet_dl_offer_yc_data per 1/15 s of lab time (S-SCENE's frame step) with the record
 //               {frame number, buffer id, 640, 480, still (movie flag 0), no digital zoom (100 %), DISP_FRAME's aspect
-//               code}, its other fields 0; at OFF, mdet_dl_end. Each runs natively on the lab task. LAF derives the
+//               code}, its other fields 0, or with the mode dial at Movie 640 x 360 (17:9: 340) and the movie flag 1
+//               (MOVIE_ROWS below); at OFF, mdet_dl_end. Each runs natively on the lab task. LAF derives the
 //               frame getter's aspect pair from the offer's aspect code (src/fw/models.mjs mdet), so the frames
 //               DISP_FRAME draws follow the aspect TAKE offers (X). With MDET started and the live scene shown,
 //               S-TAKEFRAME's frame mode has the subject bit (camapp.mjs take_subject_frames). The buffer id names a
@@ -61,7 +62,9 @@
 //               mode as TAKE gives it (the mutant takemdet-laf lets them through); take_serve, a test's, sets them as
 //               before. With the through image's own frames (--lv-frames auto, the default, and on: take.mjs S-THRSRC,
 //               H-EMS1INIT) TAKE_MOV gets those events, the bits pass, and LAF's chase cycle runs natively beside the
-//               offers here (X)
+//               offers here (X). TAKE_MOV then makes offers of its own too, which are not all the firmware's: with the
+//               mode dial at Movie the lab changes the rows in their record at the call, 480 to 360 (17:9: 340), as
+//               S-THRSRC's frames have a still's drive mode there (watch_movie, I)
 //   S-MDETDL    CPU 3's MDET tasks on the lab CPU: MDET_DL_REQ and MDET_DL_LDL as below, and MDET_E_SEND_CPU3 and
 //               MDET_CALC_MAIN_CPU3 when S-CPU3 serves one of LAF's event setters (mdet.events): the setter runs in
 //               interrupt context and sets MDET_E_SEND's flag, whose turn forwards the event to MDET_CALC_MAIN's queue
@@ -102,9 +105,10 @@
 //   S-DML       (src/dev/dml.mjs; here its output) the records each run of the engine writes: S-SCENE's subjects of the
 //               offer's kind at the offer's scene time, every one of them, in MDET's 640 x 480 frame (subject.mjs
 //               frames(), S-SUBJECT's placement: S-SCENE's box on the panel taken back through DISP_FRAME's transform),
-//               each a body record of class 0 (group g = 0 of classes 3g, 3g + 1, 3g + 2: the scene's subjects carry no
-//               sub-kind, and no string names the groups, I), and each part S-SCENE names for it (the racer's helmet) a
-//               record at the part's own box in class 3g + 2 (PART below, I), all with the score 0x0e00 (223 after
+//               each a body record of class 3g (g: the subject's group of classes 3g, 3g + 1, 3g + 2, scene.mjs: 2 for
+//               the race's motorcycles, else 0), and each part S-SCENE names for it (the racer's helmet) a record at
+//               the part's own box in class 3g + PART below (what the network has learned as each class:
+//               docs/hle-gaps/4.6.md 4.6.42), all with the score 0x0e00 (223 after
 //               MDET's scaling, above the stabilisation's thresholds), centre and size made even (spec 5.2.1). MDET's
 //               own stabilisation then reports a box from its seventh run on (6 hits to register; X, spec 5.4), and its
 //               combination pairs each part with the body whose box it overlaps (spec 5.6, X)
@@ -113,8 +117,8 @@
 // the item on the bus at the destination (0x9511ca00: a bus address the engine takes, not one of the CPU's), on core 3
 // at a stop of its own. S-DML does not read the weights.
 //   S-LEARNDATA that read where the host does not have the item (it is in no NAND extract; node takes it from the
-//               user's unpacked blocks or .BIN, a browser has neither): answered with the record {address, size} the
-//               reader returns, and nothing is copied. Other groups' reads run natively
+//               user's unpacked blocks or .BIN, the browser player from what it kept, web/learning.mjs): answered with
+//               the record {address, size} the reader returns, and nothing is copied. Other groups' reads run natively
 //   H-FCSAF     at MDET's first request, three steps of the AF library's init natively (mdet.fcs): the AF target
 //               record from the camera's AF target settings and the info record CPU 3's FCS call fills for LAF, whose
 //               pointer was 0 (spec 5.7); LAF's AF area is then the AF target's cells in the AF grid
@@ -146,7 +150,7 @@
 // 0x503a425b, 0x503a47ae, 0x506d9101, 0x506d93d0, 0x506d98ed, 0x506e691b, 0x506e6aba, 0x507f6abd, 0x507f9c18,
 // 0x507fbdd9, 0x50800b03, 0x50800b1f, 0x50800fe2, 0x50801316, 0x50801c63, 0x50802b6d, 0x50802c2d, 0x50802ced,
 // 0x50802da5, 0x50802e65, 0x50802f1d, 0x50802fdd, 0x5080309d, 0x508033f5, 0x508034ad, 0x5080356d, 0x5080a79a,
-// 0x5080a912, 0x5080ad65, 0x5080ade0, 0x5080aec7, 0x5080aee5, 0x5080bae8, 0x5080bb09, 0x5080c8a1, 0x5080c8b7,
+// 0x5080a912, 0x5080ad65, 0x5080ade0, 0x5080aec7, 0x5080aee5, 0x5080bae8, 0x5080bb09, 0x5080c304, 0x5080c8a1, 0x5080c8b7,
 // 0x5080c93a, 0x5080ca14, 0x508231a1, 0x508251d2, 0x50825b54, 0x50825ceb, 0x50829b5e, 0x50835002,
 // 0x508375dc, 0x508375f3, 0x5083942e, 0x50839ed0, 0x50839ede, 0x5083a368, 0x5083a766, 0x5083a9d2, 0x50841edd,
 // 0x50842033, 0x50842051, 0x508486c6, 0x50848822, 0x50848840, 0x50855239, 0x508c33f4, 0x508c70c0, 0x509748d7,
@@ -162,6 +166,7 @@ import { KINDS, TABLE_BOX } from './subject.mjs';
 import { TrcSource } from './trcsrc.mjs';
 import { EmsSource } from './emssrc.mjs';
 import { sceneKey } from './scene.mjs';
+import { MdetNet } from './mdetnet.mjs';
 import { fact } from '../fw/model.mjs';
 import { STORAGE_E143 } from '../fw/facts-const.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
@@ -197,20 +202,28 @@ export const YC_W = 640, YC_H = 480, YC_ID = 0x7701;
 // the buffer's address: in the lab stub's range, past every lab region (src/dev/stub.mjs refuses a load or store there)
 export const YC_AT = 0x8A400000;
 export const NO_ZOOM = 100;
-const STILL = 0;
+// A movie's offer (docs/hle-gaps/4.6.md 4.6.42): the picture's own rows by DISP_FRAME's aspect code, 16:9 and 17:9, with
+// no bars, and the movie flag 1. D: get_index_yc_aspect 0x5081255c knows the two heights beside 480, and get_dml_result
+// takes a movie's cy from the 480 rows the network sees back to the letterboxed frame (0x508122eb..0x50812308); and
+// the size TAKE_MOV puts into an offer's buffer (0x506e1d55) is that of the frame's drive mode, from the table 6356
+// (0x18d4) of 25 modes of 392 bytes (0x506e1914..0x506e1ab5): 640 x 360 or 640 x 340 in eight of them, 640 x 480 in the
+// others (X, E143: read). The handler drops an offer whose flag is not FCS's (0x5080c304..0x5080c326, D; X: the still
+// form gives no subject there), as it may at a turn of the dial; OFFERS_LOST in a row, as many as lose any track, are
+// the lab's error
+const MOVIE_ROWS = { 3: 360, 10: 340 }, OFFERS_LOST = 8;
 // S-TAKEMDET's pace: an offer per 1/15 s of lab time, S-SCENE's frame step (play.mjs SCENE_STEP_NS), still scene or
 // moving (I: take_mov offers each live-view frame; the lab's live view moves at that step)
 export const OFFER_NS = 1e9 / 15;
-// S-DML's records: the group (0: the scene's subjects carry no sub-kind) and the score (Q12; spec 5.2.1 asks
-// 0x0d00..0x1000); the 10-bit centre's bounds (the clamp at 639 / 479, spec 5.2). PART: the class within the group,
-// 3g + PART, of each part S-SCENE names (scene.mjs SUBJECTS): the helmet is part 2, the larger of the two parts, into
-// which MDET pairs part 1 and which it offers alone before part 1 (I from judge_comb's order and calc_offer_data's,
-// spec 5.6; no string names a part); so are the head, the cockpit and the driver's cab, and the eye in a head is part 1
-// (I; for a head: E147's LAF gives the birds', animals' and humans' list record part 2's box where there is one, and no
-// other kind's, 0x5084e98d..0x5084e9ce, D). AIRPLANE: the kind whose network writes classes 7 and 8 the other way round
-// (change_parts_data swaps them, D: spec 5.2)
-const GROUP = 0, SCORE = 0x0E00, MAX_X = 639, MAX_Y = 479;
-const PART = { helmet: 2, head: 2, cockpit: 2, cab: 2, face: 2, eye: 1, eye_1: 1, eye_2: 1 }, AIRPLANE = 2, HUMAN = 6;
+// S-DML's records: the score (Q12; spec 5.2.1 asks 0x0d00..0x1000); the 10-bit centre's bounds (the clamp at 639 / 479,
+// spec 5.2). PART: the class within the subject's group, 3g + PART, of each part S-SCENE names (scene.mjs SUBJECTS), as
+// the network itself has them (docs/hle-gaps/4.6.md 4.6.42: which classes its last stage has learned, D from the
+// weights, and what each finds, X by the model of it, src/dev/dmlnet.mjs): a helmet and a driver's cab are part 1, and
+// neither MOTOR_SPORTS nor TRAIN has a part 2 at all; a head and an airliner's nose (S-SCENE's cockpit) are part 2, an
+// eye part 1. E147's LAF fits: it gives the birds', animals' and humans' list record part 2's box where there is one, and
+// no other kind's (0x5084e98d..0x5084e9ce, D). AIRPLANE: the kind whose network writes classes 7 and 8 the other way
+// round (change_parts_data swaps them, D: spec 5.2)
+const SCORE = 0x0E00, MAX_X = 639, MAX_Y = 479;
+const PART = { helmet: 1, head: 2, cockpit: 2, cab: 1, face: 2, eye: 1, eye_1: 1, eye_2: 1 }, AIRPLANE = 2, HUMAN = 6;
 // the AF library's area kinds MDET's subjects give, by their setters' names fcs_coordinate_set_af_point_mdet_* (E143
 // 0x508c4562, 0x508c46f3, 0x508c4955, 0x508c4bb3, D), and where an area holds its middle (face.mjs reads the same)
 const SUBJECT_AREAS = new Map([[6, 'tracking'], [7, 'body'], [8, 'part 1'], [9, 'part 2']]), AREA_X = 16, AREA_Y = 20;
@@ -250,6 +263,11 @@ export class MdetDl {
     this.requests = [];        // [api name, kind] of the requests made but the offers, the last ones (PlaySession.trim)
     this.requests_n = 0;       // the requests, all of them and the offers
     this.offers = 0;
+    this.rows = YC_H;          // S-TAKEMDET: the last offer's rows, and its movie flag (null: none yet)
+    this.movie = null;
+    this.movie_watched = false;   // TAKE_MOV's own offers at Movie: watched for their rows (watch_movie),
+    this.rows_changed = 0;     // and how many had them changed
+    this.lost = 0;             // the offers in a row whose movie flag was not FCS's (the handler drops them)
     this.flags = new Map();    // S-MDETDL: CPU 3's flags by id -> pattern
     this.tasks = [];           // [{name, entry, id, bit}]
     this.turns = new Map();    // task name -> turns run
@@ -267,6 +285,8 @@ export class MdetDl {
     this.boxes = [];           // S-DML: the bodies' boxes of the last offer's records (MDET's frame)
     this.parts = [];           // S-DML: per body, its parts' boxes {name: box} in the last offer's records
     this.depths = [];          // S-DML: per body, its distance in S-SCENE (main_depth)
+    this.net = ['net', 'auto'].includes(session.opts.dml) ? new MdetNet(this, session.opts.dml) : null;   // --dml net, auto: the network itself
+    this.by_net = false;       // whether the last offer's records are the network's
     this.offer_t = null;       // the scene time (s) of the last offer's records
     this.table_writes = 0;     // runs of MDET's frame table writer (mdet.table_writer), observed
     this.queues = new Map();   // S-MDETDL: CPU 3's message queues MDET_CALC_MAIN reads, by id -> [message bytes]
@@ -752,14 +772,17 @@ export class MdetDl {
     dv.setUint32(0, this.offers, true);
     dv.setUint16(R.buff_id, YC_ID, true);
     dv.setUint16(R.w, YC_W, true);
-    dv.setUint16(R.h, YC_H, true);
-    rec[R.movie] = STILL;
     dv.setUint16(R.zoom, NO_ZOOM, true);
     rec[R.aspect] = sub.call(sub.f.aspect_code).d0 & 0xFF;
+    this.offer_form(rec[R.aspect]);
+    dv.setUint16(R.h, this.rows, true);
+    rec[R.movie] = +this.movie;
     for (const [o, a, is] of R.tail) { const v = lab.sim.read(a, 1)[0]; rec[o] = is === null ? v : +(v === is); }
     this.requests_n += 1;
-    const records = this.records(), e0 = lab.kernel.errors.length;
-    this.dml.source = () => records;                                               // S-DML's output, this run
+    this.by_net = this.net?.on() ?? false;
+    const records = this.by_net ? null : this.records(), e0 = lab.kernel.errors.length;
+    if (this.by_net) { const at = this.s.scene_step(); this.offer_t = at.t; this.net.prepare(at, this.rows); }
+    this.dml.source = records ? () => records : (reg) => this.net_records(reg);    // S-DML's output, this run
     // with --cpu3 native the engine starts on core 3 after the call returns: the records stay the source until the next
     // offer's
     let rc;
@@ -768,6 +791,33 @@ export class MdetDl {
     this.s.settle('S-TAKEMDET offer');
     if (rc !== 0) throw new MdetError(`S-TAKEMDET: mdet_dl_offer_yc_data(frame ${this.offers}) returned ${rc}`);
     this.camapp.drain_cpu3();                                                       // S-CPU3: MDET's UP_FACE, one turn
+  }
+  // The form of the next offer: a still's or a movie's, by the camera's own movie position (asked without lab time),
+  // after a look at what became of the last one
+  offer_form(aspect) {
+    const lab = this.lab(), F = this.f.movie, mt = lab.sim.m, held = mt?.machineTime ? mt.timeHold(true) : false;
+    if (this.movie !== null) this.lost = lab.sim.read(F.fcs, 1)[0] === +this.movie ? 0 : this.lost + 1;
+    if (this.lost >= OFFERS_LOST) throw new MdetError(`S-TAKEMDET: MDET dropped ${this.lost} offers: their movie flag is ${+this.movie}, FCS's (${h8(F.fcs)}) is not`);
+    try { this.movie = (this.camapp.subject.call(F.on).d0 & 0xFF) !== 0 && this.s.opts.mutant !== 'movie-still'; } finally { if (mt?.machineTime) mt.timeHold(held); }   // (a control: the still form)
+    this.rows = this.movie ? MOVIE_ROWS[aspect] : YC_H;
+    if (this.rows === undefined) throw new MdetError(`S-TAKEMDET: a movie of DISP_FRAME's aspect code ${aspect}: only 16:9 (3) and 17:9 (10) are known`);
+    if (this.movie) this.watch_movie();
+  }
+  // With the through image's frames TAKE_MOV makes offers of its own beside these. S-THRSRC's frames have a still's
+  // drive mode at Movie too, so their record says 480 rows with the movie flag, a form the movie's drive modes do not
+  // have (I). E143's MDET would take such a one's places back by 340 rows, E146's and E147's not at all (D, X), and
+  // S-DML's records are for the rows of the lab's own offer: from the first movie's offer on, the rows are put right at
+  // the call
+  watch_movie() {
+    if (this.movie_watched) return;
+    this.movie_watched = true;
+    const lab = this.lab(), R = this.f.record;
+    lab.observe(this.f.api.offer, (l, r) => {
+      const b = lab.sim.read(r.a0, R.size), h = b[R.h] | b[R.h + 1] << 8, rows = MOVIE_ROWS[b[R.aspect]];
+      if (b[R.movie] !== 1 || h !== YC_H || !rows || ['movie-still', 'movie-take480'].includes(this.s.opts.mutant)) return;   // (controls: the rows as TAKE_MOV gives them)
+      lab.sim.write(r.a0 + R.h, pack('<H', rows));
+      this.rows_changed += 1;
+    }, 'obs-take-mdet-offer');
   }
   // TAKE's message 81, which TAKE's status-change callback posts to TAKE's queue when LAF's tracking status changes
   // (its guard byte set until the handler clears it), taken from the queue as TAKE's task would take it (the queue's
@@ -831,7 +881,7 @@ export class MdetDl {
     return null;
   }
   // S-DML's records for an offer: S-SCENE's subjects of the kind now, placed in MDET's frame (subject.mjs frames()),
-  // each body in class 3g and each part it shows in class 3g + PART at its own box, in the network's class order (for
+  // each body in class 3g of its group g and each part it shows in class 3g + PART at its own box, in the network's class order (for
   // AIRPLANE, MDET's classes 7 and 8 are the network's 8 and 7). MDET pairs a part with the body whose box it overlaps
   // and whose centre and size are nearest (judge_comb, spec 5.6): the scene's own geometry, no placement for it
   records() {
@@ -839,16 +889,31 @@ export class MdetDl {
     this.offer_t = t;
     const fr = sub.frames(this.kind, t), none = this.kind === HUMAN && this.s.opts.mutant === 'face-none';   // (a control: nobody found)
     this.boxes = none ? [] : fr.boxes; this.parts = none ? [] : fr.parts; this.depths = none ? [] : fr.depths;
+    const first = (i) => 3 * (this.s.opts.mutant === 'subject-group0' ? 0 : fr.groups[i]);         // (a control: every subject in group 0)
     const net = (cls) => (this.kind === AIRPLANE && (cls === 7 || cls === 8) ? 15 - cls : cls);
-    const rec = (cls, box) => record(net(cls), box);
-    const out = this.boxes.map((b) => rec(3 * GROUP, b));
-    this.parts.forEach((ps) => {
+    const rec = (cls, box) => this.in_rows(record(net(cls), box));
+    const out = this.boxes.map((b, i) => rec(first(i), b));
+    this.parts.forEach((ps, i) => {
       for (const [name, b] of Object.entries(ps)) {
         if (!Object.hasOwn(PART, name)) throw new MdetError(`S-DML: S-SCENE's part ${JSON.stringify(name)} has no class`);
-        out.push(rec(3 * GROUP + PART[name], b));
+        out.push(rec(first(i) + PART[name], b));
       }
     });
     return out;
+  }
+  // --dml net, auto: the network's records for the run; the bodies among them are what the status and the focus go by,
+  // in the letterboxed frame MDET takes a movie's middles back to
+  net_records(reg) {
+    const out = this.net.records(reg), back = (cy) => (this.rows === YC_H ? cy : Math.trunc((cy - YC_H / 2) * this.rows / YC_H) + YC_H / 2);
+    this.boxes = out.filter((r) => r.cls % 3 === 0).map(({ cx, cy, w, h }) => [cx - w / 2, back(cy) - h / 2, cx + w / 2, back(cy) + h / 2]);
+    this.parts = this.boxes.map(() => ({})); this.depths = this.boxes.map(() => null);
+    return out;
+  }
+  // a record of the letterboxed frame as the network gives it for the offer's rows: MDET makes trunc((cy - 240) rows /
+  // 480) + 240 of a movie's cy, so a cy rounded away from the middle comes back as it was; w, h and cx are the frame's (D)
+  in_rows(r) {
+    const mid = YC_H / 2, d = r.cy - mid;
+    return this.rows === YC_H ? r : { ...r, cy: Math.min(MAX_Y, mid + Math.sign(d) * Math.ceil(Math.abs(d) * YC_H / this.rows)) };
   }
   // A request (its CPU 3 side included) that made the firmware log an error stops the session: MDET logs each refusal
   // it makes (a bad state, kind, record or read), and none is expected of the path the lab runs (X)
@@ -880,6 +945,7 @@ export class MdetDl {
     const area = this.camapp.take?.fcs_area() ?? 0, sim = this.lab().sim, what = area ? SUBJECT_AREAS.get(sim.read(area, 1)[0]) : null;
     if (!what || this.s.opts.mutant === 'subject-noaim') return null;
     const x = sim.u32(area + AREA_X) >>> 0, y = sim.u32(area + AREA_Y) >>> 0;
+    if (this.by_net) { const depth_m = this.net.depth_at([x, y]); return depth_m === null ? null : { what, depth_m }; }   // (no scene's box: what is there)
     const off = ([x0, y0, x1, y1]) => Math.max(Math.abs((x0 + x1) / 2 - x) / (x1 - x0), Math.abs((y0 + y1) / 2 - y) / (y1 - y0));
     const near = this.boxes.map((b, i) => [Math.min(...[b, ...Object.values(this.parts[i] ?? {})].map(off)), this.depths[i]]).sort((a, b) => a[0] - b[0])[0];
     return near && near[0] < 1 ? { what, depth_m: near[1] } : null;
@@ -897,6 +963,7 @@ export class MdetDl {
     const [box] = this.frames_status().boxes;
     if (!box) return null;
     const mid = ([x0, y0, x1, y1]) => [(x0 + x1) / 2, (y0 + y1) / 2], [x, y] = mid(box), far = (b) => Math.hypot(mid(b)[0] - x, mid(b)[1] - y);
+    if (this.by_net) return this.net.depth_at([x, y]);
     const in_ = this.boxes.map((b, i) => [b, this.depths[i]]).filter(([b]) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3]);
     return in_.length ? in_.reduce((a, b) => (far(b[0]) < far(a[0]) ? b : a))[1] : null;
   }
@@ -916,7 +983,7 @@ export class MdetDl {
     const d = this.dml;
     return { kind: this.kind, requests: this.requests_n, offers: this.offers, serves: this.serves, turns: Object.fromEntries(this.turns),
       deferred: this.deferred, dml_runs: d ? d.runs : 0, irqs: this.irqs, callbacks: this.callbacks, loads: this.loads.length,
-      records: this.boxes.length, parts: this.parts.reduce((n, p) => n + Object.keys(p).length, 0),
+      ...(this.net && { net: this.net.status() }), records: this.boxes.length, parts: this.parts.reduce((n, p) => n + Object.keys(p).length, 0),
       subjects: this.installed ? this.subjects().length : 0, laf: this.installed ? this.laf_status() : null,
       events: this.events.length, laf_steps: { ...this.counts }, deferred3: this.deferred3,
       pdt_runs: this.installed ? Object.fromEntries(Object.entries(this.pdt.e).map(([k, x]) => [k, x.runs])) : null };

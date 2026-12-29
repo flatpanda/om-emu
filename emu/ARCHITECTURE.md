@@ -57,8 +57,9 @@ machine  createMachine(): board address map, device wiring, cont/resume/step, sn
 core     cpu.mjs (R, S, step)   interp.mjs (decode cache, run, TB-look irq timing)   mem.mjs (page tables, buffer, DIRTY)
          wcore.mjs (run()'s inner loop in WebAssembly)   warm.mjs (every form run once before the first machine)
 dev      intc  timer(+Clock)  vsc/vsccompose  engine  bus  stub  scpu   (debug windows + doorbell MMIO in guest space)
-           by board: img*, pwrdom, cic (ciccodec), encoder, uart, vdec (h264), nand, c3d, dspeng, dml, pdt, ems1,
-           lensssc, mec, dpc, gio, linkpins, ca53, timer2, adc, suspend, pfc, rawnr, imgdev   by option: hdmi, dwc3 (usb), audio (audiosca),
+           by board: img*, pwrdom, cic (ciccodec), encoder, uart, vdec (h264), nand, c3d, dspeng, dml (dmlnet:
+           its network, src/lab/mdetnet.mjs), pdt, ems1 (ems1match), lensssc, mec, stbunit, dpc, gio,
+           linkpins, ca53, timer2, adc, suspend, pfc, rawnr, imgdev   by option: hdmi, dwc3 (usb), audio (audiosca),
            ispins, snor, venc (h264enc, cavlc), camfe (camdma, camsync, camae, mecwave), ndsp/ (the E143 family's DSP core,
            src/lab/dspmodel.mjs)   a boot's machine alone (bin/boot.mjs): bootreg, bootknown, persio, ca53lz4
 scene    src/lab/scene.mjs (S-SCENE), its drawings scenepark, scenerace, scenesubjects (shapes: scenedraw), its light's colour scenelight, its noise scenenoise, a user's picture scenephoto, Bayer frames rawscene

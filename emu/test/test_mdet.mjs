@@ -51,10 +51,12 @@ export function dmlUnits() {
   ok(dml !== undefined && dml.cfg.base === BOARD.dml.base && dml.runs === 0, 'the machine builds the engine on the E143 board');
   wr(0x400, 0x12345678);
   ok(rd(0x400) === 0x12345678 && rd(0x004) === 0, 'a register keeps its write; the status reads 0');
-  wr(0x1118, 0xa3000000 >>> 4); wr(0x111c, 32);
+  wr(0x1118, 0xa3000000 >>> 4); wr(0x111c, 32); wr(0x1100, CLASSES - 1);
   ok(throwsAs(() => wr(0x010, 1), BUS) && dml.runs === 0, 'a start before the power-up is a bus error');
   for (const o of [0x1408, 0x1418, 0x140c, 0x141c]) wr(o, 1);
-  const out = 0xa3000000, bytes = CLASSES * 32 * RECORD;
+  ok(throwsAs(() => wr(0x010, 1), BUS) && dml.runs === 0, 'a start with fewer classes than MDET reads is a bus error');
+  wr(0x1100, 20);
+  const out = 0xa3000000, bytes = 20 * 32 * RECORD;
   bus.write(out, new Uint8Array(bytes + 16).fill(0xa5));
   const t0 = clock.t;
   wr(0x010, 1);
@@ -274,12 +276,13 @@ export async function mdetSession() {
     const used = pl.stand_ins_in_use();
     ok(['S-TAKEMDET', 'S-MDETDL', 'S-DML', 'A-DML-1'].every((x) => used.includes(x)) && used.includes('S-LEARNDATA') === (s.camapp.mdet.unloaded > 0), 'the player lists S-TAKEMDET, S-MDETDL, S-DML and A-DML-1, and S-LEARNDATA where the host does not have the items');
     const r = ask({ op: 'dml' });
-    ok(r?.ok && r.runs === dml.runs && r.last?.regs?.['0x1118'] === '0x0b64f5c8' && r.last.out[0] === '0xb64f5c80' && r.last.out[1] === 4608,
+    ok(r?.ok && r.runs === dml.runs && r.last?.regs?.['0x1118'] === '0x0b64f5c8' && r.last.out[0] === '0xb64f5c80' && r.last.out[1] === 0x2800,
       `the debug API's dml op: ${JSON.stringify({ runs: r?.runs, out: r?.last?.out, reg: r?.last?.regs?.['0x1118'] })}`);
     // two racers with their helmets (S-SCENE's race preset, held still; spec 5.6). First a scene with no subject for
     // more passes than a registered track survives unmatched (object 0x61a4 [905]), so that no track of the rider is
     // left to take a racer over (MDET's stabilisation keeps a track across a change of scene, X). Then S-DML writes
-    // each body in class 0 and each helmet in class 2 (part 2 of group 0); MDET reports nothing for [915] runs and from
+    // each body in class 6 and each helmet in class 7 (the body and part 1 of group 2, a motorcycle's:
+    // docs/hle-gaps/4.6.md 4.6.42); MDET reports nothing for [915] runs and from
     // the next one two subjects, each the combination of a body with its own helmet, and LAF writes both bodies as
     // list records (main and part flags 0: spec U9)
     const LOST = lab.call(PROP_READ, { d0: OBJ_MDET, a0: data61, d1: LOST_PASSES }, null, null, 2000000).d0;
@@ -317,15 +320,15 @@ export async function mdetSession() {
     const helmets = m.parts.map((p) => p.helmet);
     ok(m.boxes.length === 2 && helmets.length === 2 && helmets.every(Boolean),
       `the race: S-DML's two bodies and their helmets: ${JSON.stringify(m.boxes)} ${JSON.stringify(m.parts)}`);
-    const dmlRecs = [slot(0, 0), slot(0, 1), slot(2, 0), slot(2, 1), slot(0, 2), slot(1, 0), slot(2, 2)];
+    const dmlRecs = [slot(6, 0), slot(6, 1), slot(7, 0), slot(7, 1), slot(6, 2), slot(0, 0), slot(2, 0), slot(7, 2), slot(8, 0)];
     const wantRecs = [...m.boxes, ...helmets].map((b) => [...cen(b), 0x0e00]);
     ok(m.boxes.length === 2 && JSON.stringify(dmlRecs.slice(0, 4)) === JSON.stringify(wantRecs) && dmlRecs.slice(4).every((r) => r.every((v) => v === 0)),
-      `S-DML's records: class 0 slots 0 and 1 the bodies, class 2 slots 0 and 1 the helmets, class 1 empty {cx, cy, w, h, score}: ${JSON.stringify(dmlRecs)}`);
+      `S-DML's records: class 6 slots 0 and 1 the bodies, class 7 slots 0 and 1 the helmets, classes 0, 2 and 8 empty {cx, cy, w, h, score}: ${JSON.stringify(dmlRecs)}`);
     const pairs = m.boxes.map((b, i) => [[...cen(b), 223, 1], [...cen(helmets[i] ?? [0, 0, 0, 0]), 223, 1]]);
-    const gotPairs = rx.map((x) => [x.body, x.parts[1]]), none = [0, 0, 0, 0, 0, 0];
-    ok(rx.length === 2 && rx.every((x) => x.sbj_kind === 6 && JSON.stringify(x.parts[0]) === JSON.stringify(none)) &&
+    const gotPairs = rx.map((x) => [x.body, x.parts[0]]), none = [0, 0, 0, 0, 0, 0];
+    ok(rx.length === 2 && rx.every((x) => x.sbj_kind === 8 && JSON.stringify(x.parts[1]) === JSON.stringify(none)) &&
       pairs.every((p) => gotPairs.some((g) => JSON.stringify(g) === JSON.stringify(p))),
-      `MDET's subject records: two of sbj_kind 6, each body combined with its own helmet as part 2 (part 1 empty): ${JSON.stringify(rx)}, want ${JSON.stringify(pairs)}`);
+      `MDET's subject records: two of sbj_kind 8 (6 + 3 (kind - 1) + group 2), each body combined with its own helmet as part 1 (part 2 empty): ${JSON.stringify(rx)}, want ${JSON.stringify(pairs)}`);
     const sub2 = s.camapp.status().subject, ev = (b) => [b[0], b[1], b[0] + ((b[2] - b[0]) & ~1), b[1] + ((b[3] - b[1]) & ~1)];
     ok(sub2?.frames === 2 && sub2.main === 0 && sub2.part === 0 && m.boxes.every((b) => sub2.boxes.some((x) => JSON.stringify(x) === JSON.stringify(ev(b)))),
       `MDET's frame table: the two bodies as its list records (sizes made even), main and part flags 0: ${JSON.stringify(sub2 ?? null)}`);
@@ -377,6 +380,16 @@ export async function mdetSession() {
     ok(st.kind === null && dml.runs === runs && lab.sim.read(MODEL_INFO.subject.active, 1)[0] === 0 && s.camapp.mdet.requests.at(-1)?.[0] === 'end' && fr.frames === 0 && (lab.sim.read(DF_MODE, 1)[0] & 1) === 0,
       `OFF: mdet_dl_end, no engine run after it, LAF's running byte 0, no frame, the subject bit gone: ${JSON.stringify(st)}, runs ${runs} -> ${dml.runs}, ${JSON.stringify(fr)}`);
     ok(pl.phase === 'running', `the session runs on: ${pl.phase} ${pl.error?.message ?? ''}`);
+    // the classes of S-DML's records (4.6.42): a car is group 0 with its helmet as part 1, a train's cab part 1, a dog's head
+    // part 2 and its eye part 1; the race's motorcycles are group 2. The control: the mutant subject-group0
+    {
+      const { applySceneChange } = await import('../src/lab/scene.mjs'), was = s.scene, classes = (kind, change, mutant = null) => {
+        s.scene = applySceneChange(applySceneChange(was, { preset: change.preset ?? 'grey' }), change); m2.kind = kind; s.opts.mutant = mutant;
+        try { return m2.records().map((x) => x.cls).join(); } finally { s.scene = was; m2.kind = null; s.opts.mutant = null; }
+      };
+      const at = [0.5, 0.5], seen = [classes(1, { subject: { kind: 'car', at } }), classes(3, { subject: { kind: 'train', at } }), classes(5, { subject: { kind: 'dog', at } }), classes(1, { preset: 'race' }), classes(1, { preset: 'moving' }), classes(1, { preset: 'race' }, 'subject-group0')];
+      ok(JSON.stringify(seen) === JSON.stringify(['0,1', '0,1', '0,2,1', '6,6,7,7', '0', '0,0,1,1']), `the classes of a car, a train, a dog, the race, the park's rider and the race with subject-group0: ${JSON.stringify(seen)}`);
+    }
     // H-MDETINIT (spec 5.8): the PDT and TRC drivers' inits attached IRQs 279 and 278 on CPU 3 and left both engines
     // closed (the unit's and each engine's reset words 1)
     const h3 = (irq) => lab.sim.u32(f.cpu3_handlers + 4 * irq);

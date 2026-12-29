@@ -1,9 +1,9 @@
 // The image engine's jobs by their own programs (--dsp model; E143, E146 and E147; docs/hle-gaps/4.6.md 4.6.41): Live
 // ND's (job 9), Live GND's (19 and 18) and LIVE COMP's (2) are run on the interpreter of the DSP's core
 // (src/dev/ndsp/) from the user's own NAND, in place of what S-NDSUM, S-GNDSUM and S-LIVECOMP compute
-// (src/lab/dspeng.mjs, which still checks each request first and keeps its records). The other jobs (1, 8, 11 to 14)
-// stay the stand-ins': their programs have operations that are not known (bin/ndsp.mjs lists them). A picture takes
-// from half a minute to some minutes.
+// (src/lab/dspeng.mjs, which still checks each request first and keeps its records). The other jobs stay
+// the stand-ins' (8, 11 to 14; src/dev/ndsp/ has them as functions, 4.6.43) or empty (0 and 1, whose programs have operations
+// that are not known). A picture takes from half a minute to some minutes.
 //   H-DSPMODEL    the programs' memory is the bus's; the frames of the jobs 9 and 19, a series larger than the lab's
 //                 DRAM, are the scene's, made one by one (rec.mjs nd_raw), each with its own noise, at the addresses
 //                 the window gives; at most FRAMES of them, as all are held at once. The two channels of the jobs 9,

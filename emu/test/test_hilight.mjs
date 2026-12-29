@@ -92,7 +92,9 @@ export async function hilightUnits() {
     ok(n.status === V.E.FEATURE_UNOBSERVED && same(n.refused, ALL) && n.off === 0, `off without the opt-in is refused at the eight: ${n.refused.map(h)}`);
     const u = fresh({ ...RUN, HILIGHT1: null }, A_OFF).compose();
     ok(u.status === V.E.FEATURE_UNOBSERVED && same(u.refused, ALL.filter((o) => o !== HI.HILIGHT1)) && u.off === 0, `HILIGHT1 never written is refused at the seven: ${u.refused.map(h)}`);
-    for (const x of [0x220, 0x110, 0x200, 0x20, 1]) {
+    const one = fresh({ ...RUN, HILIGHT1: 1 }, A_OFF).compose();
+    ok(one.status === 0 && one.errs === 0 && same(one.words, base.words) && one.off === 1, `the layer's bit alone (what the rec view leaves) is off: ${one.status}, counted ${one.off}`);
+    for (const x of [0x220, 0x110, 0x200, 0x20]) {
       const d = fresh({ ...RUN, HILIGHT1: x }, A_OFF).compose();
       ok(d.status === V.E.FEATURE_UNOBSERVED && same(d.refused, ALL) && d.off === 0, `HILIGHT1 ${h(x)} is not off: refused at the eight: ${d.refused.map(h)}`);
     }
@@ -159,8 +161,13 @@ export async function hilightUnits() {
     none.compose();
     ok(none.v.ch[2].latched && still.v.hilightBlink(2) === null && none.v.hilightBlink(2) === null, 'nothing blinks in the steady modes, nor without the opt-in');
   }
+  // layer 1 is IMG2, which is not on here: nothing is marked (its picture: test_recview.mjs --detail)
+  {
+    const c = fresh({ ...RUN, HILIGHT1: 0x111 }, A_ON).compose();
+    ok(c.status === 0 && c.errs === 0 && same(c.words, base.words) && c.on === 1, `the layer 1 leaves IMG1 as it is: ${c.status}, ${c.words.filter((w, k) => w !== base.words[k]).length} pixels changed`);
+  }
   // outside the writers' forms, one register at a time, and without the opt-in: refused at the eight
-  for (const [n, x] of [['HILIGHT1', 0x111], ['HILIGHT1', 0x330], ['HILIGHT1', 0x130], ['HILIGHT1', 0x1110], ['HILIGHT2', 0x1FC00], ['HILIGHT2', 0xFD00], ['HILIGHT2', 0xFC02],
+  for (const [n, x] of [['HILIGHT1', 0x112], ['HILIGHT1', 0x330], ['HILIGHT1', 0x130], ['HILIGHT1', 0x1110], ['HILIGHT2', 0x1FC00], ['HILIGHT2', 0xFD00], ['HILIGHT2', 0xFC02],
     ['HILIGHT3', 0x01D33289], ['HILIGHT4', 0x016EE54A], ['HIBC', 0], ['HIBC', 0x11F], ['HIAREA1', 40 << 16], ['HIAREA1', 40 << 16 | 65],
     ['HIAREA1', 39 << 16 | 64], ['HIAREA2', 4 << 16 | 33], ['HIAREA3', 5], ['HIAREA3', null], ['HILIGHT4', null]]) {
     const c = fresh({ ...RUN, [n]: x }, A_ON | A_OFF).compose(), want = x === null ? ALL.filter((o) => o !== HI[n]) : ALL;

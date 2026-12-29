@@ -1,4 +1,4 @@
-// The Fn lever and the AF mode in the default session (docs/hle-gaps/4.3.md 4.3.8; E143, control camapp 1):
+// The Fn lever and the AF mode in the default session (docs/hle-gaps/4.3a.md 4.3.8; E143, control camapp 1):
 //   fnLeverSession  the idle image has the lever at API_LEVER_SW_1 (the lever read 0), the factory lever function
 //                  (MODE_LEVER_SWITCH_TYPE 4) and MODE_AF_CHANGE 0, the S-AF bank; S-SEQSTANDBY answers
 //                  OlyHfwOpeShoot's standby gate from the start, and only the gate (the lab's own call of the phase

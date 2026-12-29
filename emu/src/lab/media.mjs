@@ -87,7 +87,9 @@
 //              picture file API's erase all natively, and on nine bodies (src/fw/facts-system.mjs eraseAlbum) then asks
 //              the album manager to rebuild its list and waits for its event. That manager does not run (S-ALBM): after
 //              the step the stand-in publishes the event with 6, its status where its file counts no album (D); with an
-//              album on the card it refuses by name
+//              album on the card it refuses by name. The playback menu's Reset Protect, command 5, ends as the erase all
+//              does, without the album manager (docs/model-survey.md finding 223): the process runs the picture file API's
+//              unlock of every picture natively (FILECLBK's code 36), and its call event's function is run
 import { FirmwareError, disasm, runtime, where } from './hle.mjs';
 import { pack } from '../util/bytes.mjs';
 import { RTOS } from './rtos.mjs';
@@ -131,8 +133,9 @@ const FACT = { [WHAT.erase_all]: 'erase_all', [WHAT.unlock_all]: 'unlock_all', [
 // 70, 71 or 118 at an error (the process, E139 0x50805c47..0x50805d1d, D): 118 where the file module's status is a full
 // card's, 71 after the application's cancel, 70 any other error and a copy that added no picture (4.8.38)
 // S-MDAEND's erase all: the start table's command (E143's, and X from the menus of the bodies whose application starts
-// it), and the album manager's status with no album
-const CAB_ERASE_ALL = 3, NO_ALBUM = 6;
+// it), its unlock all (the playback menu's Reset Protect: the process's switch gives 5 to the picture file API's lock all
+// with d1 0, E125 0x507a0cbc, E134 0x5082a708, D; docs/hle-gaps/4.3.md 4.3.124), and the album manager's status with no album
+const CAB_ERASE_ALL = 3, CAB_UNLOCK_ALL = 5, NO_ALBUM = 6;
 const CALL_ARG = 32, RESULT_STATUS = 20, RESULT_KIND = 24, KIND_DONE = 72, KIND_ERRORS = new Set([70, 71, 118]);
 
 export class HlsMedia {
@@ -143,7 +146,7 @@ export class HlsMedia {
     this.ctrl = null;               // S-MDACTRL: the command in progress {cmd, what, api, media, cbc, token, t0, progress, sent, reply}
     this.formats = 0;               // formats finished
     this.erases = 0;                // S-MDACTRL and S-MDAEND: erase alls finished (the rating-exclusive one too)
-    this.unlocks = 0;               // S-MDACTRL: unlock alls finished
+    this.unlocks = 0;               // S-MDACTRL and S-MDAEND: unlock alls finished
     this.copies = 0;                // S-MDACTRL: copy alls finished
     this.copy_errors = [];          // S-MDAEND: copy alls ended by an error, [kind, status]
     this.native_copies = 0;         // copy alls started and left to the function component natively (control camapp 3)
@@ -197,7 +200,7 @@ export class HlsMedia {
         // 0x50805eb1..0x50805f12, D; docs/hle-gaps/4.8.md 4.8.38)
         const fn = sim.u32(ev + c.closure) >>> 0, arg = sim.u32(ev + CALL_ARG) >>> 0;
         const status = arg ? sim.u32(arg + RESULT_STATUS) >>> 0 : null, kind = arg ? sim.u32(arg + RESULT_KIND) >>> 0 : null;
-        if (![WHAT.copy_all, WHAT.erase_all].includes(this.mda?.what)) throw new MediaError(`S-MDAEND: the media control's request ${id} to the camera base from ${where(r.mdr)}, the path of another command or an error, after the ${this.mda?.what ?? 'no'} start: not modelled`);
+        if (![WHAT.copy_all, WHAT.erase_all, WHAT.unlock_all].includes(this.mda?.what)) throw new MediaError(`S-MDAEND: the media control's request ${id} to the camera base from ${where(r.mdr)}, the path of another command or an error, after the ${this.mda?.what ?? 'no'} start: not modelled`);
         if (!fn || !(kind === KIND_DONE ? status === 0 : KIND_ERRORS.has(kind))) throw new MediaError(`S-MDAEND: the ${this.mda.what}'s end: request ${id} from ${where(r.mdr)}, its function ${h8(fn)}, the result's kind ${kind} and status ${status === null ? null : h8(status)}: neither the end (${KIND_DONE}, 0) nor an error the process gives (${[...KIND_ERRORS].join(', ')})`);
         this.ends.push({ ev, id, fn, arg, kind, status, from: where(r.mdr) });
         return;
@@ -212,8 +215,8 @@ export class HlsMedia {
       const cmd = r.d0 & 0xFF, media = r.d1 & 0xFFFF;
       this.log.push(['control', `command ${cmd}, media ${media} (the application's own start)`]);
       this.started = { cmd, media };
-      const what = cmd === c.format ? WHAT.format : c.copy_all !== undefined && cmd === c.copy_all ? WHAT.copy_all : cmd === CAB_ERASE_ALL ? WHAT.erase_all : null;
-      if (what === null) throw new MediaError(`S-MDAEND: the media control's command ${cmd} (media ${media}): only the ends of the format (${c.format}), the erase all (${CAB_ERASE_ALL})${c.copy_all !== undefined ? ` and the copy all (${c.copy_all})` : ''} are stood in`);
+      const what = cmd === c.format ? WHAT.format : c.copy_all !== undefined && cmd === c.copy_all ? WHAT.copy_all : cmd === CAB_ERASE_ALL ? WHAT.erase_all : cmd === CAB_UNLOCK_ALL && this.s.opts.mutant !== 'no-unlock-all' ? WHAT.unlock_all : null;
+      if (what === null) throw new MediaError(`S-MDAEND: the media control's command ${cmd} (media ${media}): only the ends of the format (${c.format}), the erase all (${CAB_ERASE_ALL}), the unlock all (${CAB_UNLOCK_ALL})${c.copy_all !== undefined ? ` and the copy all (${c.copy_all})` : ''} are stood in`);
       if (what === WHAT.copy_all && (!this.storage.f.slots || media > SECOND)) throw new MediaError(`S-MDAEND: the media control's command ${cmd} (copy all, media ${media}): a copy between the lab's two slots only`);
       if (this.mda !== null) throw new MediaError(`S-MDAEND: a second media control start while the ${this.mda.what} runs`);
       this.mda = { cmd, media, what };
@@ -244,13 +247,13 @@ export class HlsMedia {
     // edit's delete mount ran in FILECLBK
     if (e.arg !== undefined) {
       this.log.push(['end', `request ${e.id} to the camera base from ${e.from}: the ${this.mda.what}'s end, kind ${e.kind}, status ${h8(e.status)}, its function ${h8(disasm(e.fn))} run with ${h8(e.arg)}`]);
-      const erased = this.mda.what === WHAT.erase_all, drive = this._drive(this.mda.media);
+      const what = this.mda.what, erased = what === WHAT.erase_all, unlocked = what === WHAT.unlock_all, drive = this._drive(this.mda.media);
       this.mda = null;
       lab.calls(disasm(e.fn), { a0: e.arg }, undefined, undefined, LIMIT);
       this.s.settle('S-MDAEND');
       this.ended += 1;
       if (erased && e.kind === KIND_DONE) { this.erases += 1; this.s.camapp?.card_erased?.(drive); }
-      else if (e.kind === KIND_DONE) this.copies += 1; else this.copy_errors.push([e.kind, e.status]);
+      else if (e.kind === KIND_DONE) { if (unlocked) this.unlocks += 1; else this.copies += 1; } else this.copy_errors.push([e.kind, e.status]);
       return;
     }
     const drive = this._drive(this.mda.media);

@@ -21,13 +21,13 @@ import { show } from '../util/show.mjs';
 export const SESSION_FORMAT = 'om-emu session', SESSION_VERSION = 1;
 // the play options a session depends on, with their defaults (host/playcli.mjs ACTIONS; test_sessionlog.mjs compares)
 export const SAVED_ARGS = Object.freeze({ lang: 'en', device: 'tft', a15: 'auto', start: 'shooting', tab: '7,1,1', idle: 'wall', touch: 'gui',
-  us_clock: 'lab', hdmi: 'off', usb: 'cable', audio: 'auto', rotate: 'auto', sleep: 'off', take: 'auto', cpu2: 'auto', irq: 'any', cpu3: 'auto', cpu1: 'auto', mvr: 'stand-in', wifi: 'stand-in', c3d: 'stand-in', dsp: 'stand-in', loader: 'stand-in', lv_frames: 'auto', jpeg: 'full', speaker_drc: 'off', af: 'stand-in', time: 'machine',
+  us_clock: 'lab', hdmi: 'off', usb: 'cable', audio: 'auto', rotate: 'auto', sleep: 'off', heat: null, pack_temp: null, take: 'auto', cpu2: 'auto', irq: 'any', cpu3: 'auto', cpu1: 'auto', mvr: 'stand-in', wifi: 'stand-in', ble: 'none', c3d: 'stand-in', dsp: 'stand-in', loader: 'stand-in', lv_frames: 'auto', jpeg: 'full', speaker_drc: 'off', af: 'stand-in', dml: 'scene', time: 'machine',
   insn_ns: null, camapp: 'auto', play_native: 'auto', creative_dial: null, held: Object.freeze([]), no_bgdraw: false, compose: 'boundary', debug_api: false,
   x_mutant: null });
 const PAGE_FIELDS = ['client', 'cseq', 't_client'];
 // session_doc's fields that go into the file as they are
 const AS_IS = ['model', 'firmware', 'stand_ins', 'assumptions_in_use', 'lens_model', 'battery', 'patch_audit', 'nvram', 'carried', 'card_out', 'card_locked', 'card', 'card2', 'inputs_dropped', 'cpu_faults'];
-const NOT_COMPARED = ['idle', 'time', 'camapp', 'lv_frames', 'debug_api', 'jpeg'];     // a replay's own (idle), player.mjs's refusals, one-sided, replayJpegRefusal
+const NOT_COMPARED = ['idle', 'time', 'camapp', 'lv_frames', 'dml', 'debug_api', 'jpeg'];     // a replay's own (idle), player.mjs's refusals, one-sided, replayJpegRefusal
 
 // --c3d native is an option of another om-emu (xulfr's fork: the OpenVG library replaced in software), under the same
 // name in its logs' args: the reason to refuse such a log under either --c3d of this one, or null
@@ -60,7 +60,7 @@ export function patchNames(patch) {
 // the command that plays the file back, FILE in its place
 function replayCommand(doc) {
   const words = Object.entries(doc.args).flatMap(([k, v]) => (k === 'idle' ? [] : optionWords(k, v)));
-  return [...(doc.lens ? [`OM_EMU_LENS=${doc.lens}`] : []), 'node emu/bin/play.mjs --model', doc.model, ...words, ...(doc.lens_model ? ['--lens', doc.lens_model] : []),
+  return [...(doc.lens ? [`OM_EMU_LENS=${doc.lens}`] : []), ...(doc.nvram?.start_factor ? [`OM_EMU_START_FACTOR=${doc.nvram.start_factor}`] : []), 'node emu/bin/play.mjs --model', doc.model, ...words, ...(doc.lens_model ? ['--lens', doc.lens_model] : []),
     ...(doc.battery !== undefined ? ['--battery', doc.battery] : []), '--replay FILE'].join(' ') + (doc.patch ? ` (and the session's --patch or --main file: ${doc.patch.files.join(', ')})` : '');
 }
 // a slot's card at the first session's start ({sectors, blank}: Storage.card_start) as the log keeps it

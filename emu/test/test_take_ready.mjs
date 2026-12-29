@@ -222,7 +222,7 @@ export async function secondShotSession() {
         `${tag}: the second S1 and its release in phase 111 go to its default case, make no take request and get no 794 (${JSON.stringify([...seen3, ...seen4])}), TAKE takes only the key callback's token 75 (${JSON.stringify([...s3, ...s4])}), TAKE_EXEC holds ${held()}`);
       // and the keys: MENU reaches UI_IN on the shooting screen and adds nothing to the GUI's events of the idle
       // before it (0x0001 every 10 ms among them); nothing reaches the sequence and isCtrlReleaseEnable is not asked
-      // (in phase 102 it refuses MENU, docs/hle-gaps/4.3.md 4.3.2)
+      // (in phase 102 it refuses MENU, docs/hle-gaps/4.3a.md 4.3.2)
       refused.length = 0;
       // the GUI's event sets of a stretch of lab time: [the ids set, the sets of 0x0001 per 100 ms]
       const sets = (fn) => {

@@ -236,7 +236,7 @@ const LEARNING_SHA256 = [
 // `rec_native`: REC_FILE's own task records S2's picture from the packet REC_IMAGE's own task posts it, with the
 // file's header built by REC_IMAGE's header maker natively (src/lab/rec.mjs H-EXIFINIT, H-RECINIT, H-RECSHARED,
 // H-RECIMGPRO, H-RECFILE, H-RECIMAGE, S-EXIFPRM, S-RECREQ, S-JPEGENC with the encode alone; docs/hle-gaps/4.8.md 4.8.10,
-// docs/hle-gaps/4.3.md 4.3.3, docs/hle-gaps/4.3.md 4.3.5), at the addresses and layouts src/fw/facts.mjs recFile and recImage read (facts 'rec_file' and
+// docs/hle-gaps/4.3a.md 4.3.3, docs/hle-gaps/4.3a.md 4.3.5), at the addresses and layouts src/fw/facts.mjs recFile and recImage read (facts 'rec_file' and
 // 'rec_image'; recImage throws where REC_IMAGE's forms differ, so a body with recFile's parts read has both); on the
 // E144 family's REC version (REC_FILE waiting on its queue alone, no header fill) at the addresses src/fw/facts.mjs
 // recFileQueue reads, REC_IMAGE natively by recImageQueue ('rec_image'; H-EXIFINIT, H-RECINIT, H-RECFILE, H-RECIMAGE,
@@ -590,12 +590,16 @@ export const MODELS = {
     // logger init 0x5080445f is left out. cpu3_deferred: CPU 3's deferred-call ring (the post 0x500503d4 picks it by
     // the core register; its write and read indexes at +0x180 / +0x184, the runner 0x5005062d), cpu3_handlers: CPU 3's
     // IRQ handler table (ATTACH 0x5002e84e stores core 3's handlers there; core 0's at 0xa32600c0)
+    // movie: on, whether the camera is at its movie position, as DISP_FRAME's aspect code asks it first (0x5100d469);
+    // fcs, the flag the FCS call 0x508c0139 leaves for the offer's handler, which drops an offer whose record's movie
+    // flag is another (0x5080c304..0x5080c326; docs/hle-gaps/4.6.md 4.6.42)
     // kinds: the last kind start takes. record.tail: what a longer record holds past these fields (E146, E147:
     // src/fw/facts.mjs mdetFacts)
     mdet: {
       kinds: 5,
       api: { start: 0x5080A5E2, end: 0x5080A6DC, change_mode: 0x5080A79A, offer: 0x5080A912 },
       record: { size: 96, buff_id: 4, w: 6, h: 8, movie: 13, zoom: 32, aspect: 34, tail: [] },
+      movie: { on: 0x506E6475, fcs: 0xA3376B54 },
       post: { done: 0x5080AEE5, busy: 0x5080ADE0, fn: 0x5080B987, slot: 0xA3375B98 },
       tasks: [{ name: 'MDET_DL_REQ', entry: 0x5080BAE8, flag: 0x600436D0, bit: 1 },
         { name: 'MDET_DL_LDL', entry: 0x5080C8A1, flag: 0x600436D2, bit: 2 },
@@ -779,7 +783,7 @@ export const MODELS = {
     // sessions; docs/hle-gaps/4.7.md 4.7.4)
     power_native: true,
     // REC_FILE and REC_IMAGE natively, at the addresses recFile and recImage read (X: test_storage's S2 file, its Exif
-    // Model 'OM-1MarkII', made in REC_IMAGE's task 28 since 2026-11-10, docs/hle-gaps/4.3.md 4.3.5)
+    // Model 'OM-1MarkII', made in REC_IMAGE's task 28 since 2026-11-10, docs/hle-gaps/4.3a.md 4.3.5)
     rec_native: true,
     // as E143's (D): the GIO init 0x50002a21 ends with 0x50002b5e (0x50002a2e), slots at 0xa32c1f74; the EDID state is
     // the word 0x62a67880 its getter 0x501d8647 reads. The hot-plug handler's work runs in the display init's HDMI task
@@ -938,7 +942,7 @@ export const MODELS = {
     // run (X: test_scpu's power session; docs/hle-gaps/4.7.md 4.7.4)
     power_native: true,
     // REC_FILE and REC_IMAGE natively, at the addresses recFile and recImage read (X: test_storage's S2 file, its Exif
-    // Model 'OM-3', made in REC_IMAGE's task 28 since 2026-11-10, docs/hle-gaps/4.3.md 4.3.5)
+    // Model 'OM-3', made in REC_IMAGE's task 28 since 2026-11-10, docs/hle-gaps/4.3a.md 4.3.5)
     rec_native: true,
     // the creative dial (src/lab/play.mjs creative_dial): UI_IN's 0x1906 on bits 0..4 of group 5, polarity 1 (its
     // tables, X). UI_IN's level getter 0x501570c5 answers 0x1906 through 0x501571c5: the entry of the board's value

@@ -90,7 +90,7 @@ export function shutterClick(kind, rate = SHUTTER_RATE) {
 }
 
 // TAKE_MAIN's Standby entry (E143 0x503b09dd: `movm [d2,a2],(sp); add -4,sp; mov d1,a1; mov (a1),a2; mov (4,a1),a1`,
-// d1 the {packet, record} pair; docs/hle-gaps/4.3.md, fact take_fills' standby) and, in it, the one copy of the
+// d1 the {packet, record} pair; docs/hle-gaps/4.3a.md, fact take_fills' standby) and, in it, the one copy of the
 // record's shutter mode `movbu (F,a1),d0; movbu d0,(WORD)` (0x503b0a4b: F 9, WORD 0x62a4b0c2). The shutter modes it
 // holds: 0 the mechanical shutter, 2 the electronic one (header).
 export const STANDBY = A(0x503B09DD);

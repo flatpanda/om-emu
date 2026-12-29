@@ -55,12 +55,12 @@ export function ndUnits() {
   const ramp = grey((x, y) => 40 + 20 * x + 5 * y), one = sceneRaw(ramp, G, P);
   ok([1, 2, 7].every((n) => { const [m] = mean(Array.from({ length: n }, () => ramp)); return m.length === one.length && m.every((v, i) => v === one[i]); }), 'the mean of the same frame, 1, 2 and 7 times: the frame');
   const list = Array.from({ length: 10 }, (_, k) => grey(20 * k + 30)), [ten, asked] = mean(list), sites = [[6, 4], [7, 4], [6, 5], [7, 5]];
-  const singles = list.map((f) => sceneRaw(f, G, P)), want = sites.map(([x, y]) => Math.floor((singles.reduce((s, d) => s + at(d, x, y) - 256, 0)) / 10) + 256);
+  const singles = list.map((f) => sceneRaw(f, G, P)), want = sites.map(([x, y]) => Math.floor((singles.reduce((s, d) => s + at(d, x, y) - 256, 0)) / 10 + 0.5) + 256);
   ok(sites.map(([x, y]) => at(ten, x, y)).join() === want.join() && asked.join() === '0,1,2,3,4,5,6,7,8,9', `ten frames: ${sites.map(([x, y]) => at(ten, x, y))}, want ${want}; asked for ${asked}`);
   ok(at(ten, 4, 4) === 256 && at(ten, 6, 2) === 256, 'around the picture: black');
-  // (two frames whose values differ by an odd number at some site: the half goes down, A-NDSUM-1)
+  // (two frames whose values differ by an odd number at some site: the half goes up, A-NDSUM-1)
   const [half] = mean([grey(100), grey(101)]), [a, b] = [grey(100), grey(101)].map((f) => sceneRaw(f, G, P)), odd = sites.filter(([x, y]) => (at(a, x, y) + at(b, x, y)) % 2);
-  ok(odd.length > 0 && odd.every(([x, y]) => at(half, x, y) === (at(a, x, y) + at(b, x, y) - 1) / 2), `a half goes down: ${odd.map(([x, y]) => [at(a, x, y), at(b, x, y), at(half, x, y)])}`);
+  ok(odd.length > 0 && odd.every(([x, y]) => at(half, x, y) === (at(a, x, y) + at(b, x, y) + 1) / 2), `a half goes up: ${odd.map(([x, y]) => [at(a, x, y), at(b, x, y), at(half, x, y)])}`);
   const grey100 = grey(100), base = sceneRaw(grey100, G, P), equal = Array.from({ length: 127 }, (_, k) => k + 2).filter((n) => { const m = meanRaw(n, () => grey100, G, P); return m.some((v, i) => v !== base[i]); });
   ok(equal.length === 0, `2 to 128 equal frames: the frame; not so for ${equal}`);
   // the window's levels: each frame less its own black, held to its site's clip, and the target's black: the light at the
@@ -78,7 +78,7 @@ export function ndUnits() {
   // one frame of four over the clip, the others under it: the clip acts on each frame, not on the mean
   const one4 = (clips) => { const m = meanRaw(4, (k) => (k ? grey(20) : grey(200)), G, P, null, { blacks: Array(4).fill([256, 256, 256, 256]), clips, target: [256, 256, 256, 256] }); return at(m, 7, 4) - 256; };
   const [low, high] = [20, 200].map((l) => at(sceneRaw(grey(l), G, P), 7, 4) - 256);
-  ok(one4([4095, 1000, 4095, 4095]) === Math.floor((1000 + 3 * low) / 4) && one4(OPEN) === Math.floor((high + 3 * low) / 4) && high > 1000, `one frame of four over the clip level: ${one4([4095, 1000, 4095, 4095])}, control: without it ${one4(OPEN)}`);
+  ok(one4([4095, 1000, 4095, 4095]) === Math.round((1000 + 3 * low) / 4) && one4(OPEN) === Math.round((high + 3 * low) / 4) && high > 1000, `one frame of four over the clip level: ${one4([4095, 1000, 4095, 4095])}, control: without it ${one4(OPEN)}`);
   ok(siteWords([0x887_0745, 0xEFF_0123]).join() === [0x745, 0x887, 0x123, 0xEFF].join() && meanBlack(3, P).join() === '256,256,256,256' && meanBlack(2, P, { blacks: [[250, 256, 256, 256], [256, 256, 256, 256]], clips: OPEN, target: AIM }).join() === '265,262,262,262', 'the words of the window by site; dark frames: the target\'s black, and what is over a frame\'s own');
   let threw = '';
   try { mean([grey(1), [4, 6, ramp[2]]]); } catch (e) { threw = e.message; }

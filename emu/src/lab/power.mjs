@@ -62,10 +62,10 @@
 //               application's power-off waits on a device first in lab time run on after it, SHUTDOWN_WAIT_MS,
 //               docs/hle-gaps/4.1.md 4.1.32), and the lab task waits in lab
 //               time, as an idle slice, until the last write (docs/hle-gaps/4.10.md 4.10.3). The same follow takes
-//               the application's shutDown at an unplug with the lever off from a session kept on (control camapp 3,
-//               no USB selection: play.mjs unplug_power_watch, docs/hle-gaps/4.3.md 4.3.43), armed before the
-//               unplug's step
-//   S-PWRLOG    the RAM log's save to the NAND (2 MiB to its own area): the NAND access is answered done, nothing kept
+//               the application's shutDown at an unplug (control camapp 3, no USB selection: play.mjs unplug_power,
+//               docs/hle-gaps/4.3.md 4.3.43, 4.3.124), armed before the unplug's step; with the lever on the firmware
+//               declines that one and the camera stays on
+//   S-PWRLOG    the save of ICTLOG, the log of use (2 MiB of RAM to 0x4e820000): the NAND access is answered done, nothing kept
 //               (the controller is not modelled; S-FSNAND keeps the file system's area only)
 //   S-FLASHSAVE the settings' save of startShutDown is listed with the DB init's (without S-NVRAM: skipped, as the
 //               menu's close is skipped by S-SETSAVE; with it the save runs natively down to the NAND write)
@@ -111,7 +111,7 @@ const IOEXP_HELD = POWER_OFF_LIB.ioexp_held, HELD_BUFFER = 24, HELD_READS = 4;
 // 0.1 s (X); the firmware's own waits on the way end in 1 to 5 s (the IO expanders', PER_SCPU's), so a stuck path
 // shows as one of them or as this deadline. Under control camapp 3 startShutDown's TRA 586 waits for the HLS's answer
 // up to 10 s itself (0x50af6829: the exec's timeout 10000, then 0xf0000043; D), so this deadline, counted from the
-// call, ends first when the components do not answer (docs/hle-gaps/4.3.md 4.3.6)
+// call, ends first when the components do not answer (docs/hle-gaps/4.3a.md 4.3.6)
 const POWER_OFF_MS = 10000;
 // H-POWER's follow: the lab time after the lever's step in which the application's shutDown may still come, in slices
 // of SHUTDOWN_SLICE_MS. A step settles the firmware at one lab time, and the application's power-off can wait on a
@@ -119,8 +119,10 @@ const POWER_OFF_MS = 10000;
 // AUD_EXEC 0x84 ends at the port's next RX slot interrupt, up to 4 ms on (docs/hle-gaps/4.1.md 4.1.32, D). The limit
 // is the lab's bound (I), far above that wait. With a Bluetooth start under way (camapp.mjs S-WIFIMNGR: the pairing page,
 // the failed start's answer 5 s on) the application's shutDown comes after that answer only (X, E143, E146 and E147), so
-// the limit counts from the last answer due
-const SHUTDOWN_WAIT_MS = 1000, SHUTDOWN_SLICE_MS = 1;
+// the limit counts from the last answer due. WIFI_WAIT_MAX_MS bounds that: a manager that starts the Bluetooth again at
+// each failure has always a next answer due (E147's repeat of command 12, wifimgr.mjs A-WIFIPERMIT). The longest wait
+// known is 10 s, E143's (5 s to the answer, 4 s for the stop after it and the 1 s), and the bound is the lab's (I)
+const SHUTDOWN_WAIT_MS = 1000, SHUTDOWN_SLICE_MS = 1, WIFI_WAIT_MAX_MS = 20000;
 // the sub-CPU's steps per poll of pin 102 (H-SCPUPOLL), and the polls before the lab gives up on the pin
 const POLL_STEPS = 64, POLL_LIMIT = 1000;
 // shutDown's reasons by number (its second argument): the usage text of the firmware's shell command names them
@@ -429,8 +431,8 @@ export class PowerOff {
     this.at = { object: f.shutdown.object, entry: f.shutdown.entry, save: f.flash_save, log: f.log.ret, end: f.end, poll: f.poll.at, start: f.start_shutdown };
   }
   // The power-off's stand-ins installed; with follow also observers of the application's shutDown and startShutDown,
-  // before the step in which the application calls them (the lever's off with no cable, or an unplug with the lever
-  // off, play.mjs unplug_power_watch; X, E143: from 0x5107f160 shutDown 0x50afd2d7, whose 0x50abe7e0 calls
+  // before the step in which the application calls them (the lever's off with no cable, or an unplug,
+  // play.mjs unplug_power; X, E143: from 0x5107f160 shutDown 0x50afd2d7, whose 0x50abe7e0 calls
   // startShutDown 0x50af654b). Armed again with again (play.mjs power_arm: a follow armed at an unplug that made no
   // power-off, then the next step it is armed for), only the record's marks are taken again
   arm(again = false) {
@@ -445,7 +447,7 @@ export class PowerOff {
     this.install(this.at);
     if (!this.follow) return;
     const at = this.at;
-    // (beside a hook already at the entry: the unplug's refusal, play.mjs unplug_power_watch, or a test's observer)
+    // (beside a hook already at the entry, a test's observer)
     const watch = (address, fn, name) => {
       if (lab.hooks.has(runtime(address))) lab.wrap(address, (prev) => (h, r) => { fn(r); return prev(h, r); });
       else lab.observe(address, (l, r) => fn(r), name);
@@ -462,6 +464,7 @@ export class PowerOff {
   run() {
     const lab = this.lab, sd = this.f.shutdown, ioexp = this.ioexp, at = this.at, follow = this.follow;
     const count = (name) => this.calls.filter((c) => c.fn === name).length;
+    const asked = () => count('shutDown') + count('update');       // (update: the firmware update's own, fwupdate.mjs)
     if (follow && !this.armed) throw new PowerError('H-POWER: the follow of the application\'s shutdown was not armed before the lever\'s step');
     this.arm();
     const dev = this.link.dev, pins = lab.sim.m.devices.linkpins, { f0, t0, e0, x0, p0 } = this.marks;
@@ -471,10 +474,11 @@ export class PowerOff {
       // the application's own calls: shutDown once, and startShutDown once from it (counted again at the end), in the
       // step it was armed for or in lab time run on after it, as an idle slice runs it (SHUTDOWN_WAIT_MS: the
       // application's power-off waiting on a device first); the power-off may reach its last write in that time
-      if (count('shutDown') === 0 && this.s.opts?.mutant !== 'no-shutdown-wait') {   // (the mutant: the step alone)
+      if (asked() === 0 && this.s.opts?.mutant !== 'no-shutdown-wait') {   // (the mutant: the step alone)
         const t1 = lab.lab_time();
         let wait_end = 0;
-        const until = (t) => {
+        const until = (due) => {
+          const t = Math.min(due, t1 + WIFI_WAIT_MAX_MS * 1e6);
           if (t <= wait_end) return;
           wait_end = t;
           lab.step_storm = STORM + Math.ceil(((t - t1) / 1e6) * WAIT_STORM_PER_MS);
@@ -482,7 +486,7 @@ export class PowerOff {
         until(t1 + SHUTDOWN_WAIT_MS * 1e6);
         this.running = true;
         try {
-          while (count('shutDown') === 0 && lab.lab_time() < wait_end) {
+          while (asked() === 0 && lab.lab_time() < wait_end) {
             for (const due of this.s.camapp?.wifi_dues() ?? []) until(due + SHUTDOWN_WAIT_MS * 1e6);
             lab.lt.elapse_until(Math.min(wait_end, lab.lab_time() + SHUTDOWN_SLICE_MS * 1e6), () => lab.lab_time(), (t) => lab.run_to_event(t), STEP_HOOKS * 4 + SHUTDOWN_SLICE_MS * WAIT_HOOKS_PER_MS);
             if (this.s.camapp?.started) this.s.camapp.tick();   // the stand-ins' replies after each slice, as after an idle slice
@@ -493,7 +497,7 @@ export class PowerOff {
         } finally { this.running = false; }
         this.waited_ns = lab.lab_time() - t1;
       }
-      if (count('shutDown') !== 1 || count('startShutDown') > 1) throw new PowerError(`H-POWER: the application called shutDown ${count('shutDown')} and startShutDown ${count('startShutDown')} times in the step it was armed for (the lever's off with no USB cable, or an unplug with the lever off) and the ${Math.round(this.waited_ns / 1e6)} ms of lab time after it (${JSON.stringify(this.calls)}), not once each`);
+      if (asked() !== 1 || count('startShutDown') > 1) throw new PowerError(`H-POWER: the application called shutDown ${count('shutDown')} and startShutDown ${count('startShutDown')} times in the step it was armed for (the lever's off with no USB cable, or an unplug with the lever off) and the ${Math.round(this.waited_ns / 1e6)} ms of lab time after it (${JSON.stringify(this.calls)}), not once each`);
     } else {
       obj = lab.call(at.object, null, null, null, 200000).a0 >>> 0;
       fn = disasm(lab.sim.u32(lab.sim.u32(obj) + 4 * sd.slot));
@@ -533,7 +537,7 @@ export class PowerOff {
     if (follow && !ended) throw new PowerError(`${who}: the power-off had not reached its last write (${h8(at.end)}) ${POWER_OFF_MS} ms after the application's shutDown; errlog ${logged || 'none'}; tasks ${JSON.stringify([...lab.task_states()])}`);
     if (unexpected.length) throw new PowerError(`${who}: firmware error log: ${logged}`);
     if (!ended) throw new PowerError(`S-SHUTDOWN: shutDown returned without the power-off's last write (${h8(at.end)})`);
-    if (follow && count('startShutDown') !== 1) throw new PowerError(`${who}: startShutDown called ${count('startShutDown')} times by the power-off's end, not once`);
+    if (follow && count('startShutDown') !== (count('update') ? 0 : 1)) throw new PowerError(`${who}: startShutDown called ${count('startShutDown')} times by the power-off's end, not once`);
     if (ioexp?.pending.length) throw new PowerError(`S-IOEXP: ${ioexp.pending.length} completion(s) still due at the power-off's end`);
     return {
       lab_ns: [t0, lab.lab_time()], frames: dev.frames.slice(f0), pins: pins.log.slice(p0).map(([n, v]) => `${n} ${v}`), ready: pins.level.ready,

@@ -3,7 +3,8 @@
 //   ndspUnits    (firmware-free) bundles made here: each slot's fields, what the decoder refuses by name, when a result can be
 //                read by its own slot and by another, a loop, a call and the two jumps with the bundles that still run, a
 //                sum of 32 bits in halves, a chain of accumulating multiplies, the transfers, and what a run refuses
-//   ndspPrograms (the user's firmware) the items: how many, and every bundle of the items 2, 9, 18 and 19 is known; a
+//   ndspPrograms (the user's firmware) the items: how many, and every bundle of the items 2 to 16 and 18 to 20 is known, and
+//                what is not in the items 0, 1 and 17; a
 //                changed bundle is refused
 //   ndspJobs     (the user's firmware) the programs run on small frames made up here against ndspjobs.mjs's formulas: job 9
 //                bit for bit; jobs 19 and 18 to the last bit of their fixed numbers; job 2 bit for bit, first merge and
@@ -20,6 +21,7 @@ import { fileURLToPath } from 'node:url';
 import { MODEL } from '../src/fw/model.mjs';
 import { BUNDLE, NdspRefused, codeLength, decodeBundle, text } from '../src/dev/ndsp/decode.mjs';
 import { BYTES, LANES, NdspCore } from '../src/dev/ndsp/core.mjs';
+import { PACKING, pack, unpack } from '../src/dev/ndsp/pack.mjs';
 import { hexDigits } from '../src/util/hex.mjs';
 import { DspModel, dspRead, dspRefusal, pixelsOff } from '../src/lab/dspmodel.mjs';
 import { RecFile } from '../src/lab/rec.mjs';
@@ -54,7 +56,7 @@ export function ndspUnits() {
     [[k('A', 127, 0xfffffff0)], 'A const s127, #4294967280'], [[['B', 0x24, 1, 5, 3 << 20 | 15 << 16]], 'B or s5, s99, s111'],
     [[['C', 0xc7, 0, 112, 8 << 25 | 2 << 17 | 97 << 6]], 'C vmuluu v112:v97, v88, s82'], [[['D', 0xb8, 0, 77, 13 << 17 | 2 << 13 | 31]], 'D vshift v77, v77, v66, #31'],
     [[['E', 0xa4, 0, 6, 4 << 18 | 0xfffe]], 'E addi s6, s36, #-2'], [[['F', 0x1c, 0, 0, 5 << 25 | 114 << 11 | 1]], 'F vld v114, [s5], +1'],
-    [[['A', 0xbd, 0, 116, 4 << 28 | 1 << 20], sr(0xf4, 40)], 'F sr f4, 40 | A vmin v116, v116, s113'], [[], ''],
+    [[['A', 0xbd, 0, 116, 4 << 28 | 1 << 20], sr(0xf4, 40)], 'F sr f4, 40 | A vmed v116, v116, s113, #0'], [[], ''],
   ]) ok(says(list) === want, `${want}: ${says(list)}`);
   // the accumulating multiply's own split: its three results, three accumulators and two operands
   const mac = (lo, hi, up, al, ah, au, a, b) => { const v = (lo - 64) * 2 ** 30 + (hi - 64) * 2 ** 24 + (up - 64) * 2 ** 18 + (al - 80) * 2 ** 15 + (ah - 80) * 2 ** 12 + (au - 80) * 2 ** 9 + (a - 80) * 32 + (b - 80) * 2; return ['C', 0xeb, 0, Math.floor(v / 2 ** 29), v % 2 ** 29]; };
@@ -85,20 +87,24 @@ export function ndspUnits() {
   ok(call.s[40] === 4 && call.cycle === 10, `a call with one bundle, its return with two: ${call.s[40]} after ${call.cycle}`);
   ok(/a loop of 0 turns/.test(refused(() => ran([[k('F', 9, 0)], [], [['F', 0x54, 0, 0, 9 << 25 | at(5)]], [], [], []]))) && /a jump in the bundles after another/.test(refused(() => ran([[], [['F', 0x50, 0, 0, at(5)]], [['F', 0x50, 0, 0, at(5)]], [], [], []]))) && /a return without a call/.test(refused(() => ran([[['F', 0x54, 1]]]))), 'a loop of no turns, a jump after a jump and a return without a call: refused');
 
-  // 0x0001ffff + 1 in halves: the carry goes over s113. The same with the carry's mask read as unknown (0: not written)
+  // 0x0001ffff + 1 in halves: the carry goes over s113. A field of 0 is s64, no "none"
   const vec = (slot, r, v) => (slot === 'B' ? ['B', 0x84, 0, r, v << 16 >>> 0] : ['E', 0xc8, 0, r, v]);
   const sum = ran([[vec('B', 96, 0xffff), k('A', 99, 0)], [vec('B', 97, 1)], [vec('B', 113, 1)], [vec('B', 114, 0)], [], [['B', 0xc8, 0, 1, 0 << 28 | 1 << 24 | 3 << 20 | (113 - 64) << 9]], [], [['A', 0xe0, 0, 2, 1 << 28 | 2 << 24 | 1 << 20 | 1 << 9]]]);
   ok(sum.v[1][31] === 0 && sum.v[2][31] === 2 && sum.s[113] === -1 && sum.s[65] === 0, `a carry: ${sum.v[2][31]}:${sum.v[1][31]}, ${sum.s[113]}`);
+  const s64 = (a) => ran([[vec('B', 96, a), k('A', 99, 0)], [vec('B', 97, 1)], [k('B', 64, 5)], [], [], [['B', 0xc8, 0, 1, 1 << 24 | 3 << 20]], [], [], []]).s[64];
+  ok(s64(0xffff) === -1 && s64(7) === 0, `a carry to s64: ${s64(0xffff)}, ${s64(7)}`);
   // two accumulating multiplies in neighbouring bundles: 3 x 5 + 7, and the next takes its sum
   const chain = ran([[vec('E', 81, 3), k('F', 1, 0)], [vec('E', 82, 5)], [vec('E', 80, 7)], [vec('E', 83, 0)], [], [mac(84, 85, 86, 80, 83, 83, 81, 82)], [mac(87, 88, 89, 84, 85, 86, 81, 82)]]);
   ok(chain.v[84][0] === 22 && chain.v[87][5] === 37 && chain.v[88][5] === 0, `a chain: ${chain.v[84][0]}, ${chain.v[87][5]}`);
 
-  // a run's refusals: a register no operation wrote, a result without a known meaning, a lane with its top bit set into a
-  // scalar, a division by 0, a line past the memory, a store past the parameters; a program that does not end
+  operations(ok);
+  chains(ok);
+
+  // a run's refusals: a register no operation wrote, a result without a known meaning, a division by 0,
+  // a line past the memory, a store past the parameters; a program that does not end
   const need = (re, ...b) => { const e = refused(() => ran(b)); ok(re.test(e), `${re}: ${e || 'ran'}`); };
   need(/s112 is read, which no operation has written/, [['A', 0, 0, 1, 0]]);
   need(/s80 is read, whose value is a result with no known meaning/, [vec('E', 112, 1)], [], [], [['A', 0xc4, 0, 1, 1 << 16 | 16 << 9]], [], [], [['C', 0, 0, 1, 0]]);
-  need(/lane 0 into a scalar: 65535/, [vec('E', 64, 0xffff)], [], [], [['D', 0x0c, 0, 1, 0]]);
   need(/a division by 0/, [k('A', 80, 1)], [k('A', 81, 0)], [], [['C', 0x24, 0, 1, 1 << 13]]);
   need(/line 1024 of slot F's memory/, [k('F', 5, 1024)], [], [['F', 0x18, 0, 0, 5 << 25]]);
   need(/4 bytes at 16384 of the parameters' memory/, [k('F', 5, BYTES)], [], [['F', 0x10, 0, 0, 5 << 25]]);
@@ -115,7 +121,7 @@ export function ndspUnits() {
   const out = (form) => ran([[vec('E', 32, 7), k('A', 33, 3)], [], [], [['E', 0x08, 0, 0, 1 << 25]], [sr(0x12, form)], [sr(0x13, 4)], [sr(0x14, 3)], [sr(0x16, 0)], [sr(0x17, 0)], [sr(0x18, 64)], [sr(0x19, 48)], [sr(0x1a, 1)], [sr(0x15, 0x2000)], [sr(0x10, 1)]], memory);
   out(0x23);
   ok(pixels(dst, 40, 1).slice(0, 30).every((x) => x === 7) && dst[48] === 0, 'a row out of E\'s lines');
-  ok(/channel 1: the form 0x24/.test(refused(() => out(0x24))) && /channel 0: the word 3 in its register d/.test(refused(() => ran([[sr(3, 0)], [sr(13, 3)], ...into().filter(([[, , , , v]]) => v !== (4 << 9 | 3))], memory))) && /the special register 0b/.test(refused(() => ran([[sr(11, 0)]]))), 'a form, a word and a register that are not known: refused');
+  ok(/channel 1: the form 0x24/.test(refused(() => out(0x24))) && /channel 0: the word 40 in its register d/.test(refused(() => ran(into([[sr(13, 40)]]), memory))) && /channel 0: the mode 8/.test(refused(() => ran(into([[sr(3, 8)]]), memory))) && /the special register 0b/.test(refused(() => ran([[sr(11, 0)]]))), 'a form, a word, a mode and a register that are not known: refused');
 
   // --dsp model's own: the pixels that differ, the values it takes, more frames than are held
   const a = packed(20, 1, (x) => 100 + x), b = packed(20, 1, (x) => 100 + x + (x === 3 || x === 18 ? 0x800 : 0));
@@ -132,17 +138,122 @@ export function ndspUnits() {
   return { checks: t.checks, bad: t.bad };
 }
 
+// each operation that the jobs 3 to 8, 10 to 16 and 20 have beside those of 2, 9, 18 and 19 (4.6.43), on vectors loaded from a
+// memory: op [slot, code, m] of the vectors x, y, z and the scalars s, t gives `want` in each lane, or as a scalar
+function operations(ok) {
+  const S16 = (v) => v << 16 >> 16, lanes = (f) => Uint16Array.from({ length: LANES }, (_, i) => f(i)), X = lanes((i) => [0, 1, 5, 0x7fff, 0x8000, 0xffff, 300, 0xff00][i % 8] + (i > 7 ? i : 0)), Y = lanes((i) => [3, 0xffff, 5, 2, 0x8000, 1, 0x7fff, 40][i % 8]), Z = lanes((i) => i % 7);
+  const sat = (v) => Math.max(-32768, Math.min(32767, v)), bank = { A: 112, B: 96, C: 80, D: 64, E: 32, F: 0 };
+  // x, y, z in the slot's vectors 1, 2, 3 (three lines of F's memory, moved in by a DMA of whole lines), s and t its scalars 4 and 5
+  const go = (slot, code, m, bits, s = 0, t = 0) => {
+    const memory = new Memory(), b = bank[slot], in3 = new Uint16Array(3 * LANES); [X, Y, Z].forEach((v, i) => in3.set(v, i * LANES)); memory.add(0x1000, new Uint8Array(in3.buffer));
+    const load = [sr(2, 0x14), sr(3, 0), sr(4, 2), sr(6, 64), sr(7, 64), sr(8, 64), sr(9, 64), sr(10, 3), sr(5, 0x1000), sr(0, 0), k('F', 6, 2)].map((o) => [o]);
+    const vld = [1, 2, 3].map((r) => [['F', 0x1c, 0, 0, 6 << 25 | (b + r) << 11 | 1]]), scalar = [[k('A', b + 4, s), k('B', b + 5, t)], []];
+    return ran([...load, [], ...vld, [], [], [], [], ...scalar, [[slot, code, m, 7, bits]]], memory);
+  };
+  const v = (slot, a, b = null) => (slot === 'D' ? a << 17 | (b ?? 0) << 13 : slot === 'C' ? a << 25 | (b ?? 0) << 21 : (a << 28 | (b ?? 0) << 24) >>> 0), s3 = { A: 4 << 20, B: 4 << 20, C: 4 << 17, D: 4 << 9 };
+  const each = (name, slots, code, m, extra, want, s = 0, t = 0) => { for (const slot of slots) { const c = go(slot, code, m, (v(slot, 1, extra.y ? 2 : null) + (extra.s ? s3[slot] : 0) + (extra.more ?? 0)) >>> 0, s, t), got = c.v[7], w = lanes((i) => want(X[i], Y[i], i, Z[i])); ok(got.every((g, i) => g === w[i]), `${slot} ${code.toString(16)}.${m} ${name}: ${got.slice(0, 8)}, want ${w.slice(0, 8)}`); } };
+  const y = { y: 1 }, s = { s: 1 };
+  each('sum without sign, held', 'AB', 0xa1, 1, y, (a, b) => Math.min(a + b, 65535)); each('difference without sign, held', 'AB', 0xa5, 1, y, (a, b) => Math.max(a - b, 0)); each('the same with a scalar', 'AB', 0xa7, 1, s, (a) => Math.max(a - 200, 0), 200);
+  each('the distance', 'AB', 0xa4, 1, y, (a, b) => Math.abs(S16(a) - S16(b))); each('to a scalar', 'AB', 0xa6, 1, s, (a) => Math.abs(S16(a) - 7), 7); each('size', 'AB', 0x86, 0, {}, (a) => Math.abs(S16(a))); each('negative', 'AB', 0x86, 1, {}, (a) => -a);
+  each('and', 'AB', 0xa8, 0, y, (a, b) => a & b); each('or', 'AB', 0xa8, 1, y, (a, b) => a | b); each('and with a scalar', 'AB', 0xaa, 0, s, (a) => a & 0xff0, 0xff0); each('or with a scalar', 'AB', 0xaa, 1, s, (a) => a | 0xff0, 0xff0);
+  for (const [i, f] of [Math.max, Math.min].entries()) {
+    each('of two, signed', 'AB', 0xac + i, 0, y, (a, b) => f(S16(a), S16(b))); each('of two, unsigned', 'AB', 0xac + i, 1, y, (a, b) => f(a, b)); each('with a scalar, signed', 'AB', 0xae + i, 0, s, (a) => f(S16(a), -3), -3); each('with a scalar, unsigned', 'AB', 0xae + i, 1, s, (a) => f(a, 0xfffd), -3);
+    each('C, unsigned', 'C', 0xa1 + 2 * i, 0, y, (a, b) => f(a, b)); each('C with a scalar', 'C', 0xa4 + 2 * i, 0, s, (a) => f(S16(a), 9), 9); each('C with a scalar, unsigned', 'C', 0xa5 + 2 * i, 0, s, (a) => f(a, 0x9000), 0x9000);
+  }
+  const median = (...l) => l.map(S16).sort((a, b) => a - b)[1];
+  each('median of vectors', 'A', 0xb8, 0, { y: 1, more: 3 << 5 }, (a, b, i, c) => median(a, b, c)); each('with a scalar', 'A', 0xb9, 0, { y: 1, more: 4 << 16 }, (a, b) => median(a, b, 6), 6); each('with a number', 'A', 0xba, 0, { y: 1, more: 0xfff }, (a, b) => median(a, b, 4095));
+  each('of two scalars', 'A', 0xbc, 0, { s: 1, more: 5 << 16 }, (a) => median(a, 90, -90), 90, -90); each('of a scalar and 0', 'A', 0xbd, 0, s, (a) => median(a, 77, 0), 77); each('of two numbers', 'A', 0xbe, 0, { more: (0x3ffb * 2 ** 14 + 255) }, (a) => median(a, -5, 255));
+  for (const [on, name] of [[1, 'the first'], [0, 'the second']]) {
+    each(`${name} vector whole`, 'AB', 0xb1, 0, { y: 1, more: 4 << 16 }, (a, b) => (on ? a : b), on); each(`${name}, the other a scalar`, 'AB', 0xb3, 0, { s: 0, more: 5 << 20 | 4 << 16 }, (a) => (on ? a : 9), on, 9);
+    each(`D, ${name}`, 'D', 0x9a, 0, { y: 1, more: 4 << 5 }, (a, b) => (on ? a : b), on); each(`D, ${name}, a scalar`, 'D', 0x9e, 0, { more: 5 << 9 | 4 << 5 }, (a) => (on ? a : 9), on, 9);
+  }
+  // shifts by a scalar, a number and lanes; the rounded ones of a value between two
+  const shifts = [[0, 0, (a, n) => S16(a) >> n], [0, 1, (a, n) => a >>> n], [1, 0, (a, n) => a << n], [2, 0, (a, n) => Math.floor(S16(a) / 2 ** n + 0.5)], [2, 1, (a, n) => Math.floor(a / 2 ** n + 0.5)], [3, 0, (a, n) => sat(S16(a) * 2 ** n)]];
+  for (const [i, m, f] of shifts) { each('shift by a scalar', 'AB', 0xc0 + i, m, s, (a) => f(a, 3), 3); each('by a number', 'AB', 0xc4 + i, m, { more: 5 << 16 }, (a) => f(a, 5)); each('by lanes', 'A', 0xc8 + i, m, { y: 0, more: 3 * 2 ** 24 }, (a, b, j, n) => f(a, n)); }
+  // 32 bits, x the low halves and y the high: rounded and held, cut and held, rounded, cut
+  for (const [i, half, held] of [[0, 1, 1], [1, 0, 1], [2, 1, 0], [3, 0, 0]]) for (const m of [0, 1]) {
+    const f = (a, b, n) => { const t = m ? b * 65536 + a : S16(b) * 65536 + a, q = Math.floor(t / 2 ** n + (half ? 0.5 : 0)); return held ? (m ? Math.min(q, 65535) : sat(q)) : q; };
+    each('narrowed by a scalar', 'A', 0xd0 + i, m, { y: 1, s: 1 }, (a, b) => f(a, b, 6), 6); each('by a number', 'A', 0xd4 + i, m, { y: 1, more: 19 << 1 }, (a, b) => f(a, b, 19)); each('by lanes', 'A', 0xd8 + i, m, { y: 1, more: 3 << 5 }, (a, b, j, n) => f(a, b, n));
+  }
+  each('sum with a carry a lane, held', 'A', 0xe1, 0, { y: 1, s: 1 }, (a, b, i) => sat(S16(a) + S16(b) + (0x5555 >>> i & 1)), 0x5555);
+  each('high halves in turn', 'CD', 0xa9, 0, y, (a, b, i) => (i & 1 ? Y : X)[16 + (i >> 1)]); each('even lanes', 'CD', 0xaa, 0, y, (a, b, i) => (i < 16 ? X : Y)[2 * i % 32]); each('odd lanes', 'CD', 0xab, 0, y, (a, b, i) => (i < 16 ? X : Y)[2 * i % 32 + 1]);
+  each('a scalar into lane 9', 'C', 0x94, 0, { s: 1, more: 9 << 8 }, (a, b, i) => (i === 9 ? 1234 : a), 1234); each('D, lane 9', 'D', 0xb0, 0, { s: 1, more: 9 }, (a, b, i) => (i === 9 ? 1234 : a), 1234);
+  each('into the lane of a scalar', 'C', 0x90, 0, { s: 1, more: 5 << 13 }, (a, b, i) => (i === 11 ? 1234 : a), 1234, 11); each('D, the same', 'D', 0xac, 0, { s: 1, more: 5 << 5 }, (a, b, i) => (i === 11 ? 1234 : a), 1234, 11);
+  each('lanes by a vector of numbers', 'D', 0x90, 0, { more: 3 << 13 }, (a, b, i, c) => X[c]); each('a mask to 0 and -1', 'D', 0x86, 0, { s: 0, more: (4 << 9) - (1 << 17) }, (a, b, i) => -(0x80000005 >>> i & 1), 0x80000005); each('to 0 and 1', 'D', 0x87, 0, { more: (4 << 9) - (1 << 17) }, (a, b, i) => 0x80000005 >>> i & 1, 0x80000005);
+  for (const by of [0, 5, 32]) each(`two vectors from lane ${by}`, 'D', 0xb4, 0, { y: 1, s: 1 }, (a, b, i) => [...X, ...Y][i + by % 32], by);
+  for (const [q, f] of [[2, (i) => -(5 >>> i & 1)], [3, (i) => 5 >>> i & 1]]) for (const slot of 'EF') { const c = go(slot, 0xc0, q, 4 << 18, 5); ok(c.v[7].every((g, i) => g === (f(i) & 0xffff)), `${slot} c0.${q} a mask in lanes: ${c.v[7].slice(0, 4)}`); }
+  // scalars
+  const one = (name, slot, code, m, bits, s0, t0, want) => { const c = go(slot, code, m, bits >>> 0, s0, t0); ok(c.s[7] === (want | 0), `${slot} ${code.toString(16)}.${m} ${name} of ${s0}, ${t0}: ${c.s[7]}, want ${want | 0}`); };
+  const B2 = 4 << 20 | 5 << 16, B1 = 4 << 20, I = (n) => n & 0xffff, U = (a) => a >>> 0;
+  for (const [a, b] of [[-7, 3], [100, 9], [-1, 31]]) {
+    for (const [name, code, m, want] of [['max', 0x28, 0, Math.max(a, b)], ['min', 0x28, 1, Math.min(a, b)], ['asr', 0x2c, 0, a >> b], ['lsr', 0x2c, 1, a >>> b], ['shl', 0x2d, 0, a << b], ['eq', 0x30, 0, +(a === b)], ['ne', 0x30, 1, +(a !== b)]]) one(name, 'B', code, m, B2, a, b, want);
+    for (const [name, code, m, want] of [['size', 4, 0, Math.abs(a)], ['not', 4, 1, ~a]]) one(name, 'B', code, m, B1, a, b, want);
+    for (const [name, code, m, want] of [['or', 0x26, 1, a | -8], ['xor', 0x27, 0, a ^ -8], ['max', 0x2a, 0, Math.max(a, -8)]]) one(`${name} with a number`, 'B', code, m, B1 | I(-8), a, b, want);
+    one('division without sign', 'C', 0x25, 0, 4 << 17 | 5 << 13, a, b, U(a) / b); one('its rest', 'C', 0x27, 0, 4 << 17 | 5 << 13, a, b, U(a) % b);
+    for (const slot of 'EF') {
+      for (const [name, code, q, want] of [['asr', 0xa0, 2, a >> b], ['lsr', 0xa0, 3, a >>> b], ['shl', 0xa1, 0, a << b], ['below without sign', 0xa9, 0, +(U(a) < b)], ['not above', 0xa9, 2, +(U(a) <= b)]]) one(name, slot, code, q, 4 << 18 | 5 << 13, a, b, want);
+      for (const [name, code, q, want] of [['or with a number', 0xa5, 2, a | 24], ['below a number', 0xad, 0, +(U(a) < 100)], ['not above one', 0xad, 2, +(U(a) <= 100)]]) one(name, slot, code, q, 4 << 18 | (code === 0xa5 ? 24 : 100), a, b, want);
+      for (const [name, q, want] of [['size', 1, Math.abs(a)], ['not', 2, ~a], ['negative', 3, -a]]) one(name, slot, 0x80, q, 4 << 18, a, b, want);
+    }
+  }
+  for (const slot of 'EF') { one('sum modulo a number', slot, 0xb2, 0, 4 << 18 | 5 << 13 | 12, 10, 7, 5); one('the next modulo one', slot, 0xb6, 0, 4 << 18 | 12, 11, 0, 0); one('sum modulo a scalar', slot, 0xb0, 0, 4 << 18 | 5 << 13 | 5 << 8, 10, 7, 3); }
+  for (const [slot, code, wide] of [['C', 0x2c, S16], ['C', 0x2d, (x) => x], ['D', 0x0c, S16], ['D', 0x0d, (x) => x]]) one(`lane 4`, slot, code, 0, v(slot, 1) + (slot === 'C' ? 4 << 8 : 4), 0, 0, wide(X[4]));
+  for (const [slot, code, wide] of [['C', 0x28, S16], ['C', 0x29, (x) => x], ['D', 0x08, S16], ['D', 0x09, (x) => x]]) one('the lane of a scalar, modulo 32', slot, code, 0, v(slot, 1) + s3[slot], 36, 0, wide(X[4]));
+  one('the greatest lane', 'D', 0x18, 0, v('D', 1), 0, 0, Math.max(...Array.from(X, S16))); one('the least', 'D', 0x1a, 0, v('D', 1), 0, 0, Math.min(...Array.from(X, S16))); one('the sum of lanes', 'D', 0x10, 0, v('D', 3), 0, 0, Z.reduce((a, b) => a + b, 0));
+  { const put = go('C', 0x90, 0, v('C', 1) + (5 << 17) + (4 << 13), 36, 9).v[7], perm = go('D', 0x90, 0, v('D', 1, 2)).v[7];
+    ok(put.every((x, i) => x === (i === 4 ? 9 : X[i])), `a scalar into lane 36, which is lane 4: ${put}`);
+    ok(perm.every((x, i) => x === (Y[i] < LANES ? X[Y[i]] : 0)), `lanes in another order, 0 for a number beyond 31: ${perm}`); }
+  // one line into two registers; slot E's bytes are its own; an odd shift and a quotient by 0 are the run's `odd`
+  const two = ran([[k('F', 5, 3), vec7('E', 32)], [], [k('E', 33, 3)], [], [['E', 0x08, 0, 0, 1 << 25]], [], [['E', 0x1e, 0, 0, 1 << 25 | 91 << 18 | 90 << 11 | 1]]]);
+  ok(two.v[90][31] === 7 && two.v[91][0] === 7 && two.s[33] === 4, `one line into v90 and v91: ${two.v[90][31]}, ${two.v[91][0]}, the base ${two.s[33]}`);
+  const own = ran([[k('E', 33, 64), k('F', 1, 64)], [k('F', 2, 9)], [k('E', 34, 5)], [], [['F', 0, 0, 0, 1 << 25 | 2 << 18], ['E', 0, 0, 0, 1 << 25 | 2 << 18]], [], [['F', 0x10, 0, 0, 1 << 25 | 3 << 18], ['E', 0x10, 0, 0, 1 << 25 | 40 << 18]]]);
+  ok(own.s[3] === 9 && own.s[40] === 5, `the scalars' memories of F and E: ${own.s[3]}, ${own.s[40]}`);
+  for (const odd of [0, 77]) { const c = new NdspCore(assemble([vec7('E', 113), k('A', 114, 40)], [], [], [['A', 0xc0, 0, 7, (1 << 28 | 2 << 20) >>> 0]], [], [], [HALT]), new Memory(), undefined, { odd }); c.run(100); ok(c.v[7][0] === odd, `a shift by 40: ${c.v[7][0]}, want ${odd}`); }
+}
+const vec7 = (slot, r) => [slot, 0xc8, 0, r, 7];
+// the accumulating multiply's sums: in their registers after three bundles, for a vmac of the two bundles before by their
+// place and not by their number; the fills and the packings, there and back
+function chains(ok) {
+  const mac = (lo, hi, up, al, ah, au, a, b) => { const v = (lo - 64) * 2 ** 30 + (hi - 64) * 2 ** 24 + (up - 64) * 2 ** 18 + (al - 80) * 2 ** 15 + (ah - 80) * 2 ** 12 + (au - 80) * 2 ** 9 + (a - 80) * 32 + (b - 80) * 2; return ['C', 0xeb, 0, Math.floor(v / 2 ** 29), v % 2 ** 29]; };
+  const e = (r, v) => [['E', 0xc8, 0, r, v]], start = [e(80, 0), e(88, 3), e(89, 5), e(81, 100), e(85, 7), []], move = (d) => [['C', 0x80, 0, d, 5 << 25]];
+  // v85 the low sum 15; two bundles on a vmac has v85 as its middle result; the third takes the first's for its low one
+  const c = ran([...start, [mac(85, 83, 82, 80, 80, 80, 88, 89)], [mac(87, 85, 84, 81, 80, 80, 88, 89)], [], [mac(96, 97, 98, 85, 80, 80, 88, 89)]]);
+  ok(c.v[96][0] === 30, `by the place, not the number: ${c.v[96][0]}`);
+  const late = ran([...start, [mac(85, 83, 82, 80, 80, 80, 88, 89)], move(1), move(2), move(3)]);
+  ok(late.v[1][0] === 7 && late.v[2][0] === 7 && late.v[3][0] === 15, `its own slot has the sum after three bundles: ${[1, 2, 3].map((r) => late.v[r][0])}`);
+  const over = ran([...start, [mac(85, 83, 82, 80, 80, 80, 88, 89)], move(83), [], [], []]), beside = ran([...start, [mac(85, 83, 82, 80, 80, 80, 88, 89)], [], move(83), [], []]);
+  ok(over.v[83][0] === 7 && over.v[85][0] === 15 && beside.v[83][0] === 7, `a register that slot C writes the bundle after keeps what it wrote: ${over.v[83][0]}, the low sum ${over.v[85][0]}`);
+  const memory = new Memory(), rnd = sequence(9), regs = (n, list) => list.map(([r, v]) => [sr(16 * n + r, v)]);
+  const out = memory.add(0x3000, new Uint8Array(128));
+  ran([[['E', 0xc8, 0, 32, 9], k('A', 33, 3)], [], [], [['E', 0x08, 0, 0, 1 << 25]], ...regs(1, [[2, 0x63], [3, 0], [4, 3], [6, 0], [7, 64], [8, 64], [9, 40], [10, 2], [5, 0x3000], [0, 1]])], memory);
+  ok(new Uint16Array(out.buffer, 0, 20).every((x) => x === 9) && out[40] === 0 && out[64] === 9 && out[104] === 0, 'a line of E filled over two rows of 40 bytes');
+  for (const [mode, { bits, per }] of Object.entries(PACKING)) {
+    const v = Uint16Array.from({ length: 4 * per }, () => rnd(2 ** bits)), b = new Uint8Array(64), back = new Uint16Array(4 * per);
+    pack(Number(mode), v, b); unpack(Number(mode), b, back);
+    // (the first pixel lowest, by a number of 128 bits)
+    const first = b.subarray(0, 16).reduceRight((n, x) => n << 8n | BigInt(x), 0n), want = Array.from(v.subarray(0, per)).reduceRight((n, x) => n << BigInt(bits) | BigInt(x), 0n);
+    ok(back.every((x, i) => x === v[i]) && first === want, `the packing ${mode}, ${per} of ${bits} bits`);
+  }
+}
+
 // the items of this body, which of them are to be known, and the jobs the DSP has here
-const JOBS = MODEL === 'E143' ? [2, 9] : [2, 9, 18, 19], ITEMS = MODEL === 'E143' ? 18 : 21, KNOWN = { 2: 1572, 9: MODEL === 'E143' ? 205 : 206, 18: 559, 19: 674 };
+const E143 = MODEL === 'E143', JOBS = E143 ? [2, 9] : [2, 9, 18, 19], ITEMS = E143 ? 18 : 21;
+const KNOWN = { 2: 1572, 3: 998, 4: 627, 5: 1151, 6: 489, 7: 956, 8: E143 ? 3378 : 3683, 9: E143 ? 205 : 206, 10: 702, 11: E143 ? 4804 : 5571, 12: E143 ? 395 : 400, 13: E143 ? 2130 : 2248, 14: E143 ? 393 : 480, 15: 154, 16: 288, ...(E143 ? {} : { 18: 559, 19: 674, 20: 1724 }) };
 const none = () => { if (['E143', 'E146', 'E147'].includes(MODEL)) return false; notRun('the DSP\'s programs', `${MODEL} has no such engine in the lab`); return true; };
 export function ndspPrograms() {
   const t = tester(), { ok } = t;
   if (none()) return t;
   ok(itemCount() === ITEMS, `${itemCount()} programs, want ${ITEMS}`);
-  for (const n of JOBS) {
+  for (const n of Object.keys(KNOWN).map(Number)) {
     const p = program(n), size = codeLength(p), bad = [];
     for (let at = 0; at < size; at += BUNDLE) { const e = refused(() => decodeBundle(p, at)); if (e) bad.push(e); }
     ok(!bad.length && size / BUNDLE === KNOWN[n], `item ${n}: ${size / BUNDLE} bundles, ${bad.length} not known: ${bad.slice(0, 3)}`);
+  }
+  // the operations left without a meaning, all in these three (4.6.43)
+  for (const [n, want] of [[0, 'B 87.1, B c9.1, C 82.0, C cc.0, C cd.0, D 1c.0, D 1e.0, E 81.1, E 81.2, F 81.2, F 81.3'], [1, 'B 36.0, C c8.0, C cc.0, C cd.0, D 19.0, D 1b.0, D 1d.0, D 1f.0, D a0.0, E 81.1, F 81.1'], [17, 'B 32.0, B 33.0, B 36.0, B 37.0']]) {
+    const p = program(n), codes = new Set();
+    for (let at = 0, size = codeLength(p); at < size; at += BUNDLE) { const e = refused(() => decodeBundle(p, at)); if (e) codes.add(/: ([A-F] \w\w\.\d) .*no operation known/.exec(e)?.[1] ?? e); }
+    ok([...codes].sort().join(', ') === want, `item ${n}, what is not known: ${[...codes].sort().join(', ')}`);
   }
   const p = program(9).slice(); p[5] = 0xff;           // slot A's operation in the first bundle
   ok(/program at 0x00000: A ff\./.test(refused(() => decodeBundle(p, 0))), 'a changed bundle is refused');
@@ -159,7 +270,7 @@ export function ndspJobs() {
     const h = 8, J = { frames: Array.from({ length: n }, () => noise(w * h, 0, 4096)), w, h, blacks: Array.from({ length: n }, (_, f) => [250 + f, 256, 260, 249 - f]), clip: [3839, 3000, 3500, 3839], black: [256, 200, 300, 256] };
     const { got } = job9(program(9), J), wrong = differ(got, want9(J));
     ok(wrong === 0, `job 9 of ${n} frames of ${w}: ${wrong} of ${got.length} pixels differ`);
-    ok(differ(got, want9(J, { half: true })) > 100 && differ(got, want9(J, { late: true })) > 100, `job 9's controls: a half added, no clip: ${differ(got, want9(J, { half: true }))}, ${differ(got, want9(J, { late: true }))}`);
+    ok(differ(got, want9(J, { half: false })) > 100 && differ(got, want9(J, { late: true })) > 100, `job 9's controls: the half cut off, no clip: ${differ(got, want9(J, { half: false }))}, ${differ(got, want9(J, { late: true }))}`);
     if (n === 2) {                                      // the clip's minimum (P9: C a2) made a maximum (a0)
       const p = program(9).slice(), at = Array.from({ length: codeLength(p) / BUNDLE }, (_, i) => i * BUNDLE).filter((a) => decodeBundle(p, a).some((o) => o.slot === 'C' && o.name === 'vmin'));
       for (const a of at) { p[a + 16] = p[a + 16] & 15 | 0x00; p[a + 17] = 0xa0 >> 4 | p[a + 17] & 0xf0; }
@@ -191,6 +302,9 @@ export function ndspJobs() {
   const first = (J) => ({ ...J, frames: J.frames.slice(0, 2), second: J.second.slice(0, 2) });
   same(first(M), 'the first merge');
   const later = same(M, 'a later merge');
+  // frames under their black levels: the sum is held at 0 (P2:0x3260 is a median with 0, no minimum)
+  const dark = first({ ...M, frames: [0, 1].map(() => noise(w * h, 0, 300)), second: [0, 1].map(() => noise(w2 * h2, 0, 4000)) }), below = want2(dark).out.reduce((n, v) => n + (v === 0), 0);
+  same(dark, 'a first merge of dark frames'); ok(below > 1000, `with sums below 0: ${below}`);
   for (const [name, change] of [['3 of the 25', { least: 3 }], ['5 of the 25', { least: 5 }], ['rows mirrored at the edges', { mirror: true }]]) ok(differ(later.got, want2(M, change).out) > 0, `job 2's control: ${name}`);
   ok(differ(later.got, want2({ ...M, no_test: 1 }).out) > 1000, 'job 2\'s control: without the test of the neighbours');
   same({ ...M, no_test: 1 }, 'without the test of the neighbours');
@@ -280,9 +394,9 @@ export async function ndspModel() {
       const { compStart } = await import('./test_livecomp.mjs'), x = await compStart(2, { dsp: 'model' }), lit = (r) => r.filter((v) => v > 60).length;
       x.tap(); x.idle(3000); x.tap(); x.idle(1500); x.tap(); x.idle(5000);
       const f = x.file(), at = (rows) => Array.from({ length: f.w >> 4 }, (_, k) => rows[2 * (16 * k + 8)]), last = at(x.put.at(-1)[2][x.put.at(-1)[1] >> 1]);
-      // (each merge is the stand-in's bit for bit but for the first one's 152 pixels past the picture on each line, which the
-      // lab's frames leave 0, under the black level: the program's 12 bits of a sum below 0 are not 0)
-      ok(x.files().length === 1 && runs(x).length >= 2 && runs(x).every((r, k) => r.job === 2 && r.pixels === 5360 * 3912 && r.off === (k ? 0 : 152 * 3912)) && runs(x)[1].bundles > 5 * runs(x)[0].bundles, `LIVE COMP: one file, its merges by job 2's program: ${said(x)}`);
+      // (each merge is the stand-in's bit for bit, also the first one's 152 pixels past the picture on each line, which the
+      // lab's frames leave 0, under the black level: the program holds a sum below 0 at 0, P2:0x3260)
+      ok(x.files().length === 1 && runs(x).length >= 2 && runs(x).every((r) => r.job === 2 && r.pixels === 5360 * 3912 && r.off === 0) && runs(x)[1].bundles > 5 * runs(x)[0].bundles, `LIVE COMP: one file, its merges by job 2's program: ${said(x)}`);
       ok(lit(f.middle) > lit(last) && lit(f.middle) < f.middle.length && lit(f.dark) === 0, `the moving window's trail is in it: ${lit(f.middle)} of ${f.middle.length} columns lit, ${lit(last)} in the last frame, ${lit(f.dark)} above it`);
       ok(names(x, [...OWN, 'A-LIVECOMP-2', 'S-LIVECOMP'], ['A-NDSUM-1']), `the stand-ins: ${used(x).filter((n) => /DSP|LIVE/.test(n))}`);
       close(x);

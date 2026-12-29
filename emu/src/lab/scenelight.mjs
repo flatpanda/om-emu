@@ -31,8 +31,7 @@
 //                   work. The application asks REC for no file of such a shot (X), so it gets no picture on the card. A
 //                   scene without a light of its own is measured as one under FLASH_K (I: daylight)
 // The gains the firmware leaves in the shot's record (rec.mjs H-RECWB) then colour the shot's picture: each view holds
-// light = {K, ambient, flash, gains} (scene.mjs). Live view and movies are drawn as if balanced: WB_MOV's thumbnail
-// comes from MVR, which has no picture of the scene
+// light = {K, ambient, flash, gains} (scene.mjs). The live view and movies have WB_MOV's gains (livewb.mjs)
 import { A, MODEL, isUnmapped } from '../fw/model.mjs';
 import { runtime, FirmwareError, disasm } from './hle.mjs';
 import { queueIds } from '../fw/facts-play.mjs';
@@ -40,6 +39,8 @@ import { pack } from '../util/bytes.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 import { thumbScale, thumbPattern } from './rawframe.mjs';
 import { sensorLight, FLASH_K, MID_GREY } from './scene.mjs';
+import { LiveWB, liveWbRefusal } from './livewb.mjs';
+import { OLD_WB, OldLiveWB, oldWbRefusal } from './livewbold.mjs';
 
 export class SceneLightError extends FirmwareError {}
 
@@ -50,6 +51,7 @@ const u16 = (sim, a) => { const b = sim.read(a >>> 0, 2); return b[0] | b[1] << 
 
 // why this session's body has no light of a scene, or null
 export function lightRefusal(s) {
+  if (OLD_WB.includes(MODEL)) return oldWbRefusal(s);
   const rec = s.storage?.rec, where = 'docs/hle-gaps/4.3.md 4.3.117';
   if (!s.camapp?.take?.still || !rec) return `the lab follows a light's colour only where TAKE_MAIN's still states run (${s.camapp ? `not on ${MODEL}` : 'the camera application does not run'}; ${where})`;
   if (!rec.wb_geometry()) return `the white-balance step does not run (${rec.wb_skip ?? 'OM_EMU_REC_WB=off'}; ${where})`;
@@ -62,7 +64,7 @@ export function lightRefusal(s) {
 // whether the shot TAKE_MAIN is taking is a one-touch measurement: bit 0 of the word 0x503c43cf returns
 // (`mov (0x62a4cee0),d0; retf`), which 0x503b6e29 tests before it asks IMG_PRECON
 export function oneTouch(s) {
-  if (isUnmapped(A(FLAGS))) return false;
+  if (OLD_WB.includes(MODEL) || isUnmapped(A(FLAGS))) return false;                // (no still states of TAKE_MAIN's there)
   const { sim } = s.lab, b = sim.read(runtime(A(FLAGS)), 9);
   return b[0] === 0xFC && b[1] === 0xA4 && b[6] === 0xDE && (sim.u32((b[2] | b[3] << 8 | b[4] << 16 | b[5] << 24) >>> 0) & 1) !== 0;
 }
@@ -76,11 +78,14 @@ export class SceneLight {
     this.runs = [];                               // the evaluations it filled: {record, K, caller, tv, av, sv}
     if (!rec.started) rec.bring_up();             // (IMG_PRECON's init, which makes the preset table)
     this.scale = thumbScale(lab.sim);
+    this.task = null;
+    this.live = null;                             // the live view's own white balance (livewb.mjs), where CPU 2 runs WB_MOV
+    this.old = OLD_WB.includes(MODEL);            // (E137, E144, E148: the live view's alone, which a still takes over; livewbold.mjs)
+    if (this.old) return;
     const at = Object.fromEntries(rec.exposure.copy);
     this.set = { tv: at[6], gain: at[8], sv: at[8] + 2, av: at[10] };      // (the Sv beside its gain: E143 +38174 and +38172, D)
     this.grey = 4 * (lab.call(A(GREY), { d0: 0 }, null, null, LIMIT).d0 & 0xFFFF);
     if (!this.grey || this.grey > FULL) throw new SceneLightError(`A-SCENELIGHT-2: the evaluation's grey level ${h8(A(GREY))} is ${this.grey} of 14 bits`);
-    this.task = null;
     lab.observe(A(EVAL), (l, r) => this.fill(r), 'S-SCENEWB');
   }
   // H-IMGPRECON
@@ -99,15 +104,19 @@ export class SceneLight {
     this.task = lab.nk.tcb(ids[0]);
     take.native.add(this.queue);
   }
+  // IMG_PRECON's gains R, B, Gr, Gb for a preset's number (kind 0), a colour temperature (1) or a one-touch slot (2)
+  gains_of(kind, value) {
+    const { lab } = this, { sim } = lab, out = lab.alloc(new Uint8Array(12), 4), rq = lab.alloc(new Uint8Array(44), 4);
+    sim.write(rq, pack('<HHH', kind, 0, value));
+    sim.write(rq + 24, pack('<IIIII', out, out + 2, out + 4, out + 6, out + 8));
+    lab.call(A(KELVIN), { a0: rq }, null, null, LIMIT);
+    return [0, 2, 4, 6].map((o) => u16(sim, out + o));
+  }
   // A-SCENELIGHT-1: [R, B] of a white under light of K, G 1
   signal(K) {
     let v = this.signals.get(K);
     if (!v) {
-      const { lab } = this, { sim } = lab, out = lab.alloc(new Uint8Array(12), 4), rq = lab.alloc(new Uint8Array(44), 4);
-      sim.write(rq, pack('<HHH', 1, 0, K));
-      sim.write(rq + 24, pack('<IIIII', out, out + 2, out + 4, out + 6, out + 8));
-      lab.call(A(KELVIN), { a0: rq }, null, null, LIMIT);
-      const [r, b, g, h] = [0, 2, 4, 6].map((o) => u16(sim, out + o));
+      const [r, b, g, h] = this.gains_of(1, K);
       if (!r || !b || g !== UNITY || h !== UNITY) throw new SceneLightError(`A-SCENELIGHT-1: IMG_PRECON's gains for ${K} K are ${r} ${b} ${g} ${h}`);
       this.signals.set(K, v = [UNITY / r, UNITY / b]);
     }
@@ -115,6 +124,11 @@ export class SceneLight {
   }
   // both signals of a scene's light, made where the firmware can be called (a one-touch measurement asks in a hook)
   ready(K) { this.signal(K); this.signal(FLASH_K); }
+  // the light of the live view's scene set (or changed): its white balance from here
+  live_ready() {
+    if (this.live === null && this.s.opts.mutant !== 'no-livewb' && (this.old || liveWbRefusal(this.s) === null)) this.live = new (this.old ? OldLiveWB : LiveWB)(this);
+    this.live?.lit();
+  }
   // the shot's captures: the view's own, or a merge's (their picture is one: the first's thumbnail stands for it)
   parts(view) { return view.merge ?? view.stack ?? [view]; }
   // a capture's view known as the shot whose record is given, before its white balance; false where it has no light. null:

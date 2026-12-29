@@ -42,6 +42,8 @@ export function webArgsUnits() {
   for (const [k, off, on] of [['lv_frames', 'auto', 'on'], ['wifi', 'stand-in', 'native'], ['loader', 'stand-in', 'native']]) {
     ok(playerArgs({})[k] === off && playerArgs({ [k]: off })[k] === off && playerArgs({ [k]: on })[k] === on, `${k}: ${off} by default, ${on} asked for`);
   }
+  // what subject detection finds: no default here, the Worker chooses (test_subjweb.mjs)
+  ok(!('dml' in playerArgs({})) && ['auto', 'net', 'scene'].every((v) => playerArgs({ dml: v }).dml === v), 'dml: auto, net and scene, absent when the page does not say');
   for (const v of ['cable', 'host', 'charger']) {
     const a = playerArgs({ usb: v });
     ok(a.usb === v && playerArgs({}).usb === 'cable', `usb=${v}: got ${JSON.stringify(a.usb)}`);
@@ -92,7 +94,7 @@ export function webArgsUnits() {
     `non-default sessionText includes cpu2/camapp/play_native: ${customText}`);
 
   // and what more the session was started with (the start options of 2026-12-28)
-  const more = { usb: ['charger', 'a charger'], battery: ['60:5', 'the battery at 60 % at the start, 5 % less a minute'], lv_frames: ['on', '--lv-frames on'], wifi: ['native', '--wifi native'], loader: ['native', '--loader native'], c3d: ['model', '--c3d model'] };
+  const more = { usb: ['charger', 'a charger'], battery: ['60:5', 'the battery at 60 % at the start, 5 % less a minute'], lv_frames: ['on', '--lv-frames on'], wifi: ['native', '--wifi native'], loader: ['native', '--loader native'], dml: ['auto', '--dml auto'], c3d: ['model', '--c3d model'] };
   for (const [k, [v, words]] of Object.entries(more)) ok(formatSessionText({ ...base, [k]: v }, {}, 'HOW').includes(words) && !defText.includes(words), `sessionText with ${k} ${v}: ${formatSessionText({ ...base, [k]: v }, {}, 'HOW')}`);
 
   // 5. irq: any, the default and the only choice (tb, the TB-layout look model, removed 2026-12-14), refused

@@ -32,7 +32,7 @@ function checker() {
 
 export async function focusOldUnits() {
   const u = checker(), { ok } = u;
-  const { focusSeries } = await import('../src/fw/facts-focus.mjs');
+  const { focusSeries, focusOpenBlock } = await import('../src/fw/facts-focus.mjs');
   const { CamApp, CAMAPP_STAND_INS } = await import('../src/lab/camapp.mjs');
   // what a session shows of S-TAKEPIC: the custom self timer and this series among what it takes, not what it refuses
   const [, takes, refuses] = /^(.*?finding 210\))(.*?refused by name)/.exec(CAMAPP_STAND_INS['S-TAKEPIC'])?.[2].match(/^(.*); and ([^;]*refused by name)$/) ?? [];
@@ -56,6 +56,10 @@ export async function focusOldUnits() {
   img.set([0x00, ...[0xdd, ...le(GETTER - 0x101), 0, 4], 0x8b, 0x00, 0xfc, 0x82, ...le(STATE - 1)], 0x100);
   ok(J(focusSeries(img)) === J({ begin: 0x1a0, reset: 0x1c0, plan: 0x1dc, target: 0x100, end: 0x140, back: 0x180 }), `the functions: ${J(focusSeries(img))}`);
   ok(focusSeries(new Uint8Array(0x600)) === null, 'a build without them: null');
+  // the driver's request block in target: its byte 13 left open, cleared, or in no known form
+  const open = [0x80, 0x14, 0xf8, 0x51, 0x08, 0xf8, 0x43, 0x14, 0xf8, 0x71, 0x06, 0x00, 0x42, 0x68, 0xdd], whole = [...open.slice(0, 12), 0xf8, 0x51, 0x09, ...open.slice(12)];
+  const block = (b) => { const i = img.slice(); i.set(b, 0x118); try { return focusOpenBlock(i); } catch (e) { return e.message; } };
+  ok(block(open) === 0x118 + 14 && block(whole) === null && /neither of the two known forms/.test(block([])) && focusOpenBlock(new Uint8Array(0x600)) === null, `the block: ${J([block(open), block(whole), block([])])}`);
   const no = [code([[0x300, [0xfc, 0xac, ...le(FIRST + 2)]]]), code([[0x160, [0]]]), code([[0x1a0, [0x01]]])].map((i) => tried(() => focusSeries(i)));
   ok(no.every((e) => /^focusSeries: /.test(e)), `two returns, no store of the end test, a begin of another form: refused: ${J(no)}`);
   // the next frame: the end test's answer, where the lens stands and goes
@@ -103,7 +107,7 @@ export async function focusOldSession() {
   // the sharp plane of a series' files, of a scene with fine checks at 3 m, where it starts, and at 60 m: each file's
   // contrast at both
   const planes = async (x, press) => {
-    stackScene(SC, x.p.scene);
+    stackScene(SC, x.p.scene, true);
     const e = x.steps(['scene:ev=7', ...(x.near ?? []), 'wait:500']), r = press(), card = x.p.storage.card, v = openVolume((lba, c) => card.read(lba, c)), sd = [];
     for (const f of r.files) sd.push((await stackFile(v.data(v.find(f.path.split('\\').slice(1).join('/'))))).sd);
     return { e, r, at3: sd.map((f) => f.middle), at60: sd.map((f) => f.far) };

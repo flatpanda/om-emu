@@ -250,6 +250,7 @@ export function formatSessionText(d, s = {}, sessionHow = '') {
   if (d.lv_frames === 'on') extra.push('the live view frame by frame (--lv-frames on)');
   if (d.wifi === 'native') extra.push('the camera\'s own wireless code (--wifi native)');
   if (d.loader === 'native') extra.push('the program loaded from flash (--loader native)');
+  if (['auto', 'net'].includes(d.dml)) extra.push(`the subject network (--dml ${d.dml})`);
   if (d.c3d === 'model') extra.push('Color Creator\'s wheel by the camera\'s own code (--c3d model)');
   if (d.sleep === 'on') extra.push('the camera sleeps by itself (--sleep on)');
   if (d.cpu2 && d.cpu2 !== 'auto') extra.push(`cpu2 ${d.cpu2}`);
@@ -1027,6 +1028,7 @@ export function createPlayerUI(host) {
     const eb = $('errbox');
     if (s.error && s.phase === 'error') eb.innerHTML = `<div class="err">${esc([memoryText(s.error.message), s.error.message].filter(Boolean).join('\n\n'))}\n\n${esc(s.error.stderr_tail || '')}</div>`;
     else if (s.frame_error) eb.innerHTML = `<div class="note">frame not updated: ${esc(s.frame_error)}</div>`;
+    else if (s.update) eb.innerHTML = `<div class="note">firmware update: ${esc(s.update.text)}</div>`;
     else eb.innerHTML = '';
     if (s.dropped && Object.keys(s.dropped).length) $('s-last').title = 'dropped: ' + JSON.stringify(s.dropped);
     showScene(s.scene, s.lens_mount ?? picked);
@@ -1419,7 +1421,7 @@ export function createPlayerUI(host) {
     const src = sub && sub.source === 'mdet' ? "MDET's table" : 'S-SUBJECT';
     $('sc-subject').textContent = !sub ? 'subject frames: none in this session'
       : `subject frames (${src}): ${sub.frames}${sub.frames ? ` on the ${sub.device}, setting 1682${nm1682()} = ${sub.kind} (${SUBJECT_KINDS[sub.kind] || '?'})` : ' now'}`;
-    if (s.scene?.photo && !s.scene.layers.some((l) => l.subject || l.marks?.length)) $('sc-subject').textContent += ' · no subject is marked in your picture';
+    if (s.scene?.photo && !s.scene.layers.some((l) => l.subject || l.marks?.length)) $('sc-subject').textContent += ` · no subject is marked in your picture${host.findsSubjects?.() ? ': the camera looks for them itself' : ''}`;
   }
 
   // ---- the card, the HDMI port and the session's options (GET /api/session, /api/card, /api/card/file, /api/card/image) --

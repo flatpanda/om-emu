@@ -55,6 +55,8 @@ let watches = 0;                              // (not the bus's: a machine resto
 //   view_bank   {base, size, count}: MM's bank 0x0e of the rec view's images, backed alike (facts.mjs viewBank)
 //   play_spans  [[first, end), ...]: MM's banks 0x22 and 0x5a on the bodies before the OM-1, backed alike
 //               (facts-play.mjs playSpans); two may cross
+//   play_edits  [[first, end), ...]: MM's bank of an edit's picture and Red-eye Fix's pool on the same bodies, backed
+//               alike (facts-play.mjs playEdits). On E134, E139, E144 and E148 it lies over text_buffer and shares its pages
 //   work_pool   [first, end): MM's pool of REC's work buffers (4.3.89)
 //   hires_pool  [first, end): MM's pool for a High Res Shot on a tripod (4.3.93). It lies over edit_pool and work_pool,
 //               as MM lays its pools over one another for one mode at a time, and shares their pages
@@ -72,7 +74,7 @@ let watches = 0;                              // (not the bus's: a machine resto
 //               E144, E148; docs/hle-gaps/4.7.md 4.7.69). The CPU takes it by its own address: a region of its own (Bus)
 //   learning    [first, end): the learning data of MDET's kind, which CPU 3 loads from the NAND (src/lab/mdet.mjs;
 //               docs/hle-gaps/4.3.md 4.3.99); it meets no other range
-export function busRanges(dram, { play_banks = null, edit_pool = null, lv_bank = null, view_bank = null, play_spans = null, work_pool = null, hires_pool = null, still_pool = null, raw_bank = null, gnd_pool = null, noise_pool = null, text_buffer = null, learning = null, dma_only = null } = {}) {
+export function busRanges(dram, { play_banks = null, edit_pool = null, lv_bank = null, view_bank = null, play_spans = null, play_edits = null, work_pool = null, hires_pool = null, still_pool = null, raw_bank = null, gnd_pool = null, noise_pool = null, text_buffer = null, learning = null, dma_only = null } = {}) {
   const ranges = [[BUS_DRAM, BUS_DRAM + dram, 'bus DRAM'], [...LV[0], 'live-view banks'], [...LV[1], 'live-view banks']], top = BUS_DRAM + dram;
   const add = (first, end, name, holds, where) => {
     const lo = Math.floor(first / PAGE4K) * PAGE4K, hi = Math.ceil(end / PAGE4K) * PAGE4K;
@@ -88,6 +90,7 @@ export function busRanges(dram, { play_banks = null, edit_pool = null, lv_bank =
     if (!ranges.some(([lo, hi]) => bank.base >= lo && end <= hi)) add(bank.base, end, name, above, 'above the bus DRAM');
   }
   for (const [first, end] of play_spans ?? []) if (!ranges.some(([lo, hi]) => first >= lo && end <= hi)) add(first, end, 'playback bank', above, 'above the bus DRAM');
+  for (const [first, end] of play_edits ?? []) if (!ranges.some(([lo, hi]) => first >= lo && end <= hi)) add(first, end, 'edit bank', above, 'above the bus DRAM');
   if (work_pool) add(...work_pool, 'work pool', (lo, hi) => below(lo, hi) && (!edit_pool || lo >= edit_pool[1]), 'between the edit pool and the live-view banks');
   if (hires_pool) add(...hires_pool, 'High Res pool', below, 'below the live-view banks');
   if (noise_pool) add(...noise_pool, 'noise reduction pool', below, 'below the live-view banks');

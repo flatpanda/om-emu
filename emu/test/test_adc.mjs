@@ -33,7 +33,7 @@
 //               group's entries, a falling table or no table yet
 //   adcPowerE147 (E147; docs/hle-gaps/4.7.md 4.7.36, 4.7.45) a start with OM_POWER_LATER=on and S-SCPUDEV: the first
 //               later init's source check reads channels 4 and 2 (converter channels 1 and 0) through the converter, 5
-//               samples per read, each A-ADC-4's 0; the second's battery check sends 0x11 {0, 0, 0, 0}, S-SCPUDEV
+//               samples per read, S-PACKTEMP's 2048 and S-BATTERY's 4095; the second's battery check sends 0x11 {0, 0, 0, 0}, S-SCPUDEV
 //               answers it as E147's sub-CPU image does (4.7.45: the poll's 57 bytes, then the MN's 0x14 {0, 1, 0, 1,
 //               0}), both inits end with PWR_MAIN waiting and no errlog, and the start reaches the shooting screen
 //               with the frame and lab time of the start without the opt-in; channel 1 (its reader 0x5004333c on id
@@ -190,7 +190,7 @@ export async function adcSession() {
   ok(o.ad === null && o.count === 0 && o.adc.samples.every((x) => x === 0) && o.uiin === 0 && o.errlog === 1,
     `control (no-adinit): ${o.count} channels, ${o.adc.samples.reduce((a, b) => a + b)} samples, UI_IN's value ${h8(o.uiin)}, ${o.errlog} x 0x28001511`);
   ok(JSON.stringify(n.at) === JSON.stringify(o.at) && n.at.frame !== null, `the same start: ${JSON.stringify(n.at)} with, ${JSON.stringify(o.at)} without`);
-  const adc = ['H-ADINIT', 'A-ADC-1', 'A-ADC-2', 'A-ADC-3', 'A-ADC-4', 'A-ADC-5'];
+  const adc = ['H-ADINIT', 'A-ADC-1', 'A-ADC-2', 'A-ADC-3', 'S-PACKTEMP', 'A-PACKTEMP-1', 'A-ADC-5'];
   ok(adc.every((x) => n.used.includes(x)) && !o.used.some((x) => adc.includes(x)), `the stand-ins: ${n.used.filter((x) => /ADC|ADINIT/.test(x))} with, ${o.used.filter((x) => /ADC|ADINIT/.test(x))} without`);
   // PER_CCD_TEMP_MAIN's reference read asks E143 for channel 13 (0x5004fdd3), which its table does not hold: no
   // reference channel, no A-ADC-6 (4.7.36)
@@ -231,7 +231,7 @@ export async function adcSessionE147() {
   ok(o.ad === null && o.count === 0 && o.adc.samples.every((x) => x === 0) && o.uiin4.every((x) => x === 1) && o.errlog === 4,
     `control (no-adinit): ${o.count} channels, ${o.adc.samples.reduce((a, b) => a + b)} samples, images ${JSON.stringify(o.uiin4)}, ${o.errlog} x 0x28001511`);
   ok(JSON.stringify(n.at) === JSON.stringify(o.at) && n.at.frame !== null, `the same start: ${JSON.stringify(n.at)} with, ${JSON.stringify(o.at)} without`);
-  const adc = ['H-ADINIT', 'A-ADC-1', 'A-ADC-2', 'A-ADC-3', 'A-ADC-4', 'A-ADC-5'];
+  const adc = ['H-ADINIT', 'A-ADC-1', 'A-ADC-2', 'A-ADC-3', 'S-PACKTEMP', 'A-PACKTEMP-1', 'A-ADC-5'];
   ok(adc.every((x) => n.used.includes(x)) && !o.used.some((x) => adc.includes(x)), `the stand-ins: ${n.used.filter((x) => /ADC|ADINIT/.test(x))} with, ${o.used.filter((x) => /ADC|ADINIT/.test(x))} without`);
   ok(JSON.stringify(c.uiin4) === JSON.stringify([2, 1 << p, 1 << sm, 8]) && c.errlog === 0,
     `control: down held and the creative dial at 3: images ${JSON.stringify(c.uiin4)}, want ${JSON.stringify([2, 1 << p, 1 << sm, 8])}`);
@@ -289,8 +289,8 @@ export async function adcPowerE147() {
   ok(n.adc && n.error === null, `E147, OM_POWER_LATER=on: the start ${n.error ?? 'ran'}`);
   const s = n.adc?.samples ?? [];
   const reads = (k) => s[k] >= 2 * AD_READ_SAMPLES && s[k] % AD_READ_SAMPLES === 0;
-  ok(reads(E147_TEMP_CONV) && reads(E147_VBAT_CONV) && n.adc.data[E147_TEMP_CONV] === 0 && n.adc.data[E147_VBAT_CONV] === 0 && n.adc.errors === 0,
-    `the source check's reads of channels 4 and 2 through the converter, ${AD_READ_SAMPLES} samples each, A-ADC-4's 0: samples ${JSON.stringify(s)}, data ${JSON.stringify(n.adc?.data)}`);
+  ok(reads(E147_TEMP_CONV) && reads(E147_VBAT_CONV) && n.adc.data[E147_TEMP_CONV] === 2048 && n.adc.data[E147_VBAT_CONV] === 4095 && n.adc.errors === 0,
+    `the source check's reads of channels 4 and 2 through the converter, ${AD_READ_SAMPLES} samples each, S-PACKTEMP's 2048 and S-BATTERY's 4095: samples ${JSON.stringify(s)}, data ${JSON.stringify(n.adc?.data)}`);
   // the battery check past S-SCPUDEV (4.7.45): the second init's frames, the answer E147's image gives (X, its own
   // firmware: the same bytes), and the 0x14 the MN sends after it
   const frames = (r) => JSON.stringify((r.later ?? []).map((x) => x.frames.map((y) => `${y.cmd} ${y.data}${y.reply ? ` ${y.reply}` : ''}`)));

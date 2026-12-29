@@ -41,7 +41,7 @@ kernel prints "32-bit EL0 Support", X) are the far end of CPU 1's network tasks:
 | A53 program | What it is | ISC endpoint (D, `iscports.mjs` over the daemons) |
 |---|---|---|
 | `sccore` | the A53-side power/survival manager, counterpart to `SYS_CA53_PWR_MNG`; runs `/etc/init.d/wifi start`; also runs shell commands received on port 14 (`0x115b0`, D); a NEON benchmark only from the command line (`sccore ntest`) | recv port 26, send port 27 (the SYS_CA53_PWR_MNG / start-complete pair); also 14, 32 |
-| `hhhr` | Handheld High Res compute: solves/multiplies matrices (strings "(MulMat) input/output matrix size error"), links libm (`sqrt`,`atan`) and uses NEON; mmaps `/dev/mem` for the image buffers | recv port 30, send node 0 port 31 (IMGPRO_HHHR) |
+| `hhhr` | Handheld High Res alignment: up to three homographies of a frame from EMS1's blocks (hle-gaps/4.3.md 4.3.123; strings "(MulMat) input/output matrix size error"), links libm (`sqrt`,`atan`) and uses NEON; mmaps `/dev/mem` for the image buffers | recv port 30, send node 0 port 31 (IMGPRO_HHHR) |
 | `isc_socket` | BSD socket API bridge for the MN's network stack | recv port 3, send port 4 (16 sites) |
 | `isc_olnet` | Wi-Fi manager: loads `mn-sdmmc.ko` + `bcmdhd.ko`, drives `wpa_supplicant`/`hostapd`/`dhcpcd`/`dnsmasq`, `wl` | recv port 20, send 19/21 |
 | `isc_cgi` (fcgi) | OI.Share HTTP CGI relay under lighttpd (`.cgi`) | ports 11..16 |
@@ -318,7 +318,7 @@ tagged "+shmem".
 | Daemon | recv port (len) | send port (node, len) | Payload (D) / behaviour |
 |---|---|---|---|
 | `sccore` | 26 (8) | 27 (node 1, 4) | **The SYS_CA53_PWR_MNG pair (live X).** Port-26 request is 8 bytes, byte0 = kind: `1` → `system("/etc/init.d/wifi start &")`; `2` → `system("/etc/init.d/wifi stop")` (`0x10ed0`), whose stop branch only saves the BSA log to the card and stops no daemon (D), then the reply `{2,0,0,0}` on 27; `3` → `fork` a prioritised survival child that mallocs `word@+4` bytes and replies on 27, then loops `memset`+`sleep(30)` (`sccore` `0x10e00`, D). At init `sccore` sends port-27 `{0x01,0,0,0}` = **start-complete** (the reply CPU 1 waits for) after spawning its 3 threads (`sccore` `0x10fc4`, D). Confirmed live: start-complete arrives, and a kind-3 request returns a port-27 reply echoing the requested size (X, `run-isc.sh`). Also port 14, a shell command (`sccore` `0x115b0`, log name `sccore_rcv_shell`, D: a 24-byte handle is received and its buffer attached; the text at `+5` is run with `popen` when byte `+3` is `r`, else the text at `+4` with `system`; an empty answer goes out on port 14 to node 1, so the sender is CPU 1, I; the NEON benchmark `0x11360` is only the command line `sccore ntest` and uses no port) and port 32 (recv/echo "arm survival inquiry/reply" heartbeat). |
-| `hhhr` | 30 (48) | 31 (node 0, 112) | HHHR compute (live X). Port-30 request 48 bytes (matrix sizes + buffer handle); mmaps `/dev/mem`, `ISC_dcache_clean_range` over the result, replies 112 bytes on port 31 to CPU 0 (`hhhr.dis 0x133a0`, D). Confirmed live: a 48-byte request returns a 112-byte port-31 reply to node 0 (X). |
+| `hhhr` | 30 (48) | 31 (node 0, 112) | HHHR compute (live X). Port-30 request 48 bytes (the luma, EMS1's records, the grid; hle-gaps/4.3.md 4.3.123); mmaps `/dev/mem`, `ISC_dcache_clean_range` over the result, replies 112 bytes on port 31 to CPU 0 (`hhhr.dis 0x133a0`, D). Confirmed live: a 48-byte request returns a 112-byte port-31 reply to node 0 (X). |
 | `isc_socket` | 3 (64) | 4 (node 1, 64) | BSD-socket bridge. Fixed 64-byte request/response records; 16 send sites = the 16 socket ops (socket/bind/connect/send/recv/…); bulk data through the MN's own buffers, mapped by `/dev/mem` (`isc_socket.dis 0x10e54/0x11220`, D). A TCP server round trip runs live (X, §9.1). |
 | `isc_cgi` | 11 (16), 12, 13, 16 (32) | 11 (node 1, 16), 12, 13, 16 (node 1, 32) | OI.Share HTTP CGI relay, the client side: an HTTP request goes to the MN, the MN's reply comes back, through one `ISC_alloc_mem` buffer (`isc_cgi.dis 0x10ea8..0x11914`, D). A GET and a POST run live (X, §9.1). +shmem. |
 | `isc_file` / `sd_reader` | 6 (32) | 5, 8 (node 1, 32) | Media file GETs as the MN's FILEISCAM client: fileif calls in 32-byte records, the data through a `/dev/mem` window (§9.2, D; a GET runs live, X). |
@@ -621,23 +621,24 @@ result out, `+8` u32 0 for no answer, `+0xc` u32 1 to answer on port 29 (else 28
 the record as received with `+4` 0 when the command succeeded, else its negative code, to node 1 (`0x16404..0x16478`; X:
 the data bytes echoed). cmds 3, 4, 6, 7, 15, 16 and any outside 1..19 take the table's default (`0x163d0`, a log line)
 and answer 0 (X: 3 and 20). The others drive BSA: 1 starts (`oly_ble_mgt_open` `0x18228`, 50 tries of `BSA_MgtOpen` 100
-ms apart, failing: -102; then BLE enable `0x18c24`, failing -103, and `0x11f40`, failing -104), 2 stops (with `+4` 2 it
-also kills `bsa_server`, which the next 1 starts again, `0x15668`). X with no controller: `bsa_server` is gone by the
-first `ps` after the start (I: no controller on `/dev/ttyS1`), cmd 1 answered -102 after 5.2 s, on 29 or 28 as `+0xc`
-said; cmd 2 answered 0; with `+8` 0 nothing came. The MN's sender `0x518f5326` (returning -2 when `0x5003bf80` returns
-0, I: the A53's power state) sends with timeout 0; its stop caller `0x518f4359` sends cmd 2 with `+8` 1, `+0xc` 1 and
-waits on port 29, ok when the answer has `+0` 2 and `+4` 0. The MN reads port-28 records at `0x518f5bca` and port-29
-answers at `0x518f407f..0x518f43a4`.
+ms apart (E147's `0x18458`: 10 tries), failing: -102; then BLE enable `0x18c24`, failing -103, and `0x11f40`, failing
+-104), 2 stops (with `+4` 2 it also kills `bsa_server`, which the next 1 starts again, `0x15668`). X with no controller:
+`bsa_server` is gone by the first `ps` after the start (I: no controller on `/dev/ttyS1`), cmd 1 answered -102 after 5.2
+s, on 29 or 28 as `+0xc` said; cmd 2 answered 0; with `+8` 0 nothing came. The MN's sender `0x518f5326` (returning -2
+when `0x5003bf80` returns 0, I: the A53's power state) sends with timeout 0; its stop caller `0x518f4359` sends cmd 2
+with `+8` 1, `+0xc` 1 and waits on port 29, ok when the answer has `+0` 2 and `+4` 0. The MN reads port-28 records at
+`0x518f5bca` and port-29 answers at `0x518f407f..0x518f43a4`.
 
 **Open.** What needs a radio: wlan0 for the upnp and mdns children (miniupnpd and the dns-sd registration run only with
 an address), and a Bluetooth controller for every blebridge command past the start and for its 13 other port-28 senders
 (`0x12bc8..0x15294`, in the BSA callbacks: I from their function names, connections, writes, pairing), whose records are
-not decoded; S-A53ISC sends none of them. Not read: the other blebridge cmds' data layouts (`0x16080..0x1637c`), which
-MN code sends which upnp, mdns and blebridge request and when (remocon's: hle-gaps/4.10.md 4.10.20, where port 2's
-answer is the flow control), the strings' meaning (parameters `0xfd`, `0x62f1`), and remocon's cache-maintenance
-failures (results 1 and 2; not run). E147's MN sends command 12, the start of the advertising, 1 s after a start's -102
-(X in the lab; the record `+4` 1, `+8` 1, `+0xc` 0, then the name and the pass key as digits); its answer without a
-controller is not measured.
+partly decoded in hle-gaps/4.10.md 4.10.21 (S-BLEPEER, `emu/src/lab/blepeer.mjs`, sends them); S-A53ISC sends none of
+them. Not read: the other blebridge cmds' data layouts (`0x16080..0x1637c`), which MN code sends which upnp, mdns and
+blebridge request and when (remocon's: hle-gaps/4.10.md 4.10.20, where port 2's answer is the flow control), the
+strings' meaning (parameters `0xfd`, `0x62f1`), and remocon's cache-maintenance failures (results 1 and 2; not run).
+E147's MN sends command 12, the start of the advertising, 1 s after a start's -102 (X in the lab; the record `+4` 1,
+`+8` 1, `+0xc` 0, then the name and the pass key as digits); its answer without a controller is -102 after 1.5 s (D,
+4.10.21).
 
 ## 10. Open questions
 

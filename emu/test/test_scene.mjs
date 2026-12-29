@@ -7,7 +7,7 @@
 //                      number and another for another time when a layer moves, the scene key (sceneKey) by value and
 //                      recomputed after touchScene; the noise seed: a still scene's by its key alone, a capture's by its
 //                      number, neither by the frames rendered before (which a --replay has fewer of); the merged pictures of an HDR
-//                      merge and of a focus stack (mergeFrame, stackFrame)
+//                      merge (mergeFrame)
 //   renderUnits (pure) renderFrame's bytes: the digests of eight frames (test_scenenoise.mjs has the noise), and the
 //                      bytes of its plain form (scene_ref.mjs) over every preset at many sizes, scales,
 //                      times, lenses and exposures, one of them full size; frames rendered one after another into one
@@ -23,7 +23,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import * as SC from '../src/lab/scene.mjs';
-import { stackWindow } from '../src/lab/focusstack.mjs';
 import { keepPhoto } from '../src/lab/scenephoto.mjs';
 import { PlaySession } from '../src/lab/play.mjs';
 import { renderFrame as plainFrame } from './scene_ref.mjs';
@@ -110,31 +109,6 @@ export function sceneUnits() {
   const window = { at: [0.5, 0.5], part: 0.5 }, part = (ev) => ({ ...at(ev), window });
   ok(sha(SC.mergeFrame([part(-1), part(-1)], 162, 108, 3, 1)) === sha(SC.renderFrame(at(-1).scene, 162, 108, 1, 3, 1, window))
     && sha(SC.mergeFrame([part(-1), part(-1)], 162, 108, 3, 1)) !== sha(SC.mergeFrame([at(-1), at(-1)], 162, 108, 3, 1)), 'mergeFrame: captures of a part of the frame (the Digital Tele-converter): that part');
-  // a focus stack's picture (S-FOCUSMERGE): captures of one scene at two focus distances, checks near on the left and far on
-  // the right: each half as sharp as the capture focused there has it, in any order; captures of one focus are the single
-  // frame of the middle 4480 / 5184; the first capture alone (the control) is not sharp in both
-  const NEAR = 1, FAR = 50, wide = 17.4 / 25, side = 4 * wide / 320;
-  for (const [name, z, half] of [['far', FAR, false], ['near', NEAR, true]]) SC.PATTERNS[`unit-${name}`] = (X, Y, o) => {
-    if (half && X >= 0) { o.fill(0); return; }
-    o.fill((Math.floor(X / (side * z)) + Math.floor(Y / (side * z))) & 1 ? 0.5 : 0.1, 0, 3); o[3] = 1;
-  };
-  const focused = (m) => {
-    const c = SC.applySceneChange(base, { aperture: 2, focus_m: m });
-    c.layers = [['far', FAR], ['near', NEAR]].map(([name, z]) => ({ name, depth_m: z, speed: 0, pattern: `unit-${name}` }));
-    return { scene: c, t: 1 };
-  };
-  const halves = (f) => [[10, 140], [180, 310]].map(([from, to]) => {
-    const v = f[2].flatMap((r) => Array.from({ length: to - from }, (_, k) => r[2 * (from + k)])), mean = v.reduce((q, y) => q + y, 0) / v.length;
-    return Math.sqrt(v.reduce((q, y) => q + (y - mean) ** 2, 0) / v.length);
-  });
-  const middle = stackWindow(), one = [NEAR, FAR].map((m) => halves(SC.renderFrame(focused(m).scene, 320, 240, 1, 3, 1, middle)));
-  const both = [NEAR, FAR].map(focused), stacked = halves(SC.stackFrame(both, 320, 240, 3, 1)), turned = halves(SC.stackFrame(both.toReversed(), 320, 240, 3, 1)), alone = halves(SC.stackFrame(both, 320, 240, 3, 1, true));
-  const asSharp = (v) => v[0] > 0.9 * one[0][0] && v[1] > 0.9 * one[1][1];
-  ok(one[0][1] < 0.5 * one[1][1] && one[1][0] < 0.5 * one[0][0] && asSharp(stacked) && asSharp(turned) && !asSharp(alone), `stackFrame: the halves' contrast ${stacked.map((v) => v.toFixed(1))} and ${turned.map((v) => v.toFixed(1))}, of captures with ${one.map((v) => v.map((q) => q.toFixed(1)))}; the first alone ${alone.map((v) => v.toFixed(1))}`);
-  ok(sha(SC.stackFrame([focused(NEAR), focused(NEAR)], 320, 240, 3, 1)) === sha(SC.renderFrame(focused(NEAR).scene, 320, 240, 1, 3, 1, middle)), 'stackFrame: captures of one focus: the middle of the frame itself');
-  const tele = stackWindow({ at: [0.4, 0.5], part: 0.5 });
-  ok(middle.part === 4480 / 5184 && tele.at.join() === '0.4,0.5' && tele.part === 0.5 * 4480 / 5184, `stackWindow: the middle of the part a capture was taken with: ${JSON.stringify([middle, tele])}`);
-  for (const k of ['far', 'near']) delete SC.PATTERNS[`unit-${k}`];
   // the scene's key: by value, recomputed after touchScene, the version kept off the object
   const ks = SC.applySceneChange(base, {}), k0 = SC.sceneKey(ks);
   ok(k0 === JSON.stringify([ks.preset, ks.layers, ks.ev, ks.lens, ks.exposure]) && SC.sceneKey(ks, 'subject') === JSON.stringify([ks.preset, ks.layers, ks.lens]), 'sceneKey is the JSON of the fields a frame depends on');

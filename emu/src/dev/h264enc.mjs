@@ -1,12 +1,14 @@
 // What the lab writes of H.264 (ITU-T H.264; clauses in brackets), by the format's public definition: the bit writer
 // its movie file uses too (src/lab/movfile.mjs), and the units of the movie encoder's stand-in (src/dev/venc.mjs
 // S-VENC). src/dev/h264.mjs reads both back. Pure: no import.
-// The stand-in's stream shows one grey (Y, Cb and Cr 128) at every picture, in the order and with the types the
+// The stand-in's stream shows one grey (Y, Cb and Cr 128) at every picture, or at an intra picture the job's own
+// planes where the lab made them (src/lab/h264enc.mjs codes that one), in the order and with the types the
 // firmware asks for: Main profile (B pictures), CAVLC, frames, one slice a picture, the loop filter off,
 // - an intra picture (IDR) of I_16x16 macroblocks with the DC prediction and no residual [7.3.5, 8.3.3.3]: without a
 //   neighbour that is 128, and beside grey ones it is grey again, so a macroblock is one byte
 // - every macroblock of a P or a B picture skipped: with nothing coded beside it a skipped one does not move [8.4.1.1,
-//   8.4.1.2.2] and shows what it refers to, which is the same grey
+//   8.4.1.2.2] and shows what it refers to: the last intra picture (a B picture ahead of one the mean of it and the one
+//   before)
 export class Bits {
   constructor() { this.out = []; this.acc = 0; this.n = 0; }
   u(v, n) {
@@ -32,7 +34,8 @@ export const escaped = (b) => {
 export const LEVEL = 52, FRAME_NUM_BITS = 16;                     // level 5.2 [A.3.1]: 4096 x 2160 at 60 a second
 const PROFILE_MAIN = 77, REFS = 2, REORDER = 1;
 // The picture order counts two a frame [8.2.1], in 16 bits
-const POC_BITS = 16, order = (n) => (2 * n) & 0xFFFF;
+export const POC_BITS = 16;
+const order = (n) => (2 * n) & 0xFFFF;
 const mbs = ([w, h]) => [Math.ceil(w / 16), Math.ceil(h / 16)];
 // The sequence parameter set [7.3.2.1.1] of the stand-in's stream
 export function mainSps([w, h]) {

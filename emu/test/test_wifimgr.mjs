@@ -15,6 +15,12 @@
 //                 name and the password the manager gave the A53's Wi-Fi daemon (S-A53AP); it stays over a heartbeat;
 //                 MENU ends the access point and the A53; a second visit does the same, and the lever's off from the page
 //   setupControl  control: with no wlan0 (OPEN's 19) the last page never comes, and the A53 stops
+//   eyeNative     the eye sensor while Start Pairing's page is up is not taken, by name, and the session goes on: with
+//                 the start's answer due, on E147 also between that and command 12; once the page has ended it is
+//   switchOff     MODE_BLE_ALWAYS_OPERATE at 1, Device Connection opened and left, which asks for a switch of the
+//                 Bluetooth's mode: without a peer it gets no permit, and the lever's off ends. Control: with the permit
+//                 (the mutant switch-permit) E147 repeats its command 12 without an end and the off stops at its limit,
+//                 by name; E143 and E146 fail once and switch off
 //   permitControl control: without A-WIFIPERMIT the A53 starts and no Bluetooth start reaches its daemon
 //   nativeRefused the option under control camapp 1, where S-TRAACK answers the transactions: refused at the start
 //   node emu/test/test_wifimgr.mjs   (OM_EMU_MODEL=E146 or E147 for those; exit 1 on a failure)
@@ -88,9 +94,9 @@ export async function wifimgrUnits() {
   return r;
 }
 
-async function open(name, { wifi = 'native', mutant = null, a53 = null } = {}) {
+async function open(name, { wifi = 'native', mutant = null, a53 = null, goOn = false } = {}) {
   const { openSession } = await import('../host/session.mjs');
-  const s = await openSession({ settle: 450, nvram: 'off', wifi, out: path.join(J, 'out/test-wifimgr', `${name}-${process.pid}`), say: () => {} });
+  const s = await openSession({ settle: 450, nvram: 'off', wifi, goOn, out: path.join(J, 'out/test-wifimgr', `${name}-${process.pid}`), say: () => {} });
   if (s.failed) throw new Error(`${name}: the session's start: ${s.failed.message}`);
   const play = s.player.session, w = play.camapp.wifi_native;
   if (mutant) play.lab.mutant = mutant;
@@ -105,8 +111,8 @@ async function open(name, { wifi = 'native', mutant = null, a53 = null } = {}) {
   return { s, run, w, play };
 }
 const START = [/^A53 start: the A53 runs/, /^A53 to: node 1 port 27, 4 bytes: 01 00 00 00$/, /^A53 from: port 26, 8 bytes: 01/, /^A53 from: port 28, 56 bytes: 01 00 00 00 00 00 00 00 01 /];
-// blebridge's -102, on E147 the advertising it starts 1 s after it and its failure too, then the stop
-const END = (model) => [/^A53 to: node 1 port 28, 56 bytes: 01 00 00 00 9a ff ff ff 01 /, ...(model === 'E147' ? [/^A53 from: port 28, 56 bytes: 0c 00 00 00 01 /, /^A53 to: node 1 port 28, 56 bytes: 0c 00 00 00 ff ff ff ff 01 /] : []),
+// blebridge's -102, on E147 the start it asks for 1 s after it (command 12) and that one's -102, then the stop
+const END = (model) => [/^A53 to: node 1 port 28, 56 bytes: 01 00 00 00 9a ff ff ff 01 /, ...(model === 'E147' ? [/^A53 from: port 28, 56 bytes: 0c 00 00 00 01 /, /^A53 to: node 1 port 28, 56 bytes: 0c 00 00 00 9a ff ff ff 01 /] : []),
   /^A53 stop: the stop doorbell$/];
 const is = (log, want) => log.length === want.length && want.every((re, k) => re.test(log[k]));
 
@@ -117,13 +123,16 @@ export async function pairNative() {
   try { y = T.run(...PAIR); e2 = T.run('wait:7000'); other = T.s.summary().stand_ins; } finally { T.s.close(); }
   const S = await open(`${MODEL}-pair`);
   try {
-    const idle = S.w.ready();
+    const idle = S.w.ready(), node = S.w.node, times = [], ble = node.ble.bind(node);
+    node.ble = (cmd, rec) => { const v = ble(cmd, rec); times.push([cmd, node.ble_due === null ? 0 : (node.ble_due - S.play.lab.lab_time()) / 1e6]); return v; };
     const x = S.run(...PAIR), up = [S.w.a53(), S.w.node.power.run];
     ok(x.rec.ok && idle === 0 && /^H-WIFISTART: .* its ready byte set by itself$/.test(x.wifi[0]) && is(x.wifi.slice(1), START) && x.texts.some((t) => t?.startsWith('Pairing in progress.')) && x.rec.frame === y.rec.frame,
       `Start Pairing starts the manager and the A53, on the stand-in's page (${short(x.rec)}; frames ${x.rec.frame} ${y.rec.frame}; ready ${idle}; ${JSON.stringify(x.wifi)})`);
     ok(JSON.stringify(up) === '[[1,1],true]', `SYS_CA53_start ended, the A53 up: ${JSON.stringify(up)}`);
     const end = S.run('wait:7000'), down = [S.w.a53(), S.w.node.power.run];
     ok(end.rec.ok && is(end.wifi, END(MODEL)) && JSON.stringify(down) === '[[0,0],false]' && end.rec.gui === e2.rec.gui && end.rec.frame !== x.rec.frame, `the failed start ends the page, SYS_CA53_stop ended (${short(end.rec)}; ${JSON.stringify(down)}; ${JSON.stringify(end.wifi)}; the stand-in's ${short(e2.rec)})`);
+    // the ms of each command's answer: 50 tries on E143 and E146; 10 on E147, after 500 ms for the server in command 12
+    ok(JSON.stringify(times) === (MODEL === 'E147' ? '[[1,1000],[12,1500]]' : '[[1,5000]]'), `the times of blebridge's answers: ${JSON.stringify(times)}`);
     const menu = S.run('menu', 'wait:500');
     ok(menu.rec.ok && menu.rec.gui === MENU, `MENU opens the menu (${short(menu.rec)})`);
     const again = S.run('ok', 'ok', 'wait:7000'), m2 = S.run('menu', 'wait:500');
@@ -140,6 +149,40 @@ export async function offNative() {
     const x = S.run(...PAIR, 'wait:1000'), off = S.run('power:off');
     ok(x.rec.ok && off.rec.ok && S.s.player.session === null && S.w.node.stops === 1, `the lever's off while the A53 starts: off after its stop (${short(x.rec)}; ${short(off.rec)}; stops ${S.w.node.stops})`);
   } finally { S.s.close(); }
+  return r;
+}
+export async function eyeNative() {
+  const { MODEL, ok, r } = await tester(), S = await open(`${MODEL}-eye`, { goOn: true });
+  const page = /display switch refused: (a Bluetooth start \(Start Pairing\) has no answer|Start Pairing's page is up)/;
+  try {
+    const x = S.run(...PAIR), seen = [];
+    // every 300 ms of the page: E143 5 s, E147 3.6 s with nothing due from 1 s to 2 s
+    for (let k = 0; k < 40 && S.play.lab.panels.at(-1)?.[1] === 449; k++) {
+      const due = S.w.node.ble_due !== null, eye = S.run('switch:eye=1');
+      seen.push([due, !eye.rec.ok && page.test(eye.rec.error) && S.s.player.phase === 'running' && S.play.device === 'tft' ? 'refused' : short(eye.rec)]);
+      if (S.s.player.phase !== 'running') break;
+      S.run('wait:300');
+    }
+    ok(x.rec.ok && seen.length > 5 && seen.every(([, t]) => t === 'refused') && seen.some(([due]) => due) && (MODEL !== 'E147' || seen.filter(([due]) => !due).length >= 2), `the eye while the page is up (${short(x.rec)}; ${JSON.stringify(seen)})`);
+    const after = S.s.player.phase === 'running' ? S.run('wait:500', 'switch:eye=1', 'wait:500') : null;
+    ok(after?.rec.ok && S.play.device === 'evf', `the eye once the page has ended (${short(after?.rec)}, ${S.s.player.session?.device})`);
+  } finally { S.s.close(); }
+  return r;
+}
+export async function switchOff() {
+  const { MODEL, ok, r } = await tester(), LEAVE = ['SET:MODE_BLE_ALWAYS_OPERATE=1', ...SETUP, 'wait:2000', 'menu', 'wait:500', 'menu', 'wait:9000'];
+  const again = (log) => log.filter((t) => /^A53 from: port 28, 56 bytes: 0c 00 00 00/.test(t)).length;
+  const S = await open(`${MODEL}-switch`);
+  try {
+    const x = S.run(...LEAVE, 'menu', 'wait:2000'), switched = S.w.switch_permits, off = S.run('power:off');
+    ok(x.rec.ok && switched === 0 && off.rec.ok && S.s.player.phase === 'off', `without a peer the mode is not switched, and the lever's off ends (${short(x.rec)}; permits ${switched}; ${short(off.rec)}, ${S.s.player.phase})`);
+  } finally { S.s.close(); }
+  const C = await open(`${MODEL}-switch-control`, { mutant: 'switch-permit' });
+  try {
+    const x = C.run(...LEAVE), n = again(x.wifi), switched = C.w.switch_permits, off = C.run('power:off'), said = String(off.rec.error);
+    ok(x.rec.ok && switched === 1 && (MODEL === 'E147' ? n > 4 && !off.rec.ok && /called shutDown 0 .* and the 200\d\d ms of lab time after it/.test(said) : n === 1 && off.rec.ok && C.s.player.phase === 'off'),
+      `control: with the permit ${MODEL === 'E147' ? 'command 12 repeats and the off stops at its limit' : 'command 12 fails once and the off ends'} (${short(x.rec)}; ${n} times; permits ${switched}; ${short(off.rec)})`);
+  } finally { C.s.close(); }
   return r;
 }
 export async function silentA53() {
@@ -237,7 +280,7 @@ export async function nativeRefused() {
 }
 export async function wifiManagerNative() {
   const out = { checks: 0, bad: [] };
-  for (const f of [wifimgrUnits, pairNative, offNative, silentA53, setupNative, setupControl, permitControl, nativeRefused]) { const r = await f(); out.checks += r.checks; out.bad.push(...r.bad); }
+  for (const f of [wifimgrUnits, pairNative, offNative, eyeNative, switchOff, silentA53, setupNative, setupControl, permitControl, nativeRefused]) { const r = await f(); out.checks += r.checks; out.bad.push(...r.bad); }
   return out;
 }
 

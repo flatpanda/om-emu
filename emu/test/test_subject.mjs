@@ -451,7 +451,7 @@ function raceSession(take, unmirror = false, selfie = false) {
     }
     const c1 = [cover(0, 'tft', mirror), cover(1, 'tft', mirror)], away = [cover(0, 'tft', !mirror), cover(1, 'tft', !mirror)];
     const st1 = s.camapp.status().subject, subs = s.camapp.mdet.subjects();
-    ok(st1?.source === 'mdet' && st1.frames === 2 && subs.length === 2 && subs.every((x) => x.parts[1][5] === 1) && c1.every((c) => c.every((v) => v >= 0.7))
+    ok(st1?.source === 'mdet' && st1.frames === 2 && subs.length === 2 && subs.every((x) => x.parts[0][5] === 1) && c1.every((c) => c.every((v) => v >= 0.7))
       && away.every((c) => !c.every((v) => v >= 0.7)),
       `${what}: two frames, each on its racer${mirror ? '\'s mirror image' : ''} ${JSON.stringify(boxes.map((b) => (mirror ? mirrored(b) : b).map(Math.round)))}: edges ${fmt(c1)} (the other side ${fmt(away)}), ${JSON.stringify(st1 ?? null)}, ${subs.length} subjects with parts`);
     s.step('SET:1682=0');

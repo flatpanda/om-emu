@@ -20,7 +20,7 @@ import { RuntimeError, ValueError } from '../src/lab/errors.mjs';
 import { MODEL, MODEL_INFO } from '../src/fw/model.mjs';
 import { MODELS } from '../src/fw/models.mjs';
 import { Tables } from '../src/lab/play.mjs';
-import { Player, replayPatchRefusal, replayTimeRefusal, replayCamappRefusal, replayC3dRefusal, replayDspRefusal, replayLvFramesRefusal, replayLensRefusal, lensAsked, lensOption, lensShown, batteryAsked, replayNvramRecord, replayCardKept } from '../src/lab/player.mjs';
+import { Player, replayPatchRefusal, replayTimeRefusal, replayCamappRefusal, replayC3dRefusal, replayDspRefusal, replayLvFramesRefusal, replayDml, replayDmlRefusal, replayLensRefusal, lensAsked, lensOption, lensShown, batteryAsked, startFactorAsked, replayNvramRecord, replayCardKept } from '../src/lab/player.mjs';
 import { replayModelRefusal, replayFileRefusal, replayBatteryRefusal, replayCards, replayJpeg, replayJpegRefusal, replayPhotos } from '../src/lab/sessionfile.mjs';
 import { readScenePhoto } from './scenephoto.mjs';
 import { photoDoc } from '../src/lab/scenephoto.mjs';
@@ -31,6 +31,7 @@ import { nvramChoice, fileNvram } from './nvram.mjs';
 import { PlayApi } from '../src/lab/playapi.mjs';
 import { lensOf, lensKeyOf, lensLines } from '../src/lab/lenses.mjs';
 import { batteryOf } from '../src/lab/battery.mjs';
+import { replayStartFactorRefusal } from '../src/lab/nvramdoc.mjs';
 import { newFlags } from './portqueue.mjs';
 import { PlayerProxy, wallClock } from './proxy.mjs';
 import { createPlayServer, pngCache, pngRgba } from './server.mjs';
@@ -77,6 +78,8 @@ export const ACTIONS = [
   { opt: '--audio', type: 'str', choices: ['auto', 'off', 'on'], default: 'auto' },
   { opt: '--rotate', type: 'str', choices: ['auto', 'off', 'on'], default: 'auto' },
   { opt: '--sleep', type: 'str', choices: ['off', 'on'], default: 'off' },   // the camera's own sleep (src/lab/sleep.mjs: E143, E146, E147; src/lab/standby.mjs: E144, E148)
+  { opt: '--heat', type: 'str', default: null, metavar: 'C[:RATE]|raw=N' },        // the heat module, and the camera's temperature (src/lab/heat.mjs)
+  { opt: '--pack-temp', type: 'str', default: null, metavar: 'C[:RATE]|raw=N' },   // the battery pack's
   { opt: '--take', type: 'str', choices: ['auto', 'stand-in', 'probe', 'native'], default: 'auto' },
   { opt: '--cpu2', type: 'str', choices: ['auto', 'stand-in', 'native'], default: 'auto' },
   { opt: '--irq', type: 'str', choices: ['any'], default: 'any' },     // interrupt acceptance (src/lab/play.mjs)
@@ -84,6 +87,7 @@ export const ACTIONS = [
   { opt: '--cpu1', type: 'str', choices: ['auto', 'stand-in', 'native'], default: 'auto' },
   { opt: '--mvr', type: 'str', choices: ['stand-in', 'native', 'avm'], default: 'stand-in' },   // MOV_COMMAND 1, 2 and 16; avm: the AV middleware too (src/lab/mvrec.mjs)
   { opt: '--wifi', type: 'str', choices: ['stand-in', 'native'], default: 'stand-in' },   // the wireless manager on CPU 1 (src/lab/wifimgr.mjs)
+  { opt: '--ble', type: 'str', choices: ['none', 'shutter', 'phone'], default: 'none' },   // with --wifi native: a remote or a phone of the lab's at the other end of the Bluetooth (src/lab/blepeer.mjs)
   { opt: '--lv-frames', type: 'str', choices: ['auto', 'off', 'on'], default: 'auto' },   // the through image's own frames (src/lab/take.mjs S-THRSRC)
   { opt: '--jpeg', type: 'str', choices: ['full', 'blocks'], default: 'full' },   // a picture's file: all its detail, or each 8 x 8 block its mean (src/lab/rec.mjs S-JPEGENC)
   { opt: '--speaker-drc', type: 'str', choices: ['off', 'on'], default: 'off' },   // the sound IC's DRC on the speaker (src/lab/codecfx.mjs A-WM8946-4)
@@ -91,6 +95,7 @@ export const ACTIONS = [
   { opt: '--c3d', type: 'str', choices: ['stand-in', 'model'], default: 'stand-in' },   // the C3D driver's own tasks and library (src/lab/c3dnative.mjs)
   { opt: '--dsp', type: 'str', choices: ['stand-in', 'model'], default: 'stand-in' },   // Live ND's, Live GND's and LIVE COMP's DSP jobs by their own programs (src/lab/dspmodel.mjs)
   { opt: '--af', type: 'str', choices: ['stand-in', 'native'], default: 'stand-in' },   // the phase AF's task on the lab's frames (src/lab/afnative.mjs)
+  { opt: '--dml', type: 'str', choices: ['scene', 'net', 'auto'], default: 'scene' },   // what subject detection finds: the scene's subjects, or what the firmware's own network does (src/lab/mdetnet.mjs)
   { opt: '--time', type: 'str', choices: ['lab', 'machine'], default: 'machine' },   // machine-owned time (src/dev/sched.mjs; the default since 2026-12-03)
   { opt: '--insn-ns', type: 'int', default: null, metavar: 'NS' },                 // --time machine's rate (A-INSNTIME)
   { opt: '--camapp', type: 'str', choices: ['auto', '1', '2', '3'], default: 'auto' },   // auto: 3 on E143, E146 and E147, 1 elsewhere (src/lab/camapp.mjs CAMAPP_DEFAULT)
@@ -160,7 +165,7 @@ const SCENE_PHOTO = { opt: '--scene-photo', type: 'path', repeat: true, metavar:
 // non-enumerable patch, --main's file (null when not given) as the non-enumerable main, --nvram's value (null when
 // not given) as the non-enumerable nvram, --card's as card, the --card-put items as the non-enumerable card_put ([]
 // when none) and --loaded's as loaded, --sec-ready's as sec_ready, --cpu-faults' as cpu_faults, --lens's key ('' for none, null when
-// not given) as lens, the --scene-photo files as scene_photo, whether --jpeg was given as jpeg_asked.
+// not given) as lens, the --scene-photo files as scene_photo, whether --jpeg and --dml were given as jpeg_asked and dml_asked.
 export function parsePlayArgs(argv) {
   const r = parseArgs(PROG, argv, [...ACTIONS, PATCH, MAIN, NVRAM, CARD, CARD_PUT, LOADED, SEC_READY, CPU_FAULTS, LENS, BATTERY, SCENE_PHOTO]);
   if (r.scene_photo.length && r.replay === null) r.error('--scene-photo goes with --replay (in the page, the scene panel takes a picture)');
@@ -179,6 +184,7 @@ export function parsePlayArgs(argv) {
   Object.defineProperty(a, 'sec_ready', { value: r.sec_ready });
   Object.defineProperty(a, 'cpu_faults', { value: r.cpu_faults });
   Object.defineProperty(a, 'scene_photo', { value: r.scene_photo });
+  Object.defineProperty(a, 'dml_asked', { value: argv.some((v) => /^--dml(=|$)/.test(v)) });
   Object.defineProperty(a, 'jpeg_asked', { value: argv.some((v) => /^--jpeg(=|$)/.test(v)) });
   let lens = null;
   if (r.lens !== undefined && r.lens !== null) try { lens = r.lens === 'list' ? r.lens : lensKeyOf(r.lens); } catch (e) { r.error(`--lens ${e.message}`); }
@@ -193,10 +199,11 @@ export function parsePlayArgs(argv) {
   if (a.replay) a.idle = 'off';
   return a;
 }
-// --jpeg under --replay: the log's own where the user names none, put into the options a; the reason to refuse the one
+// --jpeg (and --dml) under --replay: the log's own where the user names none, put into the options a; the reason to refuse the one
 // the user gave where the log has another, or null (src/lab/sessionfile.mjs)
 export function takeReplayJpeg(a, text) {
   if (!a.jpeg_asked) a.jpeg = replayJpeg(a.replay, text) ?? a.jpeg;
+  if (!a.dml_asked) a.dml = replayDml(a.replay, text) ?? a.dml;          // --dml the same way (its refusal: replayDmlRefusal)
   return replayJpegRefusal(a.replay, text, a.jpeg);
 }
 const strftime = (d) => {
@@ -300,6 +307,12 @@ export async function main(argv) {
     report(`${PROG}: ${whyLvFrames}`);
     return 1;
   }
+  // and of a session whose session.json names another --dml (replayDmlRefusal, the Player's too)
+  const whyDml = replayText === null ? null : replayDmlRefusal(a.replay, replayText, a.dml);
+  if (whyDml !== null) {
+    report(`${PROG}: ${whyDml}`);
+    return 1;
+  }
   // and of a session whose session.json names another --dsp; and --dsp model on a body or with a --cpu1, --cpu2 or --take that does not do
   const whyDsp = (replayText === null ? null : replayDspRefusal(a.replay, replayText, a.dsp)) ?? dspRefusal(a.dsp, a.cpu1, a.cpu2, a.take);
   if (whyDsp !== null) {
@@ -385,6 +398,12 @@ export async function main(argv) {
   let replayNvram = null;          // the log's record, for the line and the session line (a malformed one is the Player's to report)
   if (replayText !== null) {
     try { replayNvram = replayNvramRecord(a.replay, replayText, (p) => fs.readFileSync(p, 'utf8')); } catch { /* the Player raises it */ }
+    // and of one whose kept state was started with another start factor (A-BCUT; the Player's too)
+    const whyFactor = replayStartFactorRefusal(a.replay, replayNvram, startFactorAsked({}));
+    if (whyFactor !== null) {
+      report(`${PROG}: ${whyFactor}`);
+      return 1;
+    }
   }
   quietStdio();
   if (a.evf_layout) say('play: --evf-layout is a no-op since M10B (an EVF start and every switch draw the EVF layout)');

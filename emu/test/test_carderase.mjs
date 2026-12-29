@@ -6,9 +6,14 @@
 //                     clusters free, and the locked one is kept with its bytes; the next picture is counted and on the
 //                     card. With --controls, where the body asks for the albums' rebuild: with no answer it stays on
 //                     Busy, and with an album on the card the session is refused by name
+//   protectSession    (every body of the test, docs/hle-gaps/4.3.md 4.3.124) two pictures, the first locked by the
+//                     firmware's own DCF edit, the playback menu's Reset Protect, Yes:
+//                     the media control's command 5; the first file's read-only bit is clear on the card, its other
+//                     bytes and the second file are as before, nothing is erased and the next picture is counted. With
+//                     --controls: the command not taken (the mutant no-unlock-all), the session is refused by name
 //   eraseAlbumUnits   eraseAlbum on the bodies' images: read on nine, none on the others; control: the request taken
 //                     out of the handler
-//   node emu/test/test_carderase.mjs [--units] [--controls]   (exit 1 on a failure)
+//   node emu/test/test_carderase.mjs [--units | --protect] [--controls]   (exit 1 on a failure)
 import { SettingNameError } from '../src/fw/setnames.mjs';
 import { notRun } from './testrun.mjs';
 
@@ -56,6 +61,47 @@ export async function cardEraseSession(model, ok) {
   } finally { x.s.close(); }
 }
 
+// the playback menu's Reset Protect: DOWN from tab to tab until a page draws the row, RIGHT into the list, DOWN as many
+// times as rows are drawn above it (the list's texts follow the keys' own, X), OK, and UP to Yes
+const PROTECT = 'Reset Protect', PROTECT_CMD = 5, PRESSES = 12;
+function resetProtect(x) {
+  const press = (t) => { x.lab.draw_log.length = 0; x.run(t, 'wait:800'); return x.lab.draw_log.filter((e) => e.op === 'text').map((e) => e.text); };
+  let texts = press('menu');
+  for (let i = 0; i < PRESSES && !texts.includes(PROTECT); i++) texts = press('down');
+  if (!texts.includes(PROTECT)) throw new Error('no page of the menu draws Reset Protect');
+  const at = texts.lastIndexOf(PROTECT), top = texts.slice(0, at).findLastIndex((t) => /^Set@/.test(t)) + 1;
+  press('right');
+  for (let i = top; i < at; i++) press('down');
+  texts = press('ok');
+  if (!texts.includes('Yes')) throw new Error(`Reset Protect shows ${texts}`);
+  press('up');
+  x.run('ok');
+  for (let i = 0; i < 60 && x.media.busy(); i++) x.run('wait:100');
+  x.run('wait:500');
+}
+
+export async function protectSession(model, ok, mutant = null) {
+  const x = await session(model);
+  try {
+    const { pack } = await import('../src/util/bytes.mjs');
+    if (mutant) x.s.player.session.opts.mutant = mutant;
+    x.run('s2', 's2', 'wait:1500');
+    const blk = x.lab.alloc(new Uint8Array(128), 4);
+    x.lab.sim.write(blk + 4, pack('<I', x.st.fnode(1, 'test').fnode));
+    const { status } = x.st.ask(DCFED_OBJ_LOCK, blk, 128, 'dcf lock', 'test');
+    const before = x.card(), [name, other] = [...before.files.keys()];
+    ok(status === 0 && before.files.size === 2 && before.files.get(name).attr === (before.files.get(other).attr | READ_ONLY), `two pictures, the first locked: status ${status}, ${[...before.files].map(([n, e]) => `${n} ${e.attr}`)}`);
+    let error = null;
+    try { resetProtect(x); } catch (e) { error = e.message; }
+    const after = x.card();
+    if (mutant) return ok(/S-MDAEND: the media control's command 5/.test(error ?? '') && (after.files.get(name).attr & READ_ONLY) !== 0, `control, ${mutant}: ${error ?? 'passes'}`);
+    ok(error === null && x.media.started?.cmd === PROTECT_CMD && x.media.unlocks === 1 && x.media.erases === 0 && !x.media.busy(), `Reset Protect, Yes: ${error} ${JSON.stringify(x.media.started)} ${JSON.stringify(x.media.status())}`);
+    ok(after.files.size === 2 && [...after.files].every(([n, e]) => (e.attr & READ_ONLY) === 0 && e.hex === before.files.get(n)?.hex) && after.free === before.free, `no picture locked, both with their bytes: ${[...after.files].map(([n, e]) => `${n} ${e.attr}`)}, free ${before.free} -> ${after.free}`);
+    x.run('menu', 'wait:500', 's2', 'wait:1500');
+    ok(x.state() === SHOOTING && x.card().files.size === 3 && x.cam.card_images() === 3, `the next picture: ${x.state()}, ${[...x.card().files.keys()]}, ${x.cam.card_images()} counted`);
+  } finally { try { x.s.close(); } catch { /* the refusal stopped it */ } }
+}
+
 export async function cardEraseControls(model, ok) {
   for (const album of [false, true]) {
     const x = await session(model);
@@ -98,11 +144,11 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   if (args.includes('--units')) { const u = await eraseAlbumUnits(); u.not_run.forEach(([what, why]) => notRun(what, why)); n += u.checks; bad.push(...u.bad); } else if (!CARD_ERASE_BODIES.includes(MODEL)) ok(false, `not a body of the test (${CARD_ERASE_BODIES})`);
   else {
     try {
-      await cardEraseSession(MODEL, ok);
-      if (args.includes('--controls') && ALBUM_BODIES.includes(MODEL)) await cardEraseControls(MODEL, ok);
+      if (args.includes('--protect')) { await protectSession(MODEL, ok); if (args.includes('--controls')) await protectSession(MODEL, ok, 'no-unlock-all'); } else await cardEraseSession(MODEL, ok);
+      if (args.includes('--controls') && !args.includes('--protect') && ALBUM_BODIES.includes(MODEL)) await cardEraseControls(MODEL, ok);
     } catch (e) { ok(false, String(e.stack).slice(0, 700)); }
   }
-  console.log(`${args.includes('--units') ? 'the erase all\'s request to the album manager' : `${MODEL}, Card Setup's All Erase`}: ${n - bad.length}/${n}`);
+  console.log(`${args.includes('--units') ? 'the erase all\'s request to the album manager' : `${MODEL}, ${args.includes('--protect') ? 'Reset Protect' : 'Card Setup\'s All Erase'}`}: ${n - bad.length}/${n}`);
   bad.forEach((b) => console.log(`   ${b}`));
   process.exit(bad.length ? 1 : 0);
 }

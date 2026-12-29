@@ -399,7 +399,7 @@ in its main block and an olycompress resource block (X).
      of, so S-MODACK did not answer it and the screen stayed (X). E145 has the same check as a stub that returns 0 (D).
      `src/fw/facts.mjs` moreModuleQueues (until 2026-12-24 a hand list, `modack_queues`; finding 183) gives S-MODACK
      E132's CATEGORY_MAIN and LOGGER_MAIN (target 43, queue 0xdf; without its answer the session stops once the clock is
-     set, the application's queue 6 full, X, why is ?; that stop no longer reproduces, `docs/hle-gaps/4.3.md` 4.3.2, X:
+     set, the application's queue 6 full, X, why is ?; that stop no longer reproduces, `docs/hle-gaps/4.3a.md` 4.3.2, X:
      what changed is ?, and that the guard then named queue 6 for LOGGER_MAIN's full queue is I). The start then ends in
      the date and time setting with Set and no Cancel (X: frames): modelcheck's prompt answer is UP and OK on each of
      the five fields (2017.01.01 00:00), the fifth OK setting the clock, then the path: S1, S2, PLAY, INFO, PLAY, the
@@ -2222,7 +2222,7 @@ in its main block and an olycompress resource block (X).
    ImgAspect +283, Free +286, FileType +298 (+296 on E134, E137 and E125). REC_IMAGE's rec_make_image_finish
    (`0x503f8c55`) posts a still's packet to REC_FILE's queue itself (`0x503f8da9`: Mode 4097 by its table
    `0x605791a4`, Status not 40662 and the shot's record's +28600 not 5) with "REC post_msg" (`0x503f1256`, 300 bytes),
-   where E143's goes through REC's ring (`docs/hle-gaps/4.3.md` 4.3.3): S-RECIMAGE's post is the camera's route here. The
+   where E143's goes through REC's ring (`docs/hle-gaps/4.3a.md` 4.3.3): S-RECIMAGE's post is the camera's route here. The
    other seven run the same loop as task 30 or 31; E139, E134 and E125 (the double-slot bodies) first call
    `0x503f2402` (E139's) with a 92-byte record of the task's stack (sp + 304) and, where its +88 is 1,
    rec_make_file_DoubleSlot (`0x503f3e0c`) in the destination record's place (I: the second slot's record); E137, E142
@@ -2900,15 +2900,15 @@ in its main block and an olycompress resource block (X).
      byte and the packet's +144 bit 13) its +212 gets +18720 and its +210 a value of +18574 and +4758 (not read);
      else, a still's Mode 4097 among them, +212 gets +18720 plus a term of +4758 and +210 gets +4758
      (`0x5050d9d6..0x5050da37`; I: 256 log2(+4758 / 256), from the constants 256.0 and 0.30103; E143's SvAdj and
-     GainAdj in form, +38174 and +6594 in `docs/hle-gaps/4.3.md` 4.3.4, where after_trig too takes +38174 alone, 4.3.5;
+     GainAdj in form, +38174 and +6594 in `docs/hle-gaps/4.3a.md` 4.3.4, where after_trig too takes +38174 alone, 4.3.5;
      +4758 is the template's 256 in the lab, X). With that byte not 1 after_trig is given the packet's +212 as
      `0x5050da91` leaves it from rec_bracket_update's argument (`0x5050da41..0x5050da7a`, not read). For Mode 4097
      (`0x50517407` 0) after_trig stores `0x505b6264(Sv)` in the tag (`0x5050dc18..0x5050dc22`). `0x505b6264` takes the
      Sv in APEX units times 256 (X on E122: 1024 gives 50, 1280 100, 1536 200, 2048 800, 3072 12800, and 0 to 512 its
-     floor 25, E143's 25 in `docs/hle-gaps/4.3.md` 4.3.5). TAKE writes +18720 from its state's +1478 (`0x502336e9`).
+     floor 25, E143's 25 in `docs/hle-gaps/4.3a.md` 4.3.5). TAKE writes +18720 from its state's +1478 (`0x502336e9`).
    - *Whether the lab can deliver them.* Not as on E143, because E143 delivers none of the three from a capture
      stand-in either: there the clock gives the dates, ExposureTime and FNumber stay the template's 0 and S-EXPOSE's
-     values reach none of the record's exposure fields honestly (`docs/hle-gaps/4.3.md` 4.3.4), and the ISO's 25 is the
+     values reach none of the record's exposure fields honestly (`docs/hle-gaps/4.3a.md` 4.3.4), and the ISO's 25 is the
      template's Sv run through REC_IMAGE's own task (4.3.5). On the family the dates are delivered the same way;
      the other three stay the template's for three reasons.
      (1) The EXIF set does not run: it divides by zero in a white balance helper of TAKE's state (`0x50212ef5`, the
@@ -3280,7 +3280,7 @@ in its main block and an olycompress resource block (X).
    `0x502edd6c`, E129 `0x500e476b` at `0x502d9732`, E132 `0x500e470e` at `0x502dba13`, the denominator 100
    (FocalLengthIn35mm +4232 / +1928 the same way from `0x500f4eb5`, E129 `0x500e4a40`, E132 `0x500e49e3`, divided by
    100). Where E143's takes the mounted lens's record (the lens step `0x5011fcf4`, the record's +4184,
-   `docs/hle-gaps/4.3.md` 4.3.3), E145's lens fill (`0x50286d72`, E143's `0x503bd137`) has no such branch. G answers
+   `docs/hle-gaps/4.3a.md` 4.3.3), E145's lens fill (`0x50286d72`, E143's `0x503bd137`) has no such branch. G answers
    hundredths of a mm from a zoom table. E145 (through `0x500f4943`): the zoom number of the position word `0x61c67b3e`
    (`0x500f1bea`: how many of the table `0x601b1f38`'s 21 positions 0, 3, 8, 13 .. 100 are at or below it; 1 at 0), the
    row of the table `0x601b278c`, 56 bytes a zoom number, its column by setting 17649 (`0x500f4ba1`); column 0 runs 450,
@@ -3847,8 +3847,9 @@ in its main block and an olycompress resource block (X).
    - *H-STBCHARGE.* On every body outside the E143 family, whose strobe tasks are TAKE's (H-STBINIT; since 2026-12-26 on
      that family too, `docs/hle-gaps/4.7.md` 4.7.66), the bring-up runs the charge init and the property fill natively
      and starts STB_CHARGE with act_tsk; it must settle to its wait. The rest of the strobe module's boot init
-     (`0x5015384e`) is not run: it writes the pin block at `0x9b900000` (from `0x50145fff`), which the lab stub refuses.
-     No reply is made up; the charge's converter and pins are not modelled.
+     (`0x5015384e`) is not run: it writes the trigger unit at `0x9b900000` (from `0x50145fff`; E143's `0x9b800000`,
+     `docs/hle-gaps/4.7.md` 4.7.74), which the lab stub refuses. No reply is made up; the charge's converter and pins
+     are not modelled.
    - *What it closes.* Every position of the dial on the six bodies redraws, PLAY enters playback and leaves it, and
      MENU opens and comes back to the live view (`test/test_modedial.mjs sweep`, 31/31 on each; since finding 180 with
      the strobe raised first on E140, E130 and E120; the TGs' date and time setting answered first). At iAUTO on E145 OK
@@ -5594,7 +5595,7 @@ in its main block and an olycompress resource block (X).
    - *The custom self timer of E125.* It starts another AF at its end and asks for no picture, so S-TAKEPIC's refusal at
      the request never came and the sequence stayed in the timer (X). The refusal is made as the timer starts. Since
      finding 210 it was E125's alone, with its setting 678 at 1; since finding 215 that takes its pictures. The E118
-     family's timer at that value is refused so (finding 216).
+     family's timer at that value was refused so (finding 216) and takes its pictures since hle-gaps/4.3.md 4.3.124.
    - REQUEST_DISPLAY_RECVIEW has id 294 in the eight CBS name tables as well (X: the callback arrives with it).
 
    *Result (X).* `--camapp 3`, six full presses in one session on each of the thirteen bodies: one JPEG a shot, the
@@ -6543,7 +6544,7 @@ in its main block and an olycompress resource block (X).
    set (`0x50987892`): the AF's result, and the component events 17886 and 17887. The module events that lead to these
    two are not known (?). That case is still refused by name as the timer starts. With 678 at 0 the timer works as on
    the other bodies (X). Finding 215 has the events, and the timer takes its pictures. What the setting is called is not
-   read. E118, E120 and E122 have the same one (finding 216).
+   read. E118, E120 and E122 have the same one (finding 216), answered since hle-gaps/4.3.md 4.3.124.
 
    *Result (X).* `--camapp 3`, the 13 bodies.
 
@@ -6706,7 +6707,7 @@ in its main block and an olycompress resource block (X).
    after the change. **Golden.** Not run. No move is expected: E143's route is as before. **Open**
    - (The 13 others, whose fills have another form: closed by finding 221.)
    - Flash 0 and flash mode 0 on the E118 family, where E143 has 8 and 2: a camera writes Flash 8, 16 or 24 there
-     without a flash (D, finding 221). The lab does not run that fill.
+     without a flash (D, finding 221). The lab runs that fill since `docs/hle-gaps/4.7.md` 4.7.74.
    - The white balance gains (0100) are REC_PREPRO's step (H-RECWB), which runs on E143, E146 and E147 alone.
 
 212. **The walks on the 16 older bodies: longer, from movie and playback too, and what they met** (2026-12-27; X unless
@@ -6800,16 +6801,17 @@ in its main block and an olycompress resource block (X).
      alike). S-MDAEND now publishes that; with an album on the card it refuses by name. By the independent readers a
      locked picture stays with its bytes, the others' clusters are free, and the next picture is counted (15 bodies).
      This answers finding 159's "its process's erase-all side is not read (open)" for Card Setup. The playback menu's
-     Erase All, Reset Protect (command 5) and the rating-exclusive erase (6) were not tried on these bodies; 5 and 6
-     are still refused by name.
+     Erase All was not tried on these bodies. Its Reset Protect (command 5) works since hle-gaps/4.3.md 4.3.124; the
+     rating-exclusive erase (6) is still refused by name.
    - **Named, not mended** (`host/walkstops.mjs`, one row a body):
      1. The display changed on the ART or SCN selection (E118, E120, E125, E137, E144, E148) or in Live Guide (E118,
         E120, E122, E125; E122's row is this one): the GUI logs `0x9601` in these states and does nothing, so H-CONNECT
-        finds no ConnectChangePlay. What the application does there on the camera is not read (?).
+        finds no ConnectChangePlay. What the application does there on the camera was not read. (Mended: hle-gaps/4.3.md
+        4.3.124.)
      2. E137: LV in the step after a turn of the mode dial. ConnectChangePlay runs and no connect state is set; 300 ms
-        later it works. The cause is not found (?).
+        later it works. (Mended: hle-gaps/4.3.md 4.3.124.)
      3. E120: LV on the screen of the |o| button (panel 27) after two turns of the mode dial and OK ends on panel 10.
-        What the panel is was not read (?).
+        (Mended: hle-gaps/4.3.md 4.3.124.)
      4. E134, E144 and E148: High Res Shot (S-RELSEQ; the drive's setting 3265 at 36, on E148 the setting 755; finding
         209). A tripod's takes its picture since finding 218, so E134's script passes; E144's and E148's are the
         handheld form, which stops. 5. E137: MENU, after a touch on the screen of the shortcut button with the finder
@@ -7726,7 +7728,7 @@ in its main block and an olycompress resource block (X).
    | maker note's date 0908 (was empty) | E144 2021, E148 2024, E139 2019, E134 2018 (12:31 15:00:00); else 0000:00:00 | 2016, 2016, 2022 |
    | roll and pitch 0903, 0904 | {0, 1}, E125 {0, 0} | {0, 1} |
    | temperature, pressure, 9404 | E134 0/10, 0/1; others: not looked at | 199/10, 1013/1, 980665/1; E145 200/10, 1013/1, 979684/1 |
-   | Flash; 0529; gains 0100 | . 0; . 0 0 0 0; . 256 256 256 256 | the same |
+   | Flash; 0529; gains 0100 | . 0; . 0 0 0 0; . 256 256 256 256 (Flash and 0529 since 4.7.74: the body's own) | the same |
 
    The values follow the session: 0x9207 and 0202 are 2, 3 and 5 for centre-weighted, spot and ESP on all 16 older
    bodies, and ExposureProgram and 0500 follow the mode dial (X: E144 at 2 and 3 gives 5; E145 at 3 gives 3, with 1/1000
@@ -7756,7 +7758,8 @@ in its main block and an olycompress resource block (X).
      setting 534).
 
    *Flash.* The Open item of finding 211 is answered (D): a camera does not write 0. The strobe sequence makes the tag
-   and the maker note's flash fields in a fill of its own, which the lab does not run on the 16. E144 `0x50162b2a`,
+   and the maker note's flash fields in a fill of its own, which the lab did not run on the 16 then and runs since
+   `docs/hle-gaps/4.7.md` 4.7.74 (its list of the fills has all 16; E120's begins at `0x50289fe2`). E144 `0x50162b2a`,
    called in `0x5016babc` at `0x5016bae3`: the value (`0x50162a1c`) is fired | mode << 3 | red-eye << 6, the mode 2
    where the strobe property is 0, else 1 with setting 16 at 1, 3 with it at 0, and 0 for the rest. E122 `0x502abfe6`,
    called at `0x502b67f7`: mode 1 with setting 16 at 1, else 2. E118 and E120 (`0x50294fef`..`0x50295023`,
@@ -7783,8 +7786,7 @@ in its main block and an olycompress resource block (X).
    `test_recimage_old`, `test_takeold`, `test_relseq --series`, `test_focusbkt_old`, `test_hdrbkt_old`, `test_livepic`
    and `test_playinfo`. `test-pure.mjs`. Not run: `test-all.mjs`, `golden.mjs`, `modelcheck.mjs`.
    **Golden.** Not run. No move is expected: E143's route is as before. **Open**
-   - The flash's tags: the strobe sequence's fill is not run, so Flash is 0 where a camera has 8, 16 or 24, and the
-     maker note's flash fields are 0 (named in H-TAKEFILLS's text).
+   - (The flash's tags: closed by `docs/hle-gaps/4.7.md` 4.7.74, Flash and the flash mode are the body's own.)
    - The white balance gains (0100) are REC_PREPRO's step (H-RECWB), which runs on E143, E146 and E147 alone.
    - Who calls the preset table's builder on E129, E132 and E145 (?).
    - The fills were also run once at every value of the drive on each of the 16, with no stop of theirs; no test keeps
@@ -7849,6 +7851,189 @@ in its main block and an olycompress resource block (X).
        E139 did the same in the test). Whether the camera does so is ?. It is not of the metering.
      - The job with the Hi and Sh spot; the second request (kind 1); the exposure of a movie that follows the light with
        no input while it records (4.3.116 has it for E143, E146 and E147).
+223. **Playback under camapp 3 before the OM-1: the slideshow, Reset Protect and JPEG Edit's saves** (2026-12-28;
+   `src/lab/playmod.mjs`, `src/dev/imgencold.mjs`, `src/dev/imgcolold.mjs`, `src/fw/facts-play.mjs`; D unless tagged,
+   addresses E144's unless named). Finding 213 gave the thirteen bodies of the E144 family's boards a decoded picture.
+   What the menus do with it was not followed: the slideshow stood in its first fade, Reset Protect stopped the
+   session by name, and an edit stopped at its first save or, on most bodies, at its first scale.
+
+   - **The slideshow** (E142, E145, E130 and E125 have one, X). Set_Effect and Start_Effect are synchronous requests to
+     the task EFFECT; EFFECT_EXE has the display ramp the picture's level and posts the event the application waits for
+     without a timeout. USTART5 calls the inits of both and starts them, and the lab did neither. It does now, after
+     H-PLAYSTART (**H-EFFECTSTART**, the rule `effectTasks` by the log names of the two starts, on all thirteen), and
+     the show goes from picture to picture (X, the four). Its music is a sound resource in the NAND's factory data,
+     which no update has: the reader's one request, 1024 bytes at flash address 0, is answered as erased flash
+     (**S-PLAYBGM**). E130 and E125 stop at the NAND driver's register `0x98d011c0` without it (X).
+   - **Reset Protect** runs too, on 15 of the 16 bodies (hle-gaps/4.3.md 4.3.124: the media control's command 5,
+     S-MDAEND).
+   - **Where an edit's pictures go.** A bank of its own: number `0x54` where that holds a picture (E145 `0xbe74f900`,
+     E142 and E140 `0xbd284400`, E130, E129, E132 and E133 in the DRAM), else `0x51` at `0xb0000000`; a second pool,
+     kind `0x24`, on E139 and E134 for the Red-eye Fix. On the bus there was nothing, or the 4 MiB of the settings' text
+     buffer alone (E144, E148, E139, E134). The rule `playEdits` reads the banks and the bus backs them. Black & White
+     of 2304 x 1728 reaches its last row, above those 4 MiB (X, the thirteen).
+   - **The encode** (**S-IMGENCOLD**). `play_save` (`0x514bd22a`) writes up to three JPEGs: the picture, a second
+     picture of at most 1024 x 768 where the source has one, and the thumbnail. Each is a measure of its length and then
+     a stream, or more, with the scale the library takes from the length (`0x50365f4d`). The codec's words are the
+     OM-1's at another base (A-IMGPIPE-11 to -13); the block's own +0x08c, 0x1000000 or 0x10000000, tells a measure and
+     a stream from a decode. The picture and the thumbnail are encoded by the codec alone, the second picture is scaled
+     and encoded in one go through a ring of 8 lines. That one has three programs, each with the units of the memory
+     program that makes the same picture: masks A 0x3061, B 0x101704 through the prefilter; A 0x3041 without it, for a
+     source little larger than 1024 x 768 (X: 1056 x 792, the thirteen); B 0x109704 with the reduction by 2 x 2 before
+     it, for one far larger (X: 4000 x 3000, 4608 x 3456 and 5184 x 3888, each body's own full size, and 4096 x 3072 on
+     E144; 3200 x 2400 goes without). The codec's end, IRQ 146, has to come before the block's, IRQ 149 or 148: the
+     other way round the library starts again for good (X). Between two encodes the tables stay in the codec; a decode
+     drops them. A-IMGENCOLD-1 to -3 are what the model assumes. The lengths are those of the lab's encoder, so the
+     scale the loop ends at is not a camera's (?).
+   - **The colours.** Black & White, Sepia and Saturation run the memory program with the page +0x1000.. (masks A
+     0x3009, B 4): a chroma pair at +0x108c, 128 and 128 or 117 and 141, or a 3 x 3 matrix in 1/128 at +0x1090... E144's
+     eleven matrices are its table at `0x6056d024` with the rounding of `0x503bf2d8` (X). A-IMGCOLOLD-1 and -2 are
+     A-IMGPIPE-18 and -19 for this block (I).
+   - **The save that never ended: the application's event ring** (X, E145 and E142). The new file was right, but the
+     camera stayed in SS_MENU_MAIN/ID_ST_BUSY_MENU_ENTRY. The application's receive (E145 `0x502a7ca1`) first drains
+     queue 6 into a ring (`0x502a84b5`, the push `0x502a8fa8`) and then takes the oldest. The push stores only while the
+     count is below the size, and the size, at `0x61ceb750`, was 0. PLAY_MAIN's answer to the save, `0xf0170000`, came
+     while the application was at the save's last progress, was drained and dropped, so NotifySelectDisplayExecuteEnd
+     never came. On E130 the answer happened to come while the application waited, which takes it past the ring. The
+     size, 300, is written by step 10 of the settings init chain (hle-gaps/4.6.md 4.6.10, where the same loss moved the
+     date prompt's end). The rule `settingsChain` reads that chain on six bodies, E143, E146, E147, E144, E148 and E139.
+     On the others the lab runs H-STOREINIT, one step of it, and **the ring's size is 0 all session long: every message
+     that comes while the application is busy is dropped** (X: read as 0 on E130, E145, E142 and E140). The init itself
+     is on all 19 bodies in one form (X, a byte scan; the rule `eventRing`), and E145's chain is at `0x50298144`, its
+     call of step 10 at `0x502981c1`. The lab now runs that init when PLAY_EXEC is first asked for an edit (command 2)
+     and the size is 0 (**H-EVENTRING**). That is later than the boot does it, on purpose: a session without an edit is
+     as it was.
+
+   *What runs* (X; `test/test_playedit3.mjs`, from the keys to the file, read back by `refs/volume.mjs` and
+   `refs/jpeg.mjs`):
+
+   | | bodies |
+   |---|---|
+   | Resize to 1280 x 960, a shot after it, Resize to 640 x 480 | all thirteen |
+   | Trim, Aspect 16:9 | all thirteen (E148 chooses the aspect with up and down) |
+   | Black & White, Sepia, Saturation +1; Black & White of 2304 x 1728 | all thirteen |
+   | Black & White of 1056 x 792, and of the body's full size (`--jpeg full`) | all thirteen |
+
+   Each file has its JPEGs at their sizes, and they decode. The picture is the source at the place and scale the driver
+   asked for, within the encoder's step, where the source 40 rows off is not; the chroma is what the edit asks; the
+   files before it are unchanged. Without H-EVENTRING (the mutant `no-eventring`) E142 and E145 write the file and stay
+   busy.
+
+   **Tests.** `test_playfuncs.mjs` (the wizard's functions, INFO, the enlarged, index and calendar views, Reset Protect
+   and the slideshow with the mutants `no-effectstart` and `no-playbgm`), `test_imgencold.mjs` and `test_imgcolold.mjs`
+   (no firmware; the first also takes a machine snapshot between a measure's codec end and the block's end, restores it
+   and goes on: the encoder's state is a plain field of the block, `enc_state`), `test_playedit3.mjs`; `test_facts.mjs`
+   has `play_effects`, `play_edits` and `event_ring` of the thirteen.
+
+   **Golden.** No scenario edits a picture or runs these functions. H-EFFECTSTART starts two more tasks in every session
+   with the native play module on the thirteen, so a scenario that counts tasks, instructions or stand-ins there may
+   move. Not run here.
+
+   **Open.**
+   - *The settings init chain on the ten bodies without it* (E134, E137, E142, E140, E125, E145, E133, E130, E129,
+     E132). The mend belongs in `settingsChain` (or the ring's init beside H-STOREINIT), so that the ring has its size
+     from the start. That changes the order of events in most sessions of these bodies, and it may be behind other "the
+     application stays where it is" reports there (?). H-EVENTRING can go then. The E118 family has the same init (E118
+     `0x502b4120`, E120 `0x502a8a99`, E122 `0x502cd3d3`) and no chain either; its ring was not looked at.
+   - *Red-eye Fix, Shadow Adj and e-Portrait's effect* were not followed. E144 opens the second buffer of the Red-eye
+     Fix, bank 36, with size 0 (`0x514bb312`): that wall is still there.
+   - *An encode in two halves* (`0x5034da7e`: scaled and encoded in one go to 3,000,000 pixels and more) is refused by
+     name. No edit asks for it: the second picture is at most 1024 x 768, and the codec alone has no such form (X, to
+     5184 x 3888; 8160 x 6120 on E144).
+   - *A machine snapshot while the codec waits for the next part of a file's stream* (A-IMGPIPEOLD-8) is refused by
+     name: the decoder in the block's `feed` is no plain data. It was so before this finding, and the OM-1's block has
+     the same (`imgpipe.mjs`, its `feed`).
+   - *A stream above its limit* is refused by name, and **an edit of a file of the full size can meet it** (X, `--jpeg
+     full`, the lab's scenes `chart` and `static`): the library takes the stream's scale from the measure, and the lab's
+     encoder then makes more than the limit, 10,077,696 bytes for 5184 x 3888. Saturation +1 stops there on E144 and
+     E148, and on E148 the first entry of Aspect and, in `static`, 3:4. Black & White, Sepia and Aspect 16:9 save on
+     both, and in `chart` Saturation +1 and Aspect 16:9 do on E145 and E130. The handler has a way on (D): at the
+     codec's end it takes +0x070 bit 30 (`0x5035f7c2`), writes +0x060 = 0xc000, takes the length as it is where it is
+     not below +0x2a10, else as -1, and enables the block's end by +0x08c = 0x1000000. What the codec's length words
+     hold then is not known (?), and the next scale comes from them. A mend needs an assumption for that, as A-IMGDEV-5
+     is for the OM-1.
+
+224. **The older pipeline block's forms, its scale to several outputs, and a still computed from its frame**
+   (2026-12-28; `src/dev/pipeform.mjs`, `src/dev/imgpipeold.mjs`, `src/dev/imgdevold.mjs`; D unless tagged).
+
+   **What was open.** The block at `0x9f000000` (S-IMGPIPEOLD) decoded a file and scaled one picture to one place. The
+   library's other uses, a picture to several places (its kind 3) and a still's development (its kind 0), were refused,
+   and the still on the bodies before the OM-1 was the lab's picture whatever `OM_EMU_REC_WB` said.
+
+   **The forms.** The pipeline has three register forms: `om1`, `e144` and `e118`. `src/dev/pipeform.mjs` has each as a
+   table (the masks A and B, each stage's bit, its input field, the writers, the levels' words), and reads an output's
+   route from the words. Checked against the packers E144 `0x50349b97`, E139 `0x5034584c`, E130 `0x503421b9`, E118
+   `0x504717bd` (X). A7 belongs to the map; A8 comes with the map or with the lens' stage 5 alone (X, E144's second
+   noise run, A `0xb105`).
+
+   **The scale to several places** (A-IMGPIPEOLD-11). The library's scale of one image takes one to five destinations
+   (E144 `0x503633ae`, E139 `0x5035f06d`, E130 `0x5035b38c`, E148 `0x50367e24`; D, words X). Each output after the first
+   has a page of its own: its resizer's steps, the axes of its prefilter, five taps, and the reduction's codes before
+   it.
+
+   **A still's goes (X, camapp 3, the lab's exposure).** The library's whole still runs natively on all of them.
+
+   - E139 and E130: one kind 0 (A `0x40003019`, B `0x9e0c`, go `0xc800`), twice: the codec measures, then writes. The
+     output 2 is the view of 1024 x 768. Then a kind 3 from that view (A `0x40003001`, B `0x970c`, go `0x6800`), twice,
+     with the thumbnail as its output 2. Then the codec alone (A 0, go `0x6000`), twice.
+   - E144 and E148 have three goes before these: two of kind 0 (A `0xb019` and `0xb105`) and a kind 4 (A `0x3019`),
+     which make smaller pictures for the noise filter. The last kind 0 (A `0x40003059`, B `0x109e0c`) reads the same
+     frame at `0xb0000000`, has the map on at 1:1 and the filter's level mode 3 (`+0x18c8` = `0x121132`), and names the
+     earlier outputs at `+0x1880..+0x188c`.
+   - The tone tables: one for the three colours at `+0xa400`, or three at `+0xa800`, `+0xac00`, `+0xb000`; the
+     luminance's at `+0xb400` (X, all three bodies). A table that has not changed is not written again, nor are the
+     codec's Huffman tables in a later still (X).
+   - The levels come from the shot's record: four blacks, the clip level and the gains (E144 +28612, +6708, +28518; the
+     fill `0x503feb12`, the white level x 4 at `0x503fed16`; D, X). The lab's shot leaves them 0 on these bodies, and
+     every level would then be 0. The library reads them at its create, before the parameter set (X).
+
+   **The change.** `OM_EMU_REC_WB=develop` now also works on the bodies before the OM-1 under control camapp 3 (opt-in;
+   the default is as before). `src/dev/imgdevold.mjs` reads the goes above and computes the picture with imgdev.mjs's
+   arithmetic; the `.JPG`, its screen picture and its thumbnail are then the block's. `stillLevels`
+   (`src/fw/facts-jpeg.mjs`) reads the levels' places by rule. Assumed, each with a row: A-STAGE8-1 (noise filter and
+   sharpness pass), A-NOISECHAIN-1 (E144's and E148's three runs are noted, not computed), A-LENSDATA-1, A-JPEGJOIN-1,
+   A-OLDFRAME-1, A-OLDENDS-1, A-OLDLEVELS-1 (black 1024, clip 4095, gains 264, 128, 128, 225), with A-DEMOSAIC-1 and
+   A-IMGDEV-1 to -5.
+
+   **Playback after such a still** (A-IMGPIPEOLD-12). The library's driver keeps its words in tables and sends the
+   still's again with playback's requests: the levels `+0x56c..+0x58c`, the codec's encoder `+0x288c`, `+0x2a08`,
+   `+0x2a14..+0x2a2c`, `+0x30c0`, and bits of `+0x2884` (`0x02000002`), `+0x2894` (the upper half) and `+0x9c54`
+   (`0x00040000`) (X, ten bodies). Their units are off in playback's programs, or are the encoder's (I), so the block
+   takes them, but only with a value that a still wrote there and only after one. A session without a computed still
+   refuses each of them as before. The enlarged view of so large a file (5184 x 3888, 4608 x 3456) also enlarges a part
+   of the picture behind the reduction, the map's words in pixels of the reduced picture (X); that stopped before, with
+   `--jpeg full` too (X, E144).
+
+   **Aspect.** Only the 4:3 picture is computed. At another aspect ratio the lab's picture is recorded and the log says
+   why.
+
+   **Memory.** The computed picture (about 130 MB) is let go at the shot's end.
+
+   **Lens data.** The lab's lens gives a still no distortion record and no data for stage 5 (X). With a neutral record
+   put into the request (job +112) or with stage 5 on by data of 0 (R+1492), the map and the stage are on and the
+   picture is the same (A-LENSDATA-1). A record's scale below 1 turns on stage 18 and enlarges the picture. Refused by
+   name: a scale above 1, and a record with coefficients (`+0x8fc`, `+0x900`, `+0x904`), whose curve is not read.
+
+   **Bodies.** Tested: E144, E139, E130, E148. By hand, no test: E142, E140, E137, E134, E133, E125 (a still, PLAY, the
+   index view, the enlarged view, INFO, a second still, MENU, PLAY, a third still, PLAY). E129 and E145 are refused by
+   name: `+0x1040` is `0x1002` there (`0x1003` elsewhere), read as another first site (I). E132 has no camapp 3 shot in
+   the probe, with or without the option. The E118 family has another block and keeps the lab's picture.
+
+   **What was run.** `test_imgdevold.mjs`: units 23/23; sessions E144, E139, E130 14/14, E148 10/10, E129 and E145 1/1;
+   its part `after` (playback after a still, with its control) 20/20 on E144, E139, E130 and E148. 48 patches of the
+   `.JPG` are within 1.5 of the test's own reading of the frame and the firmware's tables; against the row below
+   (control) they are not. `test_pipeform.mjs` units 34/34, packers E144 31/31, E118 29/29; `test_imgpipeold.mjs
+   --units` 97/97, 129/129, its `--kind3` block 50/50 (five runs), `--session` E144 and E130 6/6; `test_imgdev.mjs`
+   units, chain, E143's session 11/11; `test_playcam3.mjs` E144 and E139 (without the option); `bin/test-pure.mjs
+   --facts`.
+
+   **Golden.** Not run. None should move: the still's path is behind the option, and the scale to several places and the
+   part behind the reduction were stops.
+
+   **Open.** The aspect ratios other than 4:3 (E139: the picture begins at another site, 0, 216 for 3:2; E144: the map's
+   centre is not the picture's, `+0x8a0`); the noise filter's and the sharpness's rules; a lens record that bends;
+   E129's and E145's first site; a still above ISO 1600; the stages 11 to 15 and 17 in a still; control camapp 1 (the
+   log says "no live view at its capture" and the lab's picture is recorded); the levels as the camera's own
+   white-balance step would give them on these bodies.
 
 ## Per-body status
 
@@ -7875,7 +8060,7 @@ card), PLAY, INFO, PLAY. Their TFT start keeps the composite's UNWRITTEN error. 
 records S2's file on both, with the firmware's Exif header (finding 83).
 Since 2026-11-11 Delete's eraseCurrent runs natively on both (H-OBJDEL, findings 137 to 140), E147's Card Formatting
 and card input natively at E143's seams (finding 149), E146 has its second card slot (hle-gaps/4.8.md 4.8.12), and
-S-JPEGENC keeps the parameter set's call, the run and Jpeg_Result on both, as on E143 (hle-gaps/4.3.md 4.3.9).
+S-JPEGENC keeps the parameter set's call, the run and Jpeg_Result on both, as on E143 (hle-gaps/4.3a.md 4.3.9).
 
 **E144 (OM-5).** Boots natively to its shooting screen (kernel, display open, settings store, camera application, GUI;
 the kind-2 VSC compositor draws the OSD planes), takes S1, and the player settles running with the shooting screen in

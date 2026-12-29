@@ -40,7 +40,7 @@ import { fileURLToPath } from 'node:url';
 
 export const REPO = fileURLToPath(new URL('../../', import.meta.url)).replace(/\/$/, '');
 export const RECORD_FILE = new URL('./blockcode.json', import.meta.url);
-export const FORMAT = 1, CHEAP = 3;
+export const FORMAT = 2, CHEAP = 3;
 const NOT_RUN = 'not run';                                      // in the record's `open`, beside 'git' and a count of processes
 const PORTS = 'emu/src/fw/ports.mjs', OWN = new Set(['emu/test/blockcode.json', 'emu/test/blocktimes.json']);
 const digest = (s) => createHash('sha256').update(s).digest('hex').slice(0, 16);
@@ -380,15 +380,51 @@ export function makeRecord(names, digests, { files, id }, old = null) {
   return rec;
 }
 
-// ---- the record as a file: a set of blocks is written once, as the ranges of their numbers, and named by its number;
-// a module's items by the set that ran them
+// ---- the record as a file: a set of blocks is written once and named by its number; a module's items by the set that
+// ran them. A set is the ranges of its blocks' numbers in base 36, 'gap' or 'gap-more': the gap from the last range's
+// end, and how many blocks follow the first. Where it is shorter, 'n:' and the ranges in which the set differs from the
+// one n before it in the file: most sets are another one and a few blocks (374 KB of ranges in full were 90 KB so)
+const BACK = 64, b36 = (n) => n.toString(36);
+// marks: a byte for each block, 1 in the set
+const rangesOf = (marks) => {
+  const parts = [];
+  for (let i = 0, end = 0; i < marks.length; i++) {
+    if (!marks[i]) continue;
+    let j = i; while (marks[j + 1]) j++;
+    parts.push(j > i ? `${b36(i - end)}-${b36(j - i)}` : b36(i - end)); i = end = j + 1;
+  }
+  return parts.join(' ');
+};
+export function setsText(sets) {
+  return sets.map((s, n) => {
+    let best = rangesOf(s);
+    for (let k = 1; k <= Math.min(BACK, n) && best.length > 4; k++) {
+      const o = sets[n - k], x = s.map((v, i) => v ^ o[i]);
+      let edges = 0; for (let i = 0; i < x.length && edges < best.length; i++) if (x[i] && !x[i - 1]) edges++;
+      if (edges * 2 > best.length) continue;                 // (a range takes two characters at least)
+      const t = `${b36(k)}:${rangesOf(x)}`;
+      if (t.length < best.length) best = t;
+    }
+    return best;
+  });
+}
+export function setsOf(texts, size) {
+  const sets = [];
+  for (const t of texts) {
+    const [, back, ranges] = /^(?:([0-9a-z]+):)?(.*)$/.exec(t), s = back ? Uint8Array.from(sets[sets.length - parseInt(back, 36)]) : new Uint8Array(size);
+    let at = 0;
+    for (const p of ranges.split(' ').filter(Boolean)) { const [gap, more = 0] = p.split('-').map((x) => parseInt(x, 36)); at += gap; for (const end = at + more + 1; at < end; at++) s[at] ^= 1; }
+    sets.push(s);
+  }
+  return sets;
+}
 export function recordText(rec) {
   const at = new Map(rec.blocks.map((b, i) => [b, i])), sets = [], byText = new Map();
   const ref = (s) => {
-    const v = [...s].map((b) => at.get(b)).filter((x) => x !== undefined).sort((a, b) => a - b), parts = [];
-    for (let i = 0; i < v.length;) { let j = i; while (v[j + 1] === v[j] + 1) j++; parts.push(j > i ? `${v[i]}-${v[j]}` : `${v[i]}`); i = j + 1; }
-    const t = parts.join(' ');
-    if (!byText.has(t)) { byText.set(t, sets.length); sets.push(t); }
+    const v = new Uint8Array(rec.blocks.length);
+    for (const b of s) if (at.has(b)) v[at.get(b)] = 1;
+    const t = rangesOf(v);
+    if (!byText.has(t)) { byText.set(t, sets.length); sets.push(v); }
     return byText.get(t);
   };
   ref([]);
@@ -400,12 +436,12 @@ export function recordText(rec) {
     return [f, by.size ? [e.id, ...uses, Object.fromEntries(by)] : uses.some(Boolean) ? [e.id, ...uses] : [e.id]];
   })), dirs = refs(rec.dirs), body = refs(rec.body);
   return `{"format": ${FORMAT}, "node": ${JSON.stringify(rec.node)},\n"blocks": [\n${rec.blocks.map((b) => ` ${JSON.stringify(b)}`).join(',\n')}],\n`
-    + `"open": {\n${row(rec.open)}},\n"body": {\n${body}},\n"dirs": {\n${dirs}},\n"sets": [\n${sets.map((s) => ` ${JSON.stringify(s)}`).join(',\n')}],\n"files": {\n${files}}}\n`;
+    + `"open": {\n${row(rec.open)}},\n"body": {\n${body}},\n"dirs": {\n${dirs}},\n"sets": [\n${setsText(sets).map((s) => ` ${JSON.stringify(s)}`).join(',\n')}],\n"files": {\n${files}}}\n`;
 }
 export function readRecord(text) {
   const d = JSON.parse(text);
   if (d.format !== FORMAT) throw new Error(`the record's format is ${d.format}, not ${FORMAT}`);
-  const sets = d.sets.map((t) => new Set(t.split(' ').filter(Boolean).flatMap((p) => { const [a, b = a] = p.split('-').map(Number); return d.blocks.slice(a, b + 1); })));
+  const sets = setsOf(d.sets, d.blocks.length).map((s) => new Set(d.blocks.filter((_, i) => s[i])));
   const all = (o) => new Map(Object.entries(o).map(([k, i]) => [k, sets[i]]));
   return {
     node: d.node, blocks: d.blocks, open: new Map(Object.entries(d.open)), body: all(d.body), dirs: all(d.dirs),

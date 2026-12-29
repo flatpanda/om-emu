@@ -128,7 +128,7 @@ export function compare(block, record, L, img) {
 export const COUNTS = {
   E143: { ifd0: [10, 1, 4], exif: [11, 11, 19], ifd1: [4, 0, 1], gps: [1, 0, 0], interop: [2, 0, 0], main: [5, 2, 0], equip: [14, 5, 7], cam: [46, 24, 26], raw: [14, 0, 0], img: [76, 44, 32], foc: [62, 20, 23] },
   E146: { ifd0: [10, 1, 4], exif: [11, 11, 19], ifd1: [4, 0, 1], gps: [1, 0, 0], interop: [2, 0, 0], main: [5, 2, 0], equip: [14, 5, 7], cam: [46, 24, 26], raw: [14, 0, 0], img: [77, 41, 31], foc: [62, 19, 24] },
-  E147: { ifd0: [10, 1, 4], exif: [11, 10, 20], ifd1: [4, 0, 1], gps: [1, 0, 0], interop: [2, 0, 0], main: [5, 2, 0], equip: [14, 5, 7], cam: [44, 26, 26], raw: [14, 0, 0], img: [77, 41, 31], foc: [61, 21, 23] },
+  E147: { ifd0: [10, 1, 4], exif: [11, 10, 20], ifd1: [4, 0, 1], gps: [1, 0, 0], interop: [2, 0, 0], main: [5, 2, 0], equip: [14, 5, 7], cam: [44, 26, 26], raw: [14, 0, 0], img: [77, 41, 31], foc: [61, 20, 24] },   // (0x0313 has a value here since 2026-12-28, as on E146)
 };
 // the entries of each list (D): 4.3.98
 export const ENTRIES = {

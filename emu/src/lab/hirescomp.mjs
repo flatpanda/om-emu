@@ -21,8 +21,9 @@
 //                 taken; the green sites lie between them, where no frame saw anything, and take the mean of the two
 //                 such places beside them or of the two above and below, along whichever way the green round the site
 //                 changes less (of all four where it changes alike).
-//                 What the camera's program does is not read (?): the parameter block's brightness factors, noise
-//                 terms and clip levels are not used, nor is anything done where the scene moved between the frames
+//                 What the camera's program does is read (src/dev/ndsp/hires.mjs, docs/hle-gaps/4.6.md 4.6.43) and not
+//                 done here: the parameter block's brightness factors, noise terms and clip levels are not used, nor
+//                 is anything done where the scene moved between the frames
 //   the place     the frame's pixel (x, y) lies at (2 x - 16, 2 y - 16): REC puts the crop's origin at 2 x setting + 8
 //                 in the composed frame (0x50550073..0x5055009f: settings 12186 and 12202) where a single frame has it
 //                 at setting + 12, so the pixel 12 goes to 24 - 16; the 32 columns and lines too many fall off evenly

@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { writeFileAtomic, TMP_NAME } from './atomic.mjs';
-import { nvramDecode, nvramSave, nvramSaveScpu, nvramSaveScpuMemory, hostNow } from '../src/lab/nvramdoc.mjs';
+import { nvramDecode, nvramSave, nvramSaveAreas, nvramSaveScpu, nvramSaveScpuMemory, hostNow } from '../src/lab/nvramdoc.mjs';
 
 // A save that fails (no space left, a directory that cannot be written, a file that no longer parses) is reported to
 // note(text), once per reason, and the session runs on, as web/nvram.mjs's does: the saves come out of the firmware's
@@ -47,12 +47,14 @@ export function fileNvram(file, { note = () => {} } = {}) {
     file,
     // the document as the file holds it, or the one it did not take; null (none yet)
     doc: current,
-    // {M, E: Uint8Array or null, scpu: {offset: word} or null, clock_offset, clock_status, scpu_words: {index: word}},
+    // {M, E: Uint8Array or null, areas, scpu: {offset: word} or null, clock_offset, clock_status, scpu_words: {index: word}},
     // or null for a camera that never saved; a file of another model is refused
     load() { return nvramDecode(current(), file); },
     // the sub-CPU's memory {clock_offset: its RTC's date less the host's local time in seconds, clock_status, words: the backup registers}
     saveScpuMemory(m) { save((j) => nvramSaveScpuMemory(j, m)); },
     save(name, data) { save((j) => nvramSave(j, name, data)); },
+    // the flash blocks of the stores' banks a write changed (src/lab/nvareas.mjs)
+    saveAreas(changes) { save((j) => nvramSaveAreas(j, changes)); },
     saveScpu(words) { save((j) => nvramSaveScpu(j, words)); },
     // the player's end: a document the file did not take is tried once more; why it is still not kept, or null
     flush() { return unsaved === null ? null : put(unsaved); },

@@ -30,6 +30,9 @@ import { ruleOf } from '../fw/rules.mjs';
 import { bootLoads } from '../fw/sections.mjs';
 import { parseHead } from '../fw/olyfw.mjs';
 import { dpcInit, sioStart, powerTaskStart } from './bodystart.mjs';
+import { bindFactoryStores, startDamageRecorder, lastPowerStep, watchErrorRecords } from './nvstate.mjs';
+import { NvAreas, flashStoresOf, imageGood } from './nvareas.mjs';
+import { maskDocument } from './nvmask.mjs';
 import { resetWatch } from './verdicts.mjs';
 import { nmiReport, coreFaultText } from './nmi.mjs';
 // an om1.scpu command line on stderr (src/dev/scpu.mjs): its value, pc and count
@@ -155,19 +158,21 @@ export const REGISTRY_PRINTS = ['FlD.', 'BlD.', 'ElD.', 'MlD.'];
 // flash
 // images: the registry bootstrap 0x50040aeb validates each store's mirror (format byte at +0, the u16 sum 0, 0x5003f7d4)
 // and copies it into the store (print 'xlR.') or builds the store from its template ('xlD.'); the boot loads the
-// mirrors from NAND before it (0x5000941f -> 0x5003e0a1), which the lab does not run. A save (0x5003f5dd) writes the
+// mirrors from NAND before it (0x5000941f -> 0x5003e0a1), which the lab runs where it keeps the banks (E143, E146,
+// E147: src/lab/nvareas.mjs) and otherwise fills the mirrors from the kept images. A save (0x5003f5dd) writes the
 // store through 0x5003d9da(d0 size, d1 0x10100, a0 source, a1 mirror), or posts it to the flash task (0x5003d95c, the
 // callback a stack argument, which the task calls with the write's result: 0x5003d8eb); 0x5003d9da programs the NAND
 // (controller 0x98d01800) and reads the page back into the mirror (D). The write's op, the post (null: the build's save
 // has no such branch), the save's cache-flush return (null: it flushes none), the mirrors with their sizes, the B
-// store's format and words, the replace-info state 0x5003e4da leaves for a NAND whose M log has no replaced area (the
+// store's format and words, the replace-info state 0x5003e4da leaves for a NAND whose page 0x4f8a0000 lists no replaced area (the
 // pointer pair and the empty page it points to; none on a build without it) and whether the DB init saves restored
 // stores too are read from each build (src/fw/facts.mjs nvramStores; null where the port does not place its functions)
 const NV = fact('nvram', NVRAM_E143) ?? null;
 const STORE_SAVE = A(0x5003F5DD), NAND_WRITE = A(0x5003D9DA), NAND_POST = NV?.post ?? null, STORE_SAVE_CFLUSH_RETURN = NV?.cflush_return ?? null;
 const STORE_MIRRORS = NV?.mirrors ?? {}, REPLACE_INFO = NV?.replace_info ?? [];
-// the DB init's save marks: E and M, and the damage check's print where the build has the check
-const DB_PRINTS = ['ES.', 'MS.', ...(NV?.damage_check ? ['damage_info uninitialized!'] : [])];
+// the DB init's save marks: E and M (the damage check in the save prints nothing once H-DAMAGEINIT has run,
+// src/lab/nvstate.mjs)
+const DB_PRINTS = ['ES.', 'MS.'];
 // the SCPU words the camera keeps across power-off: the clock signature 0x00 (bits 7..2 = 42 once a clock set was
 // verified, 0x5005a59e) and the B store (E143: 0x08..0x3c, 14 words; E118: 0x04..0x3c, 15 words)
 export const B_WORDS = Array.from({ length: NV?.b.words ?? 0 }, (_, i) => NV.b.at + 4 * i), B_FORMAT = NV?.b.format ?? null;
@@ -202,6 +207,11 @@ export function nvramUnsupported() {
     .filter(([, a]) => isUnmapped(a)).map(([what]) => what);
   if (missing.length) return `S-NVRAM's sites are not placed in ${MODEL_INFO.name}'s build (${missing.join(', ')})`;
   return NV === null ? `S-NVRAM: the settings stores' form is not read in ${MODEL_INFO.name}'s build (src/fw/facts.mjs nvramStores)` : null;
+}
+// a kept document as a session's record keeps it: without the passwords store E is known to hold (nvmask.mjs)
+export function nvramMasked(rom, doc) {
+  const f = doc?.areas ? flashStoresOf(rom, NAND_WRITE, K_CFLUSH) : null;
+  return maskDocument(doc, rom, REGISTRY_INIT, f ? f.table.slice(0, 2).map((e) => e.nand) : []);
 }
 // the SCPU's date requests (Sctime, through 0x5005cd17): 0x01 sets it (0x5012c7d9), 0x81 gets it (0x5012c88d), in
 // 9 bytes {u16 year, month, day, hour, minute, second, u16 status} (D); the sub-CPU's RTC keeps it (src/lab/scpudev.mjs
@@ -406,6 +416,12 @@ export class MenuLab extends T.TextDisplayLab {
   // stub_hits: fn only reads and records) makes it a pass-through hook (src/lab/hle.mjs hook); an S-/H- one does not,
   // since fn feeds a stand-in there (S-ACCSAMPLE and S-TPINTWAIT write memory first)
   observe(address, fn, name, pass = name.startsWith('obs-')) { this.hook(address, (hle, r) => { fn(this, r); this.passthrough(r); }, name, pass); }
+  // observe() where a hook may be already: the hook there runs after fn, under its own name
+  observe_too(address, fn, name) {
+    const prev = this.hooks.get(runtime(address));
+    if (!prev) return this.observe(address, fn, name);
+    this.hook(address, (hle, r) => { fn(this, r); prev[0](hle, r); }, prev[1], prev[2]);
+  }
   stack_args(r, n) {
     const call = this.sim.read(r.mdr - 7, 7);
     if (call[0] !== 0xDD && call[2] !== 0xCD) throw new MenuError(`stack arguments at ${where(r.pc)}: not reached by CALL (mdr ${where(r.mdr)})`);
@@ -930,10 +946,14 @@ export class MenuLab extends T.TextDisplayLab {
     // S-NVRAM: the kept state, then the host's local time, read once per session (the clock below advances from it
     // with lab time, so a session is a function of these two and its inputs: src/lab/nvramdoc.mjs records both)
     const nvram = this.env.nvram ?? null, saved = nvram ? nvram.load() : null, hostT0 = nvram ? nvram.now() : null, labT0 = this.lab_time();
+    const f = nvram?.saveAreas && nvramUnsupported() === null ? flashStoresOf(this.env.rom, NAND_WRITE, K_CFLUSH) : null;
+    this.nv_areas = f ? new NvAreas(this, f, saved?.areas ?? null, (changes) => nvram.saveAreas(changes)) : null;
     const loaded = nvram ? this.nvram_load(saved) : null;
     if (nvram) {                                      // S-NVRAM: the stores' saves run natively down to the NAND write
-      this.hook(NAND_WRITE, (h, r) => this._s_nand_write(h, r, false), 'S-NVRAM');
-      if (NAND_POST !== null) this.hook(NAND_POST, (h, r) => this._s_nand_write(h, r, true), 'S-NVRAM (flash task)');
+      if (!this.nv_areas) {                           // (nvareas.mjs: with the banks modelled the write itself runs too)
+        this.hook(NAND_WRITE, (h, r) => this._s_nand_write(h, r, false), 'S-NVRAM');
+        if (NAND_POST !== null) this.hook(NAND_POST, (h, r) => this._s_nand_write(h, r, true), 'S-NVRAM (flash task)');
+      }
     } else {
       this.hook(FLASH_SAVE, (h, r) => this._s_flash_save(h, r), 'S-FLASHSAVE');
       if (nvramUnsupported() === null) {              // S-SETSAVE: a store the firmware saves at once, not kept
@@ -957,6 +977,7 @@ export class MenuLab extends T.TextDisplayLab {
     if (SCPU_BACKUP) {
       this.scpu_dev = this.scpu_native() ? this.scpu_m4(nvram)
         : new ScpuDev(this.scpu_memory, { words: fact('scpu.words', [[2, 0]]), quiet: fact('scpu.quiet', []), image: MODEL_INFO.scpu_lle?.sha256 ?? MODEL_INFO.scpu_sha256 ?? null, scan: this.scan_idle ?? SCAN_IDLE, battery: this.battery ?? null });
+      if (this.pack_kelvin && 'batteryKelvin' in this.scpu_dev) this.scpu_dev.batteryKelvin = this.pack_kelvin;   // S-PACKTEMP
       this.store_log.scpu_frames = this.scpu_dev.frames;
       this.scpu_link = new ScpuLink(this, this.scpu_dev);
       this.scpu_link.bring_up();
@@ -973,12 +994,17 @@ export class MenuLab extends T.TextDisplayLab {
     this.boot_stage();
     this.sections_loaded();
     const reg = this.native(REGISTRY_INIT, null, 'registry bootstrap 0x50040aeb');
-    // with saved images (M, E; B in the SCPU words) the bootstrap restores those stores ('xlR.'); one it rejects is a
-    // broken save, not a blank camera
+    // with saved images (M, E; B in the SCPU words) the bootstrap restores those stores ('xlR.'). One it rejects is a
+    // broken save, not a blank camera, and stops the session here on the bodies without banks. With them (nvareas.mjs)
+    // the firmware's load falls back to the other bank, and with none good it starts at the template as the camera would:
+    // `loaded` follows its choice, and nvram_load names the store in store_log.nvram.rejected
     const wantPrints = REGISTRY_PRINTS.map((p) => (loaded?.has(p[0]) ? p.replace('lD.', 'lR.') : p));
     if (JSON.stringify(reg.prints) !== JSON.stringify(wantPrints) || reg.errlog.length) {
       throw new MenuError(`registry bootstrap: prints ${show(reg.prints)}, errlog ${show(reg.errlog)}; expected ${show(wantPrints)} and none`);
     }
+    // H-DAMAGEINIT and H-F1BLANK, the boot's next steps for what the camera keeps (src/lab/nvstate.mjs)
+    this.damage_recorder = startDamageRecorder(this);
+    this.factory_stores = bindFactoryStores(this, REGISTRY_INIT);
     // The settings init chain, which the boot runs after the registry bootstrap and before the DB init (E143: the
     // chain 0x503dae30 at 0x501e9060, the DB init through 0x501eac35 at 0x501e907b, D), or, where it does not run
     // (settings_chain null), H-STOREINIT: the property store's own module init alone, the chain's sixth call (src/fw/
@@ -1014,9 +1040,7 @@ export class MenuLab extends T.TextDisplayLab {
     else if (this.store_log.flash_save.length !== 1) {
       throw new MenuError(`settings-DB init returned with S-FLASHSAVE hit ${this.store_log.flash_save.length} times, expected once`);
     }
-    // S-NVRAM: the blank path's saves of E and M run natively and print their marks; the flash save calls the damage
-    // check 0x50003d04, which prints and returns while the boot's init 0x50003cf9 (not run by the lab) has not set
-    // (0x97f00264) (D)
+    // S-NVRAM: the blank path's saves of E and M run natively and print their marks
     const dbPrints = nvram && (!loaded.has('M') || NV.restore_saves) ? DB_PRINTS : [];
     // A model whose SCPU keeps no backup words (SCPU_BACKUP false) keeps its backup store B in flash: where its DB
     // reset writes a setting B holds, the write saves B natively and the store save prints its mark "BS." (E144 and
@@ -1030,6 +1054,8 @@ export class MenuLab extends T.TextDisplayLab {
     const dbErrlog = db.errlog.filter(([c]) => !D.EXPECTED_ERRLOG.has(parseInt(c, 16)));
     if ((JSON.stringify(db.prints) !== JSON.stringify(dbPrints) && !backupSave) || dbErrlog.length) throw new MenuError(`settings-DB init: prints ${show(db.prints)}, errlog ${show(dbErrlog.slice(0, 4))}`);
     this.version_store();
+    this.last_power = nvram ? lastPowerStep(this, loaded.has('B'), this.env.start_factor ?? globalThis.process?.env?.OM_EMU_START_FACTOR ?? 0) : null;     // A-BCUT (nvstate.mjs)
+    this.kept_errors = watchErrorRecords(this);
     this.store_log.scpu = this.scpu_registers();
   }
   // S-FWVERSION: the release the camera shows as its Firmware Version and writes in every file's Exif Software. The boot
@@ -1145,15 +1171,17 @@ export class MenuLab extends T.TextDisplayLab {
   // S-NVRAM's boot: the saved images (nvram.load()) into their mirrors (the NAND read the lab does not run), the
   // replace-info state, the SCPU window's backed-up words. Returns the set of restored store letters: M and E for their
   // images, B when the restored words hold an image the bootstrap's check takes (B_WORDS; the mutant nvram-b-unread
-  // leaves B out, the bootstrap check's control)
+  // leaves B out, the bootstrap check's control). store_log.nvram.rejected: the stores the state has something of but no
+  // image that passes the bootstrap's test, which therefore start at their template (nvstate.mjs rejectedText)
   nvram_load(saved) {
     const out = new Set();
-    this.store_log.nvram = { loaded: [], saves: [] };
+    this.store_log.nvram = { loaded: [], saves: [], rejected: [] };
     // at every start, a camera that never saved too: the menu's close saves only while the page's first word counts
     // fewer than 27 replaced areas, and without the words the firmware reads that count at address 0
-    for (const [a, v] of REPLACE_INFO) this.sim.word(a, v);
+    if (this.nv_areas) for (const name of this.load_areas(saved)) out.add(name);
+    else for (const [a, v] of REPLACE_INFO) this.sim.word(a, v);
     if (!saved) return out;
-    for (const [name, [mirror, size]] of Object.entries(STORE_MIRRORS)) {
+    if (!this.nv_areas) for (const [name, [mirror, size]] of Object.entries(STORE_MIRRORS)) {
       const img = saved[name];
       if (!img) continue;
       if (img.length !== size) throw new MenuError(`S-NVRAM: saved store ${name} is ${img.length} bytes, not ${size}`);
@@ -1162,9 +1190,47 @@ export class MenuLab extends T.TextDisplayLab {
     }
     // (SCPU words through CPU stores: the debugger's writes do not reach a device)
     if (saved.scpu) for (const off of SCPU_BACKED) if (saved.scpu[off] !== undefined) this.cpu_store(SCPU + off, saved.scpu[off] >>> 0);
-    if (backupImageValid(B_WORDS.map((off) => this.sim.u32(SCPU + off)), B_FORMAT) && this.mutant !== 'nvram-b-unread') out.add('B');
+    const bWords = B_WORDS.map((off) => this.sim.u32(SCPU + off));
+    if (!backupImageValid(bWords, B_FORMAT)) { if (B_WORDS.some((off) => saved.scpu?.[off])) this.store_log.nvram.rejected.push('B'); } else if (this.mutant !== 'nvram-b-unread') out.add('B');
     this.store_log.nvram.loaded = [...out];
     return out;
+  }
+  // The stores' banks (src/lab/nvareas.mjs, A-NVAREA): the kept blocks, an earlier version's images put among them, the
+  // access answered for them, the boot's load of the stores natively (E143 0x5003e0a1, called at 0x5000941f by CPU 3's
+  // start, whose call H-CPU3JOBS skips) and the flash task started for the saves the firmware posts (0x5003d8eb). A
+  // store is loaded where its mirror then passes the bootstrap's test (0x5003f7d4: the halfwords sum to 0; a spoiled
+  // bank's is the other bank's image, by the firmware's own choice). Returns the letters of those
+  load_areas(saved) {
+    const a = this.nv_areas, f = a.f;
+    this.store_log.nvram.adopted = a.adopt({ M: saved?.M, E: saved?.E });
+    a.hook((name, img, r) => this.area_saved(name, img, r));
+    this.store_log.nvram.load = this.native(f.load, null, `the settings stores' load from flash ${h8(f.load)}`).prints;
+    this.observe(NAND_WRITE, (lab, r) => { lab.nv_write = { from: where(r.mdr), posted: disasm(r.mdr) > f.task && disasm(r.mdr) < f.task + 0x71 }; }, 'obs-nvram-write');
+    const t = [...this.nk.tasks()].filter(([, [en]]) => en === f.task).map(([id]) => id);
+    const state = () => this.nk.state(t[0]);
+    // (the kernel starts it with the static tasks, so it stands ready here, and the lab would end it at its first
+    // dispatch: X, state 2)
+    if (t.length !== 1 || ![0x2, 0x10].includes(state())) throw new MenuError(`S-NVRAM: static tasks with the flash task's entry ${h8(f.task)}: ${show(t.map((id) => [id, this.nk.state(id)]))}, not one ready or dormant`);
+    this.lt.allow.add(f.task);
+    const rc = state() === 0x2 ? 0 : this.nk.svc('act_tsk', { d0: t[0] })[0];
+    if (rc !== 0) throw new MenuError(`S-NVRAM: act_tsk(${t[0]}) of the flash task = ${rc}`);
+    this.settle('S-NVRAM the flash task');
+    if (state() !== 0x4) throw new MenuError(`S-NVRAM: the flash task ${h8(f.task)} is in state 0x${state().toString(16)} after its start, not waiting for a request`);
+    const names = Object.keys(STORE_MIRRORS), good = names.filter((name) => imageGood(this.sim.read(...STORE_MIRRORS[name])));
+    this.store_log.nvram.rejected.push(...names.filter((name) => !good.includes(name) && (saved?.[name] || a.written(name))));
+    return good;
+  }
+  // a store's bank programmed (nvareas.mjs hook): the host keeps the image and the SCPU words beside the areas
+  area_saved(name, img) {
+    this.env.nvram.save(name, img);
+    this.keep_scpu();
+    this.store_log.nvram.saves.push({ store: name, ...this.nv_write });
+  }
+  // the SCPU window's backed-up words to the host, as they stand (B's save changes them alone)
+  keep_scpu() {
+    const scpu = {};
+    for (const off of SCPU_BACKED) scpu[off] = this.sim.u32(SCPU + off);
+    this.env.nvram.saveScpu(scpu);
   }
   // S-NVRAM's clock: the SCPU counter (SCPU_CLOCK) at the sub-CPU's date (seconds since 1970-01-01, 0x5012bf86): the
   // host's local time plus the offset the camera's last clock setting left, as the camera's backed-up clock would read
@@ -1201,11 +1267,10 @@ export class MenuLab extends T.TextDisplayLab {
     const cb = posted ? this.stack_args(r, 1)[0] : 0;
     const img = this.sim.read(r.a0 >>> 0, size).slice();
     this.sim.write(dst, img);
-    const nvram = this.env.nvram ?? null, scpu = {}, save = { store: name, from: where(r.mdr), posted };
+    const nvram = this.env.nvram ?? null, save = { store: name, from: where(r.mdr), posted };
     if (nvram) {
       nvram.save(name, img);
-      for (const off of SCPU_BACKED) scpu[off] = this.sim.u32(SCPU + off);
-      nvram.saveScpu(scpu);
+      this.keep_scpu();
       this.store_log.nvram.saves.push(save);
     } else {
       this.store_log.dropped_saves.push(save);
@@ -1240,7 +1305,7 @@ export class MenuLab extends T.TextDisplayLab {
   // cflush_listed: the returns another stand-in lists for the code it starts (H-WIFISTART's doorbell handler)
   _k_cflush(hle, r) {
     const k = disasm(r.mdr), saves = k === STORE_SAVE_CFLUSH_RETURN && (this.env.nvram || this.mutant !== 'cflush-kept-only');
-    if (k !== K_CFLUSH_RETURN && !knob('cflush_returns', []).includes(k) && !saves && !this.cflush_listed?.has(k)) {
+    if (k !== K_CFLUSH_RETURN && !knob('cflush_returns', []).includes(k) && !saves && !this.cflush_listed?.has(k) && k !== this.nv_areas?.f.flush) {
       const patched = this.patch && this.patch.code(r.mdr) !== null && this.patch.hit((((r.mdr >>> 0) - this.patch.base) | 0) - 1, 1) !== null;
       if (!patched) throw new MenuError(`K-CFLUSH: 0x5004e68a called from ${where(r.mdr)}; only 0x50040863 (return ${h8(K_CFLUSH_RETURN)}) is listed`);
       if (!this.patch_flushes.includes(k)) this.patch_flushes.push(k);

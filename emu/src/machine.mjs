@@ -30,6 +30,7 @@ import { IsPins } from './dev/ispins.mjs';
 import { GioKeyPins } from './dev/gio.mjs';
 import { LensSsc } from './dev/lensssc.mjs';
 import { MecUnit } from './dev/mec.mjs';
+import { StbUnit } from './dev/stbunit.mjs';
 import { Dml } from './dev/dml.mjs';
 import { C3d } from './dev/c3d.mjs';
 import { Pdt } from './dev/pdt.mjs';
@@ -59,6 +60,9 @@ import { setCpuFaults, cpuFaultMode } from './core/cpufaults.mjs';
 import { MaskWatch } from './core/maskwin.mjs';
 import { hex8 } from './util/hex.mjs';
 
+// the devices with the movie encoder, which a session sets into the video unit (src/dev/venc.mjs), as one of them
+const withEncoder = (devices) => (devices.vdec?.encoder ? { ...devices, venc: devices.vdec.encoder } : { ...devices });
+
 export { Unported };
 export class HostStopped extends Error {       // a run or write call after a host error stopped the machine mid-instruction
   constructor(what, cause) {                   // cause: what was thrown, an Error or not (BUS is a plain object)
@@ -81,6 +85,8 @@ export class UnloadedCode extends Error {
 const VIEW_BANK = FACTS[MODEL]?.view_bank ?? null;
 // MM's banks of playback's decoded pictures, likewise (playSpans); null: the board's play_banks, or none
 const PLAY_SPANS = FACTS[MODEL]?.play_spans ?? null;
+// where its edits put their pictures before the OM-1, likewise (playEdits)
+const PLAY_EDITS = FACTS[MODEL]?.play_edits ?? null;
 // MM's pool of the play module's work buffers, likewise (editPool), where the board gives none
 const EDIT_POOL = FACTS[MODEL]?.edit_pool ?? null;
 // the learning data of MDET's kind on the bus, on a body whose MDET runs (facts 'mdet', src/fw/facts.mjs mdetFacts):
@@ -247,7 +253,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
     write: (a, v, w, dbg) => { const off = a - ISC; if (w !== 1 || (off % ISC_STRIDE)) unknown('isc', 'write', ISC, off, w, v, dbg); isc[off / ISC_STRIDE] = v; } } });
   const lclock = new Clock();
   const range = (key) => (boardKnows(key) ? BOARD[key] : null);
-  const bus = new Bus(m, { play_banks: range('play_banks'), edit_pool: range('edit_pool') ?? EDIT_POOL, lv_bank: BOARD.lv_bank, view_bank: VIEW_BANK, play_spans: PLAY_SPANS,
+  const bus = new Bus(m, { play_banks: range('play_banks'), edit_pool: range('edit_pool') ?? EDIT_POOL, lv_bank: BOARD.lv_bank, view_bank: VIEW_BANK, play_spans: PLAY_SPANS, play_edits: PLAY_EDITS,
     work_pool: range('work_pool'), hires_pool: range('hires_pool'), still_pool: range('still_pool'), raw_bank: range('raw_bank'), gnd_pool: range('gnd_pool'),
     noise_pool: range('noise_pool'),
     text_buffer: range('text_buffer'), learning: LEARNING && [LEARNING.dest, LEARNING.dest + LEARNING.size], dma_only: boot?.memory ?? null });
@@ -283,7 +289,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   // its +0x00 and +0x68, D), which takes the writes when it is built
   const lensUnits = (units) => units.filter((u) => !(audio && u.base === BOARD.audio.port));
   const lensSsc = boardKnows('lens') ? new LensSsc(m, intc, bus, { ...BOARD.lens, units: lensUnits(BOARD.lens.units) }) : null;
-  // the shutter mechanism's unit and the strobe's control unit, on the boards that give them (src/dev/mec.mjs)
+  // the shutter mechanism's unit, on the boards that give it (src/dev/mec.mjs)
   const mecUnit = boardKnows('mec') ? new MecUnit(m, BOARD.mec) : null;
   const dpc = boardKnows('dpc') ? new DpcTriggers(m, intc, BOARD.dpc) : null;
   const engine = new Engine(m, bus, intc);
@@ -354,6 +360,9 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   // the movie decoder's units at 0x99400000, on a board that gives them (src/dev/vdec.mjs S-VDEC; passive until the
   // firmware starts an operation), after every other source of the lab clock, whose order stays
   const vdec = boardKnows('vdec') ? new Vdec(m, lclock, intc, bus, BOARD.vdec) : null;
+  // the strobe's trigger unit, on a board that gives it (src/dev/stbunit.mjs; passive until the firmware starts a light),
+  // last of the lab clock's sources
+  const stbUnit = boardKnows('stb') ? new StbUnit(m, lclock, intc, BOARD.stb, stubWord, sched) : null;
   // the dial encoder block, on a board that gives it (src/dev/encoder.mjs; passive until the firmware writes it; no
   // clock source: a count moves only when the lab turns a channel)
   const encoder = boardKnows('encoder') ? new Encoder(m, intc, BOARD.encoder) : null;
@@ -472,7 +481,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   Object.assign(m, {
     cores,
     devices: { intc, timer, engine, vsc, bus, stub, scpu, clock: lclock, ...(hdmiPort ? { hdmi: hdmiPort } : {}), ...(usbDev ? { usb: usbDev } : {}), ...(audioPort ? { audio: audioPort } : {}), ...(linkPins ? { linkpins: linkPins } : {}), ...(isPins ? { ispins: isPins } : {}), ...(gioKeys ? { gio_keys: gioKeys } : {}),
-      ...(lensSsc ? { lens: lensSsc } : {}), ...(mecUnit ? { mec: mecUnit } : {}), ...(dpc ? { dpc } : {}), ...(dml ? { dml } : {}), ...(c3d ? { c3d, c3d_core: c3d.core } : {}), ...(pdt ? { pdt } : {}), ...(ems1 ? { ems1 } : {}),
+      ...(lensSsc ? { lens: lensSsc } : {}), ...(mecUnit ? { mec: mecUnit } : {}), ...(stbUnit ? { stbunit: stbUnit } : {}), ...(dpc ? { dpc } : {}), ...(dml ? { dml } : {}), ...(c3d ? { c3d, c3d_core: c3d.core } : {}), ...(pdt ? { pdt } : {}), ...(ems1 ? { ems1 } : {}),
       ...(imgpro ? { imgpro } : {}), ...(imgpipe ? { imgpipe } : {}), ...(pwrdom ? { pwrdom } : {}), ...(ca53 ? { ca53 } : {}), ...(suspend ? { suspend } : {}), ...(imgpipeold ? { imgpipeold } : {}), ...(imgpro11 ? { imgpro11 } : {}), ...(imgpro12 ? { imgpro12 } : {}), ...(imgsat ? { imgsat } : {}), ...(cic ? { cic } : {}), ...(snor ? { snor } : {}), ...(nand ? { nand } : {}), ...(dspeng ? { dspeng } : {}), ...(pfc ? { pfc } : {}), ...(uart ? { uart } : {}), ...(vdec ? { vdec } : {}), ...(timer2 ? { timer2 } : {}), ...(adc ? { adc } : {}), ...(encoder ? { encoder } : {}),
       ...(persio ? { persio } : {}), ...(ca53lz4 ? { ca53lz4 } : {}), ...(sched ? { sched } : {}), ...(mtime ? { time: mtime } : {}), ...(coreWake ? { corewake: coreWake } : {}) },
     // the time option's state: {nsPerInsn, quantum, cores (the rule), retired (the instructions the machine counted
@@ -705,6 +714,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
     dbgByte(a) { live(); return mem.dbgByte(a); },      // the byte, the same way
     dbgWrite(a, bytes) { live(); runnable('dbgWrite'); notPaused('dbgWrite'); mem.dbgWrite(a, bytes); },
     failed() { return failed; },
+    current() { return gen === generation; },    // no newer machine has taken its place, and it is not ended
     stderrTail(size = 600) { const t = stderrLines.join('\n').trim(); return t.slice(Math.max(0, t.length - size)); },
 
     // ---- the debug API's machine side (src/debug/). Every hook is off at creation and costs nothing while off.
@@ -783,7 +793,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
       const cpuS = {};
       for (const k of Object.keys(S)) if (k !== 'intc') cpuS[k] = S[k];
       return { gen: myGen, mem: mem.memSnapshot(), R: R.slice(), S: cpuS, interp: interpState(),
-        devices: snapshotDevices(this.devices, [m, ...Object.values(this.devices), ...busViews, rom], mem.buf),
+        devices: snapshotDevices(withEncoder(this.devices), [m, ...Object.values(withEncoder(this.devices)), ...busViews, rom], mem.buf),
         cores: cores !== null ? cores.snapshot() : null,
         isc: isc.slice(), stderrLines: stderrLines.slice(), stderrBase, stats: { ...stats }, pendingDebug,
         strict: strict?.save?.() ?? null };
@@ -796,7 +806,9 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
       for (const [k, v] of Object.entries(snap.S)) S[k] = v;
       setInterpState(snap.interp);
       flushDecode();
-      restoreDevices(this.devices, snap.devices);
+      const devs = withEncoder(this.devices);
+      if (!Object.hasOwn(snap.devices, 'venc')) delete devs.venc;           // set since the snapshot: vdec forgets it
+      restoreDevices(devs, snap.devices);
       if (cores !== null) cores.restore(snap.cores);
       isc.set(snap.isc);
       stderrLines.length = 0; stderrLines.push(...snap.stderrLines); stderrBase = snap.stderrBase;

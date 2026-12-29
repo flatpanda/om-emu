@@ -126,8 +126,9 @@ export async function standinsUnits() {
   const cpu1Src = fs.readFileSync(path.join(EMU, 'src/lab/cpu1.mjs'), 'utf8').match(/\bstandIns\b[^;]*;/g) ?? [];
   ok(cpu1Src.join() === 'standIns = [...CPU1_ALONE_STAND_INS];', `CPU 1 alone's own list: ${cpu1Src.join(' ')}`);
   // the recorder's list is what ran, in REC_STAND_INS's order, with the closed sessions' (rec.mjs recStandIns,
-  // docs/hle-gaps/4.3.md 4.3.67); every label rec.mjs and rawedit.mjs mark as run is one of REC_STAND_INS, and each of those is marked
-  const recSrc = ['rec', 'rawedit'].map((n) => fs.readFileSync(path.join(EMU, `src/lab/${n}.mjs`), 'utf8')).join('\n');
+  // docs/hle-gaps/4.3.md 4.3.67); every label rec.mjs, rawedit.mjs, focusrun.mjs and the older
+  // bodies' still (dev/imgdevold.mjs) mark as run is one of REC_STAND_INS, and each of those is marked
+  const recSrc = ['lab/rec', 'lab/rawedit', 'lab/focusrun', 'dev/imgdevold'].map((n) => fs.readFileSync(path.join(EMU, `src/${n}.mjs`), 'utf8')).join('\n');
   const marked = new Set([...[...recSrc.matchAll(/(?:this|rec)\.ran\.add\('([^']+)'\)/g)].map((m) => m[1]),
     ...[...recSrc.matchAll(/for \(const n of \[([^\]]+)\]\) (?:this|rec)\.ran\.add\(n\)/g)].flatMap((m) => [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]))]);
   // (the two live exposures under control camapp 1 mark theirs in liveshot.mjs)
@@ -144,11 +145,15 @@ export async function standinsUnits() {
   // the through image's frames run by default since 2026-12-28 (--lv-frames auto): no text says they need the option given
   const asks = Object.entries(rows).filter(([, x]) => x.includes('--lv-frames')).map(([k, x]) => [k, /--lv-frames auto/.test(x)]);
   ok(asks.length >= 6 && ['S-TAKEBC', 'S-PDT', 'S-EMS1'].every((k) => asks.some(([l]) => l === k)) && asks.every(([, named]) => named), `the texts that tell of --lv-frames name its default, auto: ${JSON.stringify(asks)}`);
-  // what the shot's fills leave out on the 16 older bodies is said in their row, so that a file's Flash 0 is not taken for
+  // what the shot's fills leave out on the 16 older bodies is said in their row, so that a file's gains are not taken for
   // a camera's (docs/model-survey.md finding 221; the values: test_exifold.mjs NOT_FILLED). The control: the row without it
-  const leaves = (row) => ["strobe sequence's own fill of the record is not run", 'Flash is 0', 'flash mode (0400)', '1200, 1201', 'white balance gains (0100)', '(H-RECWB) is not run'].filter((x) => !row.includes(x));
+  const leaves = (row) => ['white balance gains (0100)', '(H-RECWB) is not run'].filter((x) => !row.includes(x));
   const [fills, from] = [rows['H-TAKEFILLS'], rows['H-TAKEFILLS'].indexOf("Not a camera's values")];
-  ok(leaves(fills).length === 0 && leaves(fills.slice(0, from)).length === 6, `H-TAKEFILLS's row names the values no fill gives on the older bodies; not in it: ${leaves(fills).join('; ') || 'none'}`);
+  ok(leaves(fills).length === 0 && leaves(fills.slice(0, from)).length === 2, `H-TAKEFILLS's row names the values no fill gives on the older bodies; not in it: ${leaves(fills).join('; ') || 'none'}`);
+  // a name has one row in a table: of two in one object the later alone would be shown
+  const twice = (t) => [...t.matchAll(/^  "([SHAK]-[A-Z0-9-]+)":/gm)].map((m) => m[1]).filter((k, i, l) => l.indexOf(k) !== i), tables = fs.readdirSync(path.join(EMU, 'src/lab')).filter((f) => f.endsWith('.mjs'));
+  const doubled = tables.flatMap((f) => twice(fs.readFileSync(path.join(EMU, 'src/lab', f), 'utf8')).map((k) => `${f} ${k}`));
+  ok(doubled.length === 0 && twice('  "S-A": "x",\n  "S-A": "y",').length === 1, `no stand-in has two rows in one module: ${doubled.join(', ') || 'none'}`);
   // the C3D core's rows are in STAND_INS itself, once: the core runs without the camera application, and screensDoc() reads that table alone
   const C3D = ['S-SMAPHF', ...['FILTER', 'ROUND', 'SAMPLE', 'CURVE', 'SURFACE', 'TIME', 'CLOCK', 'DONE'].map((x) => `A-C3D-${x}`)];
   ok(missingRows(C3D, STAND_INS).length === 0 && C3D.every((k) => !(k in CAMAPP_STAND_INS)), `the C3D core's ${C3D.length} rows in STAND_INS: without one ${missingRows(C3D, STAND_INS).join(' ') || 'none'}, in the camera application's table too ${C3D.filter((k) => k in CAMAPP_STAND_INS).join(' ') || 'none'}`);

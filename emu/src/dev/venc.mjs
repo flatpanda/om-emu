@@ -1,8 +1,10 @@
 // The movie encoder of the unit at 0x99400000 (src/dev/vdec.mjs's, the decoder's; docs/hle-gaps/4.3.md 4.3.115), which
-// CPU 1's AV middleware drives for a recording (CAvpiVenH264ProgressiveEncode). Its operations are those of group 9
+// CPU 1's AV middleware drives for a recording (CAvpiVenH264ProgressiveEncode; --mvr avm) and for a time-lapse movie. Its operations are those of group 9
 // (+0x4000 and +0x8000 = 0x89b0, bits 8..11), the decoder's of group 13. S-VENC stands in for both halves on unit 0: it
 // takes the orders and the types the firmware gives the pictures, and answers with an H.264 stream of its own
-// (src/dev/h264enc.mjs), grey pictures in that order. Evidence as in vdec.mjs: D read, X from a 3840 x 2160 recording
+// (src/dev/h264enc.mjs) in that order: grey pictures, or, where the image pipeline's model made the planes a job names
+// (the time-lapse movie's; docs/hle-gaps/4.8.md 4.8.62), those at each intra picture. Evidence as in
+// vdec.mjs: D read, X from a 3840 x 2160 recording
 // at 59.94 a second on E143, whose addresses these are.
 //
 //   main half: one job a picture, +0x4004 written last (X), IRQ 304
@@ -26,17 +28,20 @@
 //             ahead of an intra picture, and the muxer makes the file's avcC of them (X)
 //   the rest: the encoder's configuration, stored (STORAGE). None of it changes what comes out
 // S-VENC's assumptions: A-VENCDONE (the results' codes above, and a status bit 0 as A-VDECDONE), A-VENCTIME (JOB_NS a
-// job of each half), A-VENCPIC (the picture is grey: the planes named are not read, as nothing in the lab makes them),
+// job of each half), A-VENCPIC (the picture is grey where nothing in the lab made the planes named; made ones are read
+// and coded at an intra picture alone, by QP, coarser where they do not fit UNIT_MOST or the job's room),
 // A-VENCSTAT (the statistics 0, the main half's bytes WRITTEN: what the rate control makes of them reaches only words
 // that are stored).
-// Refused by name: another group's operation, a type or an order that does not follow (a picture between intra ones
+// Refused by name: H.265, whose operations are of group 10 (0x8ab0; 0x517456ee, 0x51745eb1, D), another group's operation, a type or an order that does not follow (a picture between intra ones
 // that is intra too but starts no new count, a B picture's or P picture's bits that differ in the two halves), a BACD
 // job without the main half's result, an access unit past the limit, a job while one of the same half runs.
-import { delimiter, greySlice, mainPps, mainSps } from './h264enc.mjs';
+import { intraPicture, withId } from '../lab/h264enc.mjs';
+import { FRAME_NUM_BITS, POC_BITS, delimiter, greySlice, mainPps, mainSps } from './h264enc.mjs';
 import { hex8 } from '../util/hex.mjs';
 
 const range = (lo, hi) => Array.from({ length: (hi - lo) / 4 + 1 }, (_, i) => lo + 4 * i);
-const MAIN = 0x4000, BACD = 0x8000, OP = 4, GROUP = 9;
+const MAIN = 0x4000, BACD = 0x8000, OP = 4, GROUP = 9, HEVC = 10;
+const PLANE_Y = 0x20, PLANE_C = 0x24;
 const SOURCE = 0x28, SIZE = 0x3c, INPUT = 0xb0, OUTPUT = 0xb8, LAST = 0xc4, LIST = 0x200, COUNT = 0x204, UNITS = 0x20c;
 const START_M = 0x00, START_B = 0xa0, IDLE_M = 0x08, RESET_B = 0xa8, IE = 0x1c, ENABLE_M = 0x80, ENABLE_B = 0xe0;
 const FRAME_NUM = 0x41b8, ORDER = 0x41bc, UPPER_NOW = 0x418;
@@ -55,12 +60,13 @@ const DONE = 1, ENABLED = 3, WRITTEN = 0x1000;
 const KIND = ['I', 'B', 'P'], SLICE = [0, 2, 1];             // +0x41bc's types; their numbers in h264enc.mjs
 // A-VENCTIME: 1 ms of lab time a job, as the decoder's (I: the two overlap, and a picture has 1/60 s)
 export const JOB_NS = 1e6;
-const KEPT = 16;
+const KEPT = 16, QP = 22, QP_STEP = 4, QP_MOST = 50, UNIT_MOST = 2 * 2 ** 20;   // (the lab's movie file's own: movfile.mjs)
 
 export class Venc {
-  // vdec: the unit (its registers, its two status words and its interrupts)
-  constructor(vdec) {
-    this.v = vdec; this.bus = vdec.bus; this.clock = vdec.clock;
+  // vdec: the unit (its registers, its two status words and its interrupts); pipe: the image pipeline, whose pictures
+  // are real ones, or null
+  constructor(vdec, pipe = null) {
+    this.v = vdec; this.pipe = pipe; this.made = 0; this.bus = vdec.bus; this.clock = vdec.clock;
     this.waiting = [];                 // the main half's results that no BACD job has taken yet, as main_job has them
     this.main = { due: Infinity, job: null, answer: null };
     this.bacd = { due: Infinity, job: null, answer: null };
@@ -73,7 +79,8 @@ export class Venc {
   }
   at(off) { return this.v.regs.get(off) ?? 0; }
   // whether a half is the encoder's: the group in its control word
-  mine(base) { return (this.at(base) >>> 8 & 15) === GROUP; }
+  mine(base) { return this.group(base) === GROUP; }
+  group(base) { return this.at(base) >>> 8 & 15; }
   // a read the encoder answers, or null for the decoder's rules
   read(off) {
     if (RESULT_M.has(off) && this.mine(MAIN)) return this.result(this.main, off);
@@ -90,6 +97,9 @@ export class Venc {
     // (at its set-up the driver writes the word back as it read it, with the half's start word 0: no job, X)
     for (const [base, start] of [[MAIN, START_M], [BACD, START_B]]) {
       if (off === base + OP && this.mine(base) && this.at(start) === 0) { this.v.regs.set(off, value); return true; }
+    }
+    for (const base of [MAIN, BACD]) {
+      if (off === base + OP && this.group(base) === HEVC) return this.no(off, value, base === MAIN ? 'main half' : 'BACD half', 'H.265 (the operation group 10) is not modelled');
     }
     if (off === MAIN + OP && this.mine(MAIN)) { this.main_job(off, value); return true; }
     if (off === BACD + OP && this.mine(BACD)) { this.stream_job(off, value); return true; }
@@ -120,10 +130,32 @@ export class Venc {
     if (kind === 0 && (n || frame_num)) return no(`${what}: an intra picture that starts no new count`);
     if (size[0] % 16 || size[1] % 2 || size[0] > 4096 || size[1] > 2304) return no(`a picture of ${size.join(' x ')}`);
     this.v.regs.set(off, value);
-    this.main.job = { kind, n, frame_num, size, out: this.at(SOURCE) };
+    this.main.job = { kind, n, frame_num, size, out: this.at(SOURCE), planes: kind === 0 ? this.planes_of(size) : null };
     this.main.answer = null; this.main.due = this.clock.t + JOB_NS;
     this.jobs += 1;
     return undefined;
+  }
+  // the planes [Y, C] of the job's picture in whole macroblocks, its last row repeated, where the image pipeline's model
+  // made them, or null. They are read as the job starts: the firmware has two buffers in turn (X)
+  planes_of([w, h]) {
+    const y = this.at(PLANE_Y) >>> 0, p = this.pipe?.pictures_made.get(y);
+    if (!p || p.c !== this.at(PLANE_C) >>> 0 || p.pitch < w) return null;
+    const high = 16 * Math.ceil(h / 16), Y = new Uint8Array(w * high), C = new Uint8Array(w * high / 2);
+    for (const [out, from, rows, have] of [[Y, y, high, h], [C, p.c, high / 2, h / 2]]) {
+      if (!this.bus.span(from, (have - 1) * p.pitch + w)) return null;
+      for (let j = 0; j < rows; j++) this.bus.read(from + Math.min(j, have - 1) * p.pitch, out, j * w, w);
+    }
+    return [Y, C];
+  }
+  // an intra picture's slice: its planes', at the finest quantizer whose bytes fit `room`, or grey
+  slice(p, room) {
+    const id = this.intra % 2;
+    if (p.planes === null) return greySlice(SLICE[p.kind], p.size, { frame_num: p.frame_num, n: p.n, id });
+    let unit = null;
+    for (let qp = QP; qp <= QP_MOST && (unit === null || unit.length > Math.min(room, UNIT_MOST)); qp += QP_STEP) {
+      unit = intraPicture(p.size, qp, FRAME_NUM_BITS, { planes: p.planes, order: POC_BITS }).unit;
+    }
+    return withId(unit, 2 - id, FRAME_NUM_BITS);                  // (never the number of a grey one beside it)
   }
   // an operation's bits 12 and 13 say the type too, in both halves
   agrees(op, kind) { return (op >>> 13 & 1) === (kind ? 1 : 0) && (op >>> 12 & 1) === (kind === 1 ? 1 : 0); }
@@ -140,9 +172,10 @@ export class Venc {
     }
     if (!this.agrees(value, p.kind)) return no(`the operation is not a picture's of the type ${KIND[p.kind]}`);
     if (this.at(LIST) !== 2) return no(`+0x200 ${hex8(this.at(LIST))}: only with the list of NAL units`);
-    const intra = p.kind === 0, units = [delimiter(SLICE[p.kind]), ...(intra ? [mainSps(p.size), mainPps()] : []),
-      greySlice(SLICE[p.kind], p.size, { frame_num: p.frame_num, n: p.n, id: this.intra % 2 })];
-    const bytes = units.reduce((k, u) => k + 4 + u.length, 0), last = this.at(LAST);
+    const intra = p.kind === 0, last = this.at(LAST), all = (list) => list.reduce((k, u) => k + 4 + u.length, 0);
+    const units = [delimiter(SLICE[p.kind]), ...(intra ? [mainSps(p.size), mainPps()] : [])];
+    units.push(this.slice(p, last + 1 - to - all(units) - 4));
+    const bytes = all(units);
     if (to + bytes - 1 > last || !this.bus.span(to, bytes)) {
       return no(`${bytes} bytes at ${hex8(to)}, whose last byte is ${hex8(last)}`);
     }
@@ -151,6 +184,7 @@ export class Venc {
     this.bacd.job = { ...p, to, bytes, units, t_ns: this.clock.t };
     this.bacd.answer = null; this.bacd.due = this.clock.t + JOB_NS;
     if (intra) this.intra += 1;
+    if (p.planes) { this.made += 1; this.bacd.job.planes = null; }
     return undefined;
   }
   // the lab clock: a half's job ends, its result, its status bit and its interrupt
@@ -176,5 +210,5 @@ export class Venc {
     }
     v.update();
   }
-  status() { return { jobs: this.jobs, pictures: this.pictures, bytes: this.bytes, intra: this.intra }; }
+  status() { return { jobs: this.jobs, pictures: this.pictures, bytes: this.bytes, intra: this.intra, made: this.made }; }
 }

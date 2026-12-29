@@ -76,7 +76,7 @@ export async function jpegFullUnits() {
   // by tiles as in one piece, without noise, which is each tile's own
   const view = (focus_m, ev = 0) => ({ scene: testScene('still', { noise: 'off', focus_m, comp_ev: ev, ...(ev && { mode: 'auto' }) }), t: 1, window: null, frame_no: 3 });
   const near = view(2), away = view(30);
-  for (const [what, v] of [['one scene', near], ['a stack', { ...near, stack: [near, away] }], ['a merge', { ...near, merge: [near, view(2, -2)] }]]) {
+  for (const [what, v] of [['one scene', near], ['a merge', { ...near, merge: [near, view(2, -2)] }]]) {
     const draw = (tile, of = v) => rowsOf(sceneRows(of, [640, 480], 640, { scale: 2, tile }), 640, 480), a = draw(64), b = draw(1024), c = draw(1024, v === near ? away : near), diff = (p, q) => { let m = 0, k = 0; p.forEach(([r], y) => r.forEach((s, x) => { const d = Math.abs(s - q[y][0][x]); m = Math.max(m, d); k += d > 2; })); return [m, k]; };
     ok(diff(a, b)[1] < 640 * 480 * 0.002 && diff(b, c)[1] > 640 * 480 * 0.02, `${what} by tiles of 64 and in one: [most, pixels over 2 levels] ${diff(a, b)}, (control) another view ${diff(b, c)}`);
   }

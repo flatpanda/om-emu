@@ -17,15 +17,6 @@ export const STOPS = [
   // the native lens: one DOWN more to reach it than with S-LENS, where Pixel Mapping is grey, X)
   ...[['E118', 4], ['E120', 2], ['E122', 2]].map(([m, n]) => row(m, 'frozen', `menu down*3 right down*10 ok down*${n} ok down ok wait:1000 menu s1`,
     'model-survey.md finding 212', 'MENU and S1 leave SS_MENU/ID_ST_MENU')),
-  // the display changed (LV or the eye) on the ART or SCN selection or in Live Guide: the GUI takes no connect message
-  // in these states, and what the application does there on the camera is not read
-  ...[['E118', 'lv switch:mode_dial=5 wait:300 lv'], ['E120', 'lv switch:mode_dial=1 wait:300 lv'], ['E122', 'switch:mode_dial+1 ok lv'],
-    ['E125', 'lv switch:mode_dial=3 wait:300 lv'], ...['E137', 'E144', 'E148'].map((m) => [m, 'lv switch:mode_dial=2 wait:300 lv'])]
-    .map(([m, script]) => row(m, 'stop', script, 'model-survey.md finding 212', 'ConnectChangePlay did not run')),
-  // LV within 300 ms of a turn of E137's mode dial: the GUI's ConnectChangePlay runs and sets no connect state in the step
-  row('E137', 'stop', 'switch:mode_dial=0 lv', 'model-survey.md finding 212', 'on evf: SetConnectState []'),
-  // E120's screen of the |o| button (panel 27) after two turns of the mode dial and OK: the switch ends on panel 10
-  row('E120', 'stop', 'lvkey switch:mode_dial+1*2 ok lv', 'model-survey.md finding 212', 'the re-entry landed on GUI state 0x0108 panel 10'),
   // High Res Shot in its handheld form, as the button of a shortcut or the function of one chooses it here: S-RELSEQ takes
   // the tripod's alone (E134's arrows choose that one)
   ...[['E144', 'shortcut main_dial:-1 s2'], ['E148', 'exp s2']]

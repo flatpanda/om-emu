@@ -80,8 +80,8 @@
 // what it has. The BACD job writes nothing at +0xb8: with bit 7 clear the driver does not take it. An offset not
 // listed, a width other than 4, an answer read before a job's end and a debugger write are UNKNOWN too: a bus error,
 // printed for a CPU access.
-// The unit encodes too, by operations of group 9 (src/dev/venc.mjs S-VENC): only with this.encoder set, which --mvr avm
-// does; without it such an operation and its registers are refused as any other.
+// The unit encodes too, by operations of group 9 (src/dev/venc.mjs S-VENC): only with this.encoder set, by the
+// movie editor's start (playmod.mjs H-MOVESTART) or --mvr avm; without it such an operation and its registers are refused as any other.
 // A-VDEC-1 (I): a word reads 0 before the first write, and the two resets are over at once.
 import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';
 import { hex8 } from '../util/hex.mjs';

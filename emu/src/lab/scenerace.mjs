@@ -172,7 +172,7 @@ const bikes = Object.fromEntries(Object.entries(BIKES).map(([name, p]) => {
   const shapes = motorcycle(p), box = boundsOf(shapes), all = box.map((v, i) => (i < 2 ? Math.min(v, SHADE[i]) : Math.max(v, SHADE[i])));
   const moved = ([x0, y0, x1, y1]) => [x0, y0 - EYE, x1, y1 - EYE], pattern = patternOf(shapes, all, [0, EYE], 0.1);
   return [name, { pattern, extents: [moved(all).map((v, i) => v + (i < 2 ? -pattern.reach : pattern.reach))],
-    subject: { subject: 'motorsports', extent: moved(box), parts: { helmet: moved(boundsOf(shapes.filter((s) => s.part === 'helmet'))) } } }];
+    subject: { subject: 'motorsports', group: 2, extent: moved(box), parts: { helmet: moved(boundsOf(shapes.filter((s) => s.part === 'helmet'))) } } }];
 }));
 const each = (of) => Object.fromEntries(Object.entries(bikes).map(([name, b]) => [name, b[of]]));
 // for scene.mjs: PATTERNS, EXTENTS and SUBJECTS

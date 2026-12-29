@@ -60,7 +60,7 @@ import { BUS } from '../src/core/mem.mjs';
 import { openVolume } from '../refs/volume.mjs';
 import { decodeJpeg } from '../refs/jpeg.mjs';
 import { MODEL, MODEL_INFO } from '../src/fw/model.mjs';
-import { recTaskIds, recWbCache } from '../src/fw/facts-rec.mjs';
+import { recTaskIds, recTaskQueue, recWbCache } from '../src/fw/facts-rec.mjs';
 
 // the .ORF's Model on each body (test_storage.mjs EXIF_BODY's)
 const MODELS = { E143: 'OM-1', E146: 'OM-1MarkII', E147: 'OM-3' };
@@ -116,6 +116,9 @@ export function cicUnits() {
   const table = (names) => Buffer.concat(names.map((n, k) => Buffer.from([...n.padEnd(24, '\0')].map((c) => c.charCodeAt(0)).concat(27 + k, 0))));
   const REC = ['REC_FILE', 'REC_IMAGE', 'REC_MAIN', 'REC_PREPRO'], one = table([...REC, 'REC_X', 'REC_RAWNR', '']), ids = JSON.stringify(recTaskIds(one));
   ok(ids === '{"main":29,"prepro":30,"rawnr":32}' && recTaskIds(table([...REC, '', ''])).rawnr === null, `REC's task ids by their names: ${ids}`);
+  // the queue a REC task's opening reads, on made code; controls: another load, another opening
+  const task = (load, first = 0xcf) => Uint8Array.of(first, 0xf0, 0xfa, 0xfe, 0x10, 0x27, 0x31, 0x50, 0x80, 0xfc, load, 0xa0, 0x32, 0x04, 0x60, 0);
+  ok(recTaskQueue(task(0xac), 0x50000000) === 0x600432a0 && recTaskQueue(task(0xa0), 0x50000000) === null && recTaskQueue(task(0xac, 0xce), 0x50000000) === null, `a task's queue word by its opening: ${recTaskQueue(task(0xac), 0x50000000)?.toString(16)}`);
   ok([Buffer.concat([one, one]), table([...REC].reverse())].every((b) => /tables of REC's task names, want one/.test(recTaskIds(b).skip)), "(control) two tables, or another order, are refused");
   // facts-rec.mjs recWbCache on its code made here; controls: the code twice, and a loop that ends another way
   const code = (end) => Buffer.from([0xcb, 0xfc, 0x08, 0x34, 0x12, 0, 0, 0x04, 0xfa, 0xe2, 0xff, 0xff, 0xdb, 0x87, 0x1f, 0x8c, 0xfb, 0x14, 0x50, 0x01, 0xf1, 0xe2, 0xfc, 0xd2, 0x5c, 0x06, 0x32, 0xa3,
@@ -354,8 +357,9 @@ export async function rawRun() {
   ok(raw.kinds === '21,3' && raw.encodes.join() === ORF.join(), `${MODEL}: RAW: the requests ${raw.kinds}, the encodes ${raw.encodes}`);
   ok(both.kinds === '21,3,3,21,3' && both.encodes.join() === [...JPG, ...ORF].join(), `${MODEL}: RAW + JPEG: the requests ${both.kinds}, the encodes ${both.encodes}`);
   ok(JSON.stringify(raw.masks) === JSON.stringify([[0x98380, 0x1191101], [0x98380, 0x1191101]]) && both.masks.length === 4 && both.masks[1].join() === [0x98080, 0x1190101].join() && both.masks[3].join() === raw.masks[0].join(), `${MODEL}: the .ORF's masks A and B: ${JSON.stringify([raw.masks, both.masks])}`);
+  // (E146, E147: REC_RAWNR runs unit 11 once for the packet, before either picture; 4.3.126)
   const st = both.image.steps, rs = both.image.results ?? [];
-  ok(st.run === 2 && st.run_status.join() === '0,0' && st.measures === 2 && st.encodes === 2 && st.unit11 === (MODEL === 'E143' ? 2 : 0) && rs.length === 2 && rs.every((r) => r.native) && rs[1].preview.w === 3200 && rs[1].thumb.len > 0,
+  ok(st.run === 2 && st.run_status.join() === '0,0' && st.measures === 2 && st.encodes === 2 && st.unit11 === (MODEL === 'E143' ? 2 : 1) && rs.length === 2 && rs.every((r) => r.native) && rs[1].preview.w === 3200 && rs[1].thumb.len > 0,
     `${MODEL}: two runs natively, Orf_Result's lengths the library's: ${JSON.stringify([st, rs])}`);
   const [a, b, c, d] = ['P1010001.ORF', 'P1010002.ORF'].flatMap((n) => [on.file(n), off.file(n)]), jpg = on.file('P1010002.JPG');
   ok([[a, b], [c, d]].every(([x, y]) => eq(strip(x), strip(y)) && eq(view(x), view(y))) && jpg.length > 0, `${MODEL}: the .ORFs' strips and previews are those of a session without the run: ${[a, b, c, d, jpg].map((x) => x.length)}`);

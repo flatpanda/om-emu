@@ -9,22 +9,26 @@
 //   chainUnits     (no firmware) the four programs' registers on a small frame through ImgDev: an even field comes out as
 //                  the arithmetic says; the encode's second pass is served, and refused over another picture, with another
 //                  word, with none kept; each broken link, another route, two passes of unit 11, a second output's map
-//   developSession (E143) a shot of patches: the file's size, tables and length, one picture computed for its measure and its
-//                  passes; each patch of the .JPG against this test's own reading of the frame's sites and of the tables the
-//                  firmware wrote; PlayPic's picture from the computed one; ISO 102400, with two passes of unit 11
-//   shotsSession   (E143) shots the option does not develop: a multiple exposure keeps the lab's picture, and the log says why;
-//                  RAW + JPEG has its JPEG computed and the lab's preview in the .ORF, a RAW file alone too; the Digital
-//                  Tele-converter stops with the option's name and what else to do; the finished picture is not kept. Two cards at
-//                  Dual Independent with two qualities: a file of its own length on each, both computed
+//   developSession (E143, E146, E147) a shot of patches: the file's size, tables and length, one picture computed for
+//                  its measure and its passes; each patch of the .JPG against this test's own reading of the frame's
+//                  sites and of the tables the firmware wrote; PlayPic's picture from the computed one; ISO 102400,
+//                  with two passes of unit 11
+//   directSession  (E143, E146, E147; 4.3.126) the form without unit 11: a multiple exposure's sum, with the gains 1.0
+//                  of REC's own step; control: without that step its white balance is applied twice. A later
+//                  shot with a frame of its own and an old sum's number is no sum. On E146 and E147 a still too: REC_RAWNR's black levels for a frame of four unequal ones; controls: a frame marked as
+//                  cleaned starts no unit 11, and keeps its four
+//   shotsSession   (E143) shots the option does not develop, or in part: RAW + JPEG has its JPEG computed and the lab's
+//                  preview in the .ORF, a RAW file alone too; the Digital Tele-converter stops with
+//                  the option's name and what else to do; the finished picture is not kept. Two cards at Dual Independent with two qualities: a file of its own length on each, both computed
 //   sceneSession   (E143) the preset chart (OM_SCENE: another) without noise, against the lab's own picture of the same capture
-//   bodySession    (E146, E147) a multiple exposure as on E143; the option refused by name for a still, which has no run of
-//                  unit 11 there
-//   node emu/test/test_imgdev.mjs [units|chain|session|shots|scenes]...       (OM_EMU_MODEL; OM_KEEP=FOLDER keeps the session's files)
+//   node emu/test/test_imgdev.mjs [units|chain|session|direct|shots|scenes]...       (OM_EMU_MODEL; OM_KEEP=FOLDER
+//                  keeps the session's files)
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { MODEL } from '../src/fw/model.mjs';
 import { ImgDev, routeOf, rawnrShift, rawnrTables, stage6, stage11, yccRow, demosaic, secondMap, secondBlocks } from '../src/dev/imgdev.mjs';
 import { packRow, unpackRow } from '../src/dev/imgraw.mjs';
+import { bayerAt } from '../src/lab/rawframe.mjs';
 import * as SC from '../src/lab/scene.mjs';
 import { decodeJpeg } from '../refs/jpeg.mjs';
 import { readExif } from '../refs/exif.mjs';
@@ -94,18 +98,18 @@ export function imgdevUnits() {
 // ---- a small still: a frame of 40 x 28 of which 32 x 24 are developed and 32 x 16 encoded, in a memory of its own
 const FRAME = [40, 28], PIC = [32, 24], ENC = [32, 16], AT = { raw: 0x1000, plane: 0x4000, ring: 0x2000, pic: 0x5000, side: 0x6000, yc: 0x7000 };
 const size = ([w, h]) => h << 16 | w, centre = (n) => -(n - 1) * 2048;
-function still(value, { u11 = [], dev = [], u12 = [], enc = [], passes = 1 } = {}) {
+function still(value, { u11 = [], dev = [], u12 = [], enc = [], passes = 1, skip = null } = {}) {
   const mem = new Uint8Array(0x10000), PITCH = 128, row = new Uint16Array(FRAME[0]);
   for (let y = 0; y < FRAME[1]; y++) { for (let x = 0; x < FRAME[0]; x++) row[x] = value((x & 1) + 2 * (y & 1), x, y); packRow(row, mem, AT.raw + y * PITCH); }
   const bus = { read: (a, out) => { out.set(mem.subarray(a, a + out.length)); }, span: (a, n) => a + n <= mem.length };
   const block = (list, over) => { const r = new Uint32Array(0x10000 / 4); for (const [o, v] of [...list, ...over]) r[o >> 2] = v; return r; };
   const page = (at, src, from, to, dst) => [[at + 0x148, size(from)], [at + 0x150, src >> 4], [at + 0x1a0, size(to)], [at + 0x1ac, size([from[0] - 1, from[1] - 1])], [at + 0x198, centre(to[0])], [at + 0x19c, centre(to[1])], ...dst];
   const one = (mode, src, out) => block([[0x80, 0x300 | mode], [0x84, FRAME[0]], [0x88, FRAME[1]], [0x9c, src >> 4], [mode === 4 ? 0xa0 : 0xac, out >> 4], [0xb4, PITCH / 128 << 3], [0x100, 0x4000400], [0x104, 0x4000400], [mode === 4 ? 0x120 : 0x134, mode === 4 ? 0x10400 : 0x4000000]], u11);
-  const raws = passes === 1 ? [one(1, AT.raw, AT.ring)] : [one(4, AT.raw, AT.plane), block([...one(2, AT.plane, AT.ring)].map((v, i) => [4 * i, v]), [[0x100, 0], [0x104, 0], [0x134, 0]])];
-  const D = [...DEV_ROUTE, ...LEVELS, ...MATRIX, ...TABLES, [0x47c, 0x700], [0x3440, 3], ...page(0xb800, AT.ring, FRAME, PIC, [[0xb960, AT.pic >> 4], [0xb964, AT.side >> 4]])];
+  const raws = !passes ? [] : passes === 1 ? [one(1, AT.raw, AT.ring)] : [one(4, AT.raw, AT.plane), block([...one(2, AT.plane, AT.ring)].map((v, i) => [4 * i, v]), [[0x100, 0], [0x104, 0], [0x134, 0]])];
+  const D = [...DEV_ROUTE, ...LEVELS, ...MATRIX, ...TABLES, [0x47c, 0x700], [0x3440, 3], ...(passes ? [] : [[0x46c, PITCH / 128 << 3]]), ...page(0xb800, passes ? AT.ring : AT.raw, FRAME, PIC, [[0xb960, AT.pic >> 4], [0xb964, AT.side >> 4]])];
   const E = [...ENC_ROUTE, [0x2098, 0x11000006], [0xdac, 0x20002], [0xdb0, 2], [0xdb4, 0x80], [0xdbc, 0x80], [0xdc4, 0x80], ...page(0xb400, AT.yc, PIC, ENC, [])];
   const d = new ImgDev(bus), words = block(E, enc), written = [...D, ...dev].map(([o]) => o);
-  const goes = () => { for (const r of raws) d.unit(11, r); d.development(block(D, dev), written); d.unit(12, block([[0x8c, PIC[0]], [0x90, PIC[1]], [0xcc, AT.pic >> 4], [0xd0, AT.side >> 4], [0x124, AT.yc >> 4]], u12)); };
+  const goes = () => { for (const r of raws) d.unit(11, r); if (skip !== 'dev') d.development(block(D, dev), written); if (skip !== 12) d.unit(12, block([[0x8c, PIC[0]], [0x90, PIC[1]], [0xcc, AT.pic >> 4], [0xd0, AT.side >> 4], [0x124, AT.yc >> 4]], u12)); };
   return { d, goes, go: (first, over = []) => { const w = words.slice(); for (const [o, v] of over) w[o >> 2] = v; return d.encode((o) => w[o >> 2], first); } };
 }
 
@@ -124,10 +128,24 @@ export function chainUnits() {
   ok(/not the picture kept/.test(a.go(false, [[0xb550, AT.pic >> 4]])) && /not the picture kept/.test(a.d.refused), `over another: ${a.go(false, [[0xb550, AT.pic >> 4]])}`);
   ok(/another word of its stages/.test(a.go(false, [[0x3240, 5]])), `with another word of stage 21: ${a.go(false, [[0x3240, 5]])}`);
   ok(/no picture kept/.test(still(() => 0).go(false)), 'with none kept');
-  ok(/no go of unit 11, the development, unit 12/.test(a.go(true)), `a first pass without the goes before it: ${a.go(true)}`);
+  ok(/no go of the development, unit 12/.test(a.go(true)), `a first pass without the goes before it: ${a.go(true)}`);
   // two passes of unit 11 give the same
   const two = still((s) => EVEN[s], { passes: 2 }); two.goes(); const q = two.go(true);
   ok(typeof q !== 'string' && q.y.every((v, i) => v === p.y[i]), `two passes of unit 11, the second over the first's plane: ${typeof q === 'string' ? q : 'the same picture'}`);
+  // without unit 11: the development reads the frame itself, and stage 6 has the four blacks
+  const own = still((s) => EVEN[s], { passes: 0 }); own.goes(); const o = own.go(true);
+  ok(typeof o !== 'string' && o.passes === 0 && p.passes === 1 && q.passes === 2 && ['y', 'cb', 'cr'].every((k) => o[k].every((v, i) => v === p[k][i])), `without unit 11 the same frame gives the same picture: ${typeof o === 'string' ? o : o.passes}`);
+  ok(own.go(false).y === o.y, 'and the encode alone is served from it');
+  const BL = [40, 0, 0, -56], uneven = (dev) => { const s = still((k) => EVEN[k] + BL[k] / 4, { passes: 0, dev }); s.goes(); return s.go(true); };
+  const four = uneven([[0xd88, 1024 << 16 | 1064], [0xd8c, 968 << 16 | 1024]]), one = uneven([]);
+  ok(typeof four !== 'string' && ['y', 'cb', 'cr'].every((k) => four[k].every((v, i) => v === p[k][i])) && one.cb[0] !== p.cb[0], `four unequal blacks in stage 6 give it too; (control) one black for all does not: ${typeof four === 'string' ? four : [four.y[0], four.cb[0], four.cr[0]]}, ${[one.y[0], one.cb[0], one.cr[0]]}`);
+  const lone = (over) => { const s = still(() => 700, { passes: 0, ...over }); s.goes(); return s.go(true); };
+  for (const [what, over, re] of [['no pitch of the source', { dev: [[0x46c, 0]] }, /no pitch/], ['a pitch under the row', { dev: [[0x46c, 0x80001]] }, /no pitch/], ['a frame off the bus', { dev: [[0xb950, 0xf000]] }, /not on the bus/],
+    ['unit 11 alone', { passes: 1, skip: 12 }, /no go of unit 12 before it \(1 of unit 11\)/], ['neither unit', { skip: 12 }, /no go of unit 12 before it \(no of unit 11\)/]]) { const s = lone(over); ok(typeof s === 'string' && re.test(s), `${what}: ${typeof s === 'string' ? s : 'taken'}`); }
+  // stage 21's seed: a count of the goes with bit 31 (E147), which the noise alone reads; without the bit another is
+  // refused
+  const seed = still(() => 700, { enc: [[0x325c, 0x80000001]] }); seed.goes(); seed.go(true);
+  ok(typeof seed.go(false, [[0x325c, 0x80000002]]) !== 'string' && /another word of its stages/.test(seed.go(false, [[0x325c, 2]])) && /another word/.test(seed.go(false, [[0x3258, 0x80000002]])), `another count is served; (controls) a seed without bit 31, another word: ${seed.go(false, [[0x325c, 2]])}`);
   // the frame's own place: a bright column of the frame, x 20, is the picture's 16
   const col = still((s, x) => (x === 20 || x === 21 ? 2000 : 400)); col.goes(); const c = col.go(true), line = Array.from(c.y?.subarray(5 * 32, 6 * 32) ?? []);
   ok(line.indexOf(Math.max(...line)) >> 1 === 8, `a column of the frame at its place: ${line.indexOf(Math.max(...line))}`);
@@ -155,6 +173,7 @@ export function chainUnits() {
 }
 
 // ---- the session ---------------------------------------------------------------------------------------------------
+const SV = { E143: 38174, E146: 37826, E147: 37826 };                       // (test_exifsrc.mjs)
 const COLS = 8, ROWS = 6, FAR = 3, SENSOR_MM = 17.4, STEPS = [0.03, 0.08, 0.18, 0.4];
 const patch = (i, j, c) => STEPS[j === 2 ? i & 3 : (i * (c + 1) + j * (3 - c) + (i * j >> 1) * c) & 3];
 function patches(scene) {
@@ -191,8 +210,8 @@ export async function developSession() {
     idle(1500);
     // the development's words, kept at its go
     let tables = null;
-    const go = pipe.write.bind(pipe);
-    pipe.write = (off, v, n, dbg) => { if (off === 0xf4 && v === 0 && pipe.develop && !dbg) tables = pipe.regs.slice(); return go(off, v, n, dbg); };
+    const go = pipe.stillGo.bind(pipe);
+    pipe.stillGo = (starts) => { if (pipe.develop) tables = pipe.regs.slice(); return go(starts); };
     change({ liveview: true, preset: 'grey', focus_m: FAR });
     patches(s.scene); idle(300);
     const before = pipe.log.length, a = shoot(x, 'patches'), r = a.image?.results?.[0];
@@ -202,7 +221,7 @@ export async function developSession() {
     const runs = pipe.log.slice(before - pipe.log.length || undefined).filter((q) => q.still), [m, ...e] = runs;
     ok(m.measure && !e.at(-1).measure && e.at(-1).bytes === r.prim.len && e.at(-1).bytes < 10077696 && a.file.length > e.at(-1).bytes, `measured ${m.bytes}, written ${e.map((q) => q.bytes)}, under the limit 10077696`);
     const used = pl.stand_ins_in_use(), has = (n) => used.includes(n);
-    ok(['S-IMGDEV', 'A-IMGDEV-6', 'A-DEMOSAIC-1', 'A-YCNR-1', 'A-IMGDEV-1', 'A-IMGDEV-2', 'A-IMGDEV-3', 'A-IMGDEV-4', 'S-ORFSCENE', 'A-RAWSCENE-1', 'S-STILLMEAS', 'S-STILLENC'].every(has) && !has('A-STILLMEAS-1') && !has('A-STILLENC-1'), `the stand-ins: ${used.filter((n) => /IMGDEV|RAWNR|YCNR|DEMOSAIC|STILL|SCENE/.test(n)).join(' ')}`);
+    ok((CHAINED ? has('A-IMGDEV-6') && !has('H-RECRAWNR') : has('H-RECRAWNR') && has('S-RAWNR') && !has('A-IMGDEV-6')) && ['S-IMGDEV', 'A-DEMOSAIC-1', 'A-YCNR-1', 'A-IMGDEV-1', 'A-IMGDEV-2', 'A-IMGDEV-3', 'A-IMGDEV-4', 'S-ORFSCENE', 'A-RAWSCENE-1', 'S-STILLMEAS', 'S-STILLENC'].every(has) && !has('A-STILLMEAS-1') && !has('A-STILLENC-1'), `the stand-ins: ${used.filter((n) => /IMGDEV|RAWNR|YCNR|DEMOSAIC|STILL|SCENE/.test(n)).join(' ')}`);
     // each patch: the sites' means in the frame, put through this test's own arithmetic with the words the firmware wrote
     const bus = s.lab.sim.m.devices.bus, at = a.image.raw.address, row = new Uint16Array(5210), bytes = new Uint8Array(521 * 16), w = (o) => tables[o >> 2], node = (o, v, step) => { const i = Math.min(255, Math.floor(v / step)); return w(o + 4 * i) + (v / step - i) * (w(o + 4 * Math.min(255, i + 1)) - w(o + 4 * i)); };
     ok(w(0xd88) === 0x4000400 && w(0xd9c) === ((15356 << 16 | (-15356 & 0xffff)) >>> 0), `stage 6 has the frame's black and the clip level: ${w(0xd88).toString(16)}, ${w(0xd9c).toString(16)}`);
@@ -229,13 +248,13 @@ export async function developSession() {
     if (sec) for (const v of [0.25, 0.42, 0.75]) { bus.read(sec.dst + Math.round(v * 1200) * sec.pitch, line); for (const u of [0.19, 0.31, 0.56, 0.81]) { let q = 0; for (let k = 0; k < 40; k++) q += line[2 * (Math.round(u * 1600) - 20 + k)]; sd = Math.max(sd, Math.abs(q / 40 - cell(a.jpg, u, v, 0.02)[0])); sn++; } }
     ok(sn === 12 && sd < 4, `PlayPic's picture, ${sec?.width} x ${sec?.height}, is the computed one: ${sd.toFixed(2)} off at most`);
     // above Sv 3584, ISO 51200, unit 11 twice: once before the handler, into a plane of its own (0x504e9654). The camera's own
-    // ISO is AUTO here, so the shot's record is given the Sv that ISO 102400 is (+38174; written by the test)
+    // ISO is AUTO here, so the shot's record is given the Sv that ISO 102400 is (SV; written by the test)
     const drawn = rec.orf_scene.bind(rec);
-    rec.orf_scene = (shot, ...a) => { s.lab.sim.write(shot.record + 38174, Uint8Array.of(0, 15)); return drawn(shot, ...a); };
-    const unit = s.lab.sim.m.devices.imgpro11, n0 = unit.runs;
+    rec.orf_scene = (shot, ...a) => { s.lab.sim.write(shot.record + SV[MODEL], Uint8Array.of(0, 15)); return drawn(shot, ...a); };
+    const unit = s.lab.sim.m.devices.imgpro11, n0 = unit.runs, l0 = unit.noise_runs;
     change({ mode: 'manual', aperture: 22, iso: 102400, shutter_s: 484 / (2 ** s.scene.ev * 1024) });
     const b = shoot(x, 'iso102400'); delete rec.orf_scene; const rb = b.image?.results?.[0];
-    ok(rb?.developed === 1 && unit.runs - n0 === 2, `ISO 102400: ${unit.runs - n0} passes of unit 11, ${J(rb)}`);
+    ok(rb?.developed === 1 && unit.runs - n0 === 2 && unit.noise_runs - l0 === (CHAINED ? 1 : 2), `ISO 102400: ${unit.runs - n0} passes of unit 11, ${unit.noise_runs - l0} of them on their own, ${J(rb)}`);
     const grey = b.jpg ? [0, 1, 2, 3].map((i) => cell(b.jpg, (i + 0.5) / COLS, 2.5 / ROWS, 0.04)) : [];
     // (its noise is not filtered: through the bent tables its mean is a tint in the dark)
     ok(grey.length && grey.every((p) => p.slice(1).every((v) => Math.abs(v - 128) < 8)) && grey[3][0] - grey[0][0] > 60, `its greys: ${J(grey.map((p) => p.map((v) => +v.toFixed(1))))}`);
@@ -268,20 +287,71 @@ export async function sceneSession() {
   return t;
 }
 
-// a multiple exposure of two frames: its Bayer frame is the lab's own sum, which REC has unit 11 leave out
-function multiple(x, ok) {
-  const { pl, s, ca, idle, rec } = x, S = s.constructor, hooks = S.SET_HOOKS, n = rec.images.length;
+// a multiple exposure of two frames, summed by REC and developed without unit 11 (4.3.126): the picture's file
+function multiple(x, ok, what = 'a multiple exposure') {
+  const { s, ca, idle, rec, pipe } = x, S = s.constructor, hooks = S.SET_HOOKS, n = rec.images.length, go = pipe.stillGo;
+  let gains = null;
+  pipe.stillGo = function (starts) { gains = [0xd90, 0xd94].flatMap((o) => [pipe.r(o) & 0xffff, pipe.r(o) >>> 16]); return go.call(this, starts); };
   const frames = (v) => {
     S.SET_HOOKS = 1e6;
-    try { for (const [id, value] of [[267, 0], [266, v]]) s.step(`SET:${id}=${value}`); } finally { S.SET_HOOKS = hooks; }
+    try { for (const [id, value] of [[267, 1], [266, v]]) s.step(`SET:${id}=${value}`); } finally { S.SET_HOOKS = hooks; }
     ca.pump(); idle(300);
     for (const ms of [800, 1500]) { s.key('menu', 'down'); ca.pump(); idle(100); s.key('menu', 'up'); ca.pump(); idle(ms); }   // (4.3.78)
   };
-  frames(2);
-  const a = shoot(x, 'multiple-1'), b = shoot(x, 'multiple-2'), r = b.image?.results?.[0], said = rec.st.log.filter(([, l]) => /^S-IMGDEV/.test(l)).map(([, l]) => l);
-  ok(!a.file && b.jpg && rec.images.length === n + 1 && r && r.developed === undefined && b.image.steps.unit11 === 0, `a multiple exposure: one file, the lab's picture: ${rec.images.length - n} images, ${J(r)}, ${b.image?.steps.unit11} runs of unit 11`);
-  ok(!pl.stand_ins_in_use().includes('S-IMGDEV') && said.length === 1 && /is the lab's: its Bayer frame is not the option's \(a multiple exposure/.test(said[0]), `and the log says so: ${said.join('; ') || 'nothing'}`);
-  frames(0);
+  try {
+    frames(2);
+    shoot(x, 'multiple-1');
+    const b = shoot(x, 'multiple-2'), r = b.image?.results?.[0];
+    ok(b.jpg && rec.images.length === n + 1 && r?.developed === 1 && r.repeats >= 1 && b.image.steps.unit11 === 0 && b.image.steps.unit12 === 1 && b.image.steps.still === 1, `${what}: one picture, developed, with no unit 11: ${rec.images.length - n} images, ${J(r)}, ${J(b.image?.steps)}`);
+    frames(0);
+    return { ...b, gains };
+  } finally { pipe.stillGo = go; }
+}
+const middle = (jpg) => cell(jpg, 0.5, 0.5, 0.1).map((v) => +v.toFixed(2)), CHAINED = MODEL === 'E143';
+
+export async function directSession() {
+  const t = tester(), { ok } = t, x = await opened(), { pl, s, ca, change, idle, rec, pipe } = x, unit = s.lab.sim.m.devices.imgpro11;
+  try {
+    idle(1500); change({ liveview: true, preset: 'grey' });
+    const sum = multiple(x, ok), used = pl.stand_ins_in_use(), said = rec.st.log.filter(([, l]) => /^S-IMGDEV/.test(l)).map(([, l]) => l), grey = middle(sum.jpg);
+    ok(used.includes('S-IMGDEV') && !used.includes('A-IMGDEV-6') && used.includes('H-RECRAWNR') === !CHAINED && used.includes('A-IMGRAW-1') && !said.length, `its stand-ins: ${used.filter((n) => /IMGDEV|RAWNR/.test(n)).join(' ')}; ${said.join('; ')}`);
+    ok(sum.gains.join() === '128,128,128,128' && grey.slice(1).every((v) => Math.abs(v - 128) < 1), `its gains are 1.0, the sum's sources having had theirs: ${sum.gains}, a grey ${grey}`);
+    rec.sum_prepare = () => {};
+    const twice = multiple(x, ok, 'without REC_PREPRO\'s step'), tint = middle(twice.jpg); delete rec.sum_prepare;
+    ok(twice.gains[0] > 200 && tint.slice(1).some((v) => Math.abs(v - 128) > 10), `(control) without the step the gains come twice: ${twice.gains}, a grey ${tint}`);
+    // with Auto Gain the frames weigh a half each: a still of the scene has the sum's brightness
+    const one = shoot(x, 'single'), alone = middle(one.jpg);
+    ok(one.image.results[0].developed === 1 && Math.abs(alone[0] - grey[0]) < 2, `a still of the same scene: ${alone}, the sum ${grey}`);
+    // a shot with hot pixels that gets the sum's number, as TAKE gives a number again: it is no sum, and stays the lab's
+    // (the number by the test: the shots after a sum have others here).
+    const hot = ca.takepic_hot, at = rec.st.log.length, prepared = [], prepare = rec.sum_prepare.bind(rec);
+    ca.takepic_hot = function (held, ...a) { hot.call(this, held, ...a); if (rec.raw_keep === held.id) { rec.last_sum.id = held.id; prepared.push('hot'); } };
+    rec.sum_prepare = (...a) => { prepared.push('step'); return prepare(...a); };
+    change({ hot_pixels: 'on', mode: 'manual', aperture: 22, iso: 200, shutter_s: 2 });
+    const spot = shoot(x, 'hot'), why = rec.st.log.slice(at).filter(([, l]) => /^S-IMGDEV/.test(l)).map(([, l]) => l);
+    delete ca.takepic_hot; delete rec.sum_prepare;
+    ok(spot.jpg && prepared.join() === 'hot' && spot.image.results[0].developed === undefined && why.length === 1 && /is the lab's: its Bayer frame is not the option's/.test(why[0]), `a shot of its own frame with an old sum's number is no sum: ${prepared}, ${J(spot.image?.results?.[0])}, ${why.join('; ')}`);
+    change({ hot_pixels: 'off', mode: 'auto' });
+    if (CHAINED) return t;
+    // a still's black levels: the four REC has in the record, which its frame is drawn to here, become one in REC_RAWNR
+    const F = rec.sum_fields(), drawn = rec.orf_scene.bind(rec), BL = [1000, 1024, 1024, 1048], bus = s.lab.sim.m.devices.bus, words = [], go = pipe.stillGo.bind(pipe);
+    pipe.stillGo = (starts) => { words.push([0xd88, 0xd8c].flatMap((o) => [pipe.r(o) & 0xffff, pipe.r(o) >>> 16])); return go(starts); };
+    const uneven = (name, cleaned, blacks = BL) => {
+      rec.orf_scene = (shot, ...a) => {
+        const levels = drawn(shot, ...a), { address } = bayerAt(s.lab, shot, rec.raw), row = new Uint16Array(5210), b = new Uint8Array(521 * 16);
+        for (let y = 0; y < 3912; y++) { bus.read(address + y * 8576, b); unpackRow(b, row); for (let q = 0; q < row.length; q++) row[q] += (blacks[(q & 1) + 2 * (y & 1)] - 1024) / 4; packRow(row, b, 0); bus.write(address + y * 8576, b); }
+        s.lab.sim.write(shot.record + F.black, new Uint8Array(Uint16Array.of(...blacks).buffer));
+        s.lab.sim.write(shot.record + F.corrected, Uint8Array.of(cleaned));
+        return levels;
+      };
+      const n0 = unit.runs, a = shoot(x, name); delete rec.orf_scene;
+      return { runs: unit.runs - n0, words: words.at(-1), grey: middle(a.jpg), image: a.image };
+    };
+    const c = uneven('uneven', 0), noise = unit.log.at(-1).noise, d = uneven('cleaned', 1);
+    ok(c.runs === 1 && noise.ob.join() === BL.join() && c.words.every((v) => v === noise.black) && c.grey.every((v, k) => Math.abs(v - alone[k]) < 1), `four unequal black levels: unit 11 takes ${noise.ob} to ${noise.black}, the development ${c.words}, a grey ${c.grey}`);
+    ok(d.runs === 0 && d.words.join() === BL.join() && d.image.results[0].developed === 1 && d.grey.every((v, k) => Math.abs(v - alone[k]) < 1), `(control) a frame marked as cleaned: ${d.runs} runs of unit 11, the development its own four ${d.words}, a grey ${d.grey}`);
+  } catch (e) { ok(false, `the session stopped: ${String(e?.stack ?? e).slice(0, 1200)}`); } finally { try { pl.close_session(); } catch { /* closed */ } }
+  return t;
 }
 
 export async function shotsSession() {
@@ -300,9 +370,8 @@ export async function shotsSession() {
   let x = null;
   try {
     x = await start(first);
-    multiple(x, ok);
     const a = shoot(x, 'still');
-    ok(a.image?.results?.[0]?.developed === 1 && x.rec.develop === null && x.pipe.develop === null, `the still after it is computed, and its picture not kept: ${J(a.image?.results?.[0])}, ${x.rec.develop === null ? 'none' : 'kept'}`);
+    ok(a.image?.results?.[0]?.developed === 1 && x.rec.develop === null && x.pipe.develop === null, `a still is computed, and its picture not kept: ${J(a.image?.results?.[0])}, ${x.rec.develop === null ? 'none' : 'kept'}`);
     // RAW + JPEG: the JPEG is computed, and the .ORF's run of its own, with the masks of a picture smaller than the still
     // (docs/hle-gaps/4.3.md 4.3.121), makes the preview the file has without the option; so does a RAW file alone
     x.s.set_group(10, [1, 1]); x.idle(300);
@@ -330,17 +399,9 @@ export async function shotsSession() {
   return t;
 }
 
-export async function bodySession() {
-  const t = tester(), { ok } = t, x = await opened(), { pl, change, idle } = x;
-  let said = '';
-  try { idle(1500); change({ liveview: true, preset: 'grey' }); multiple(x, ok); shoot(x, MODEL); } catch (e) { said = String(e?.message ?? e); } finally { try { pl.close_session(); } catch { /* closed */ } }
-  ok(/S-IMGDEV: the shot .* no go of unit 11.*OM_EMU_REC_WB=run|S-IMGDEV.*no go of unit 11/.test(said), `the picture is refused by name: ${said.slice(0, 700) || 'recorded'}`);
-  return t;
-}
-
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   process.env.OM_EMU_CARD ??= 'off';
-  const parts = { units: ['the stages\' arithmetic', imgdevUnits], chain: ['the chain', chainUnits], session: ['a still computed from its frame', MODEL === 'E143' ? developSession : bodySession], ...(MODEL === 'E143' && { shots: ['the shots it leaves, and two cards', shotsSession] }), scenes: ['the lab\'s scenes computed', sceneSession] };
+  const parts = { units: ['the stages\' arithmetic', imgdevUnits], chain: ['the chain', chainUnits], session: ['a still computed from its frame', developSession], direct: ['the form without unit 11', directSession], ...(MODEL === 'E143' && { shots: ['the shots it leaves, and two cards', shotsSession] }), scenes: ['the lab\'s scenes computed', sceneSession] };
   const asked = process.argv.slice(2), run = Object.entries(parts).filter(([k]) => !asked.length ? k !== 'scenes' : asked.includes(k));
   let bad = run.length ? 0 : 1;
   for (const [k, [what, f]] of run) {

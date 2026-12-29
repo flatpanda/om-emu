@@ -2438,10 +2438,12 @@ export function aeMeterOld(img) {
 // 4.1.md 4.1.50, 4.4.md 4.4.11): the number the firmware's event-name table, {u32 number, u32 name} (src/lab/play.mjs
 // EV_NAMES), gives "EVT_END_ANIMATION" (E118: the entry 0x60fa79f0, D). One string and one entry on each of the 19
 // bodies, 0x9ac9 on all (X). Throws where there is not one.
-export function animationEnd(img) {
-  const { base } = imageBase(img), at = findString(img, 'EVT_END_ANIMATION', { nul: true, after: true });
+export const animationEnd = (img) => guiEvent(img, 'EVT_END_ANIMATION');
+// The number of a GUI event by its name in that table (src/lab/play.mjs H-MODEEND reads its three so)
+export function guiEvent(img, name) {
+  const { base } = imageBase(img), at = findString(img, name, { nul: true, after: true });
   const entries = at.flatMap((o) => wordsOf(img, (base + o) >>> 0));
-  if (entries.length !== 1) throw new Error(`animationEnd: ${entries.length} table entries name EVT_END_ANIMATION, want one`);
+  if (entries.length !== 1) throw new Error(`guiEvent: ${entries.length} table entries name ${name}, want one`);
   return u32(img, entries[0] - 4);
 }
 

@@ -1,5 +1,5 @@
-// S-RAWFRAME: a declared fill of the still shot's Bayer buffer, where the lab has no sensor readout (docs/hle-gaps/4.3.md
-// 4.3.13, 4.3.14). On the camera the sensor's DRAM capture (4.3's seam C1: cam_seq_dram_capture.c, TAKE_DRAMCAP)
+// S-RAWFRAME: a declared fill of the still shot's Bayer buffer, where the lab has no sensor readout (docs/hle-gaps/4.3a.md
+// 4.3.13, 4.3.md 4.3.14). On the camera the sensor's DRAM capture (4.3's seam C1: cam_seq_dram_capture.c, TAKE_DRAMCAP)
 // writes the RAW frame into the buffer TAKE's allocation took from MM for the shot; in the lab nothing did, and a
 // reader of its pixels got what the lab's DRAM held there. S-RAWFRAME writes a lab pattern (not a scene) of the
 // buffer's geometry into it at S2's picture, after H-SHOTALLOC and before S-EXIFPRM (so before REC_PREPRO's place,
@@ -322,13 +322,15 @@ export function thumbScale(sim, R = THUMB_E143) {
     return out;
   };
   const one = tables(p), other = tables(p + 3 + b[p + 3] - 1);
-  const k = b.findIndex((x, i) => i > p && x === 0xfc && b[i + 1] === 0x63 && b[i + 6] === 0xf2 && b[i + 8] === 0xf6 && b[i + 10] === 0xf2);
+  // (the level's place in the record as 32 bits, or as 16 on E137, E144 and E148, whose record is smaller)
+  const load = (i) => (b[i] === 0xfc && b[i + 1] === 0x63 ? 6 : b[i] === 0xfa && b[i + 1] === 0x63 ? 4 : 0);
+  const k = b.findIndex((_, i) => { const n = i > p ? load(i) : 0; return n && b[i + n] === 0xf2 && b[i + n + 2] === 0xf6 && b[i + n + 4] === 0xf2; }), n = k < 0 ? 0 : load(k);
   if (one.length < 3 || other.length < 3 || k < 0) return skip('scale');
-  const pre = b[k + 7] >> 2 & 3, mul = b[k + 9] >> 2 & 3, shift = b[k + 11] >> 2 & 3;
+  const pre = b[k + n + 1] >> 2 & 3, mul = b[k + n + 3] >> 2 & 3, shift = b[k + n + 5] >> 2 & 3;
   const named = (list) => { const of = (r) => list.find(([, x]) => x === r)?.[0]; return { mul: of(mul), shift: of(shift), pre: of(pre) ?? list[2][0] }; };
   const [t1, t0] = [named(one), named(other)];
   if ([t0, t1].some((t) => !t.mul || !t.shift || new Set(Object.values(t)).size !== 3)) return skip('tables of a scale');
-  return { sizes: [u32le(size, SIZE_T0), u32le(size, SIZE_T1)], tables: [t0, t1], black: u32le(b, k + 2) };
+  return { sizes: [u32le(size, SIZE_T0), u32le(size, SIZE_T1)], tables: [t0, t1], black: n === 6 ? u32le(b, k + 2) : b[k + 2] | b[k + 3] << 8 };
 }
 
 // the four planes (A-RAWTHUMB-1) of a w x h thumbnail of the frame G, made once per geometry

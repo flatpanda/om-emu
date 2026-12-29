@@ -4,18 +4,24 @@
 // part in the merge. Four units of the camera compute for it, and the lab stands in for each:
 //   S-HANDLUMA  the pipeline block's run that develops a frame into a small luma picture (kind 0 of the image library,
 //               ISEQ_PROC 0x50867ddf): the Bayer frame, 5208 x 3912, to 1296 x 972 bytes. Its words are checked
-//               (imgpipe.mjs lumaJob) and no pixel is written, since only the next two units read the picture. The
-//               frame itself, which the sensor's capture leaves at the run's source on the camera, is written there
-//               now: S-SCENE's picture at the frame's capture as a Bayer frame (rawscene.mjs, A-RAWSCENE-1), with the
-//               gains of REC's step for the first frame
+//               (imgpipe.mjs lumaJob), and the luma is written as A-HANDLUMA-1 has it (lumaOf). The frame itself, which
+//               the sensor's capture leaves at the run's source on the camera, is written there now: S-SCENE's picture
+//               at the frame's capture as a Bayer frame (rawscene.mjs, A-RAWSCENE-1), with the gains of REC's step for
+//               the first frame
+//   A-HANDLUMA-1 (I) a pixel of the luma is the mean light of the 4 x 4 sites of the developed part it stands for, by
+//               the frame's white balance and the weights of Y (0.299, 0.587, 0.114), through the display's curve to 8
+//               bits (A-RAWSCENE-1's steps turned round). What the pipeline's units make of it was not read (?)
 //   S-HANDVEC   EMS1's run by blocks, a frame against the first (from the frame 2 on; hr_ems 0x504a23a6, the engine's
-//               driver 0x5081c499): 352 blocks on two channels. Each block's record is written as 0: no displacement,
-//               no block without a match, which hr_ems takes as a good result (0x504a248d..0x504a24b0). The driver's
-//               init 0x501a6827, which attaches the engine's interrupt at the boot, is run before the first
-//               (H-EMS1INIT)
-//   S-HANDMTX   the A53's answer to `hhhr` (0x50484f39, asked by hr_compose 0x504a2598): the frame's transform from the
-//               luma and the blocks. The answer is the status 1; the transform's 27 words stay 0, as their scale was
-//               not read (?) and nothing but the DSP's job 11 reads them
+//               driver 0x5081c499): 352 blocks on two channels. The blocks are searched for as Focus Stacking's
+//               are (ems1match.mjs, A-EMS1-2 and A-EMS1-4), a place chosen and a block left out by A-EMS1-5, and the
+//               records written, on both channels the same. hr_ems takes a frame with 16 blocks that count for a good
+//               one (0x504a248d..0x504a24b0) and gives any other 40662, without asking the A53. The driver's init
+//               0x501a6827, which attaches the engine's interrupt at the boot, is run before the first (H-EMS1INIT)
+//   S-HHHR      the A53's answer to `hhhr` (0x50484f39, asked by hr_compose 0x504a2598): the frame's transform from the
+//               luma and the blocks, up to three planes of nine words, by the function in src/dev/homography.mjs
+//               (A-HHHR-1). No plane found: hr_compose gives the frame 40662 and leaves it out of the merge
+//               (0x504a26fe). The words' one reader is the DSP's job 11, which the lab does not run: they do not move a
+//               pixel here
 //   S-HANDCOMP  the DSP's four jobs. Their functions in the driver, the service and the interrupt run as for the tripod
 //               mode's job 8 (dspeng.mjs job); the records (record11 and on) are checked and the engine's runs give:
 //                 11  a frame added to the sums, on three channels; one job a frame. Its target is four planes of sums
@@ -24,7 +30,8 @@
 //                 13  the four planes to R, G and B
 //                 14  those to the merged Bayer frame, 8172 x 6132 at the bus address 0x09ffec00, which REC then takes
 //                     for the shot's own frame (rec_ImgProCtrl_Src_Bayer's literal, 0x5054918a)
-//   A-HANDCOMP-1 (I) what the four compute together, which was not read: the merged frame is the mean of the frames,
+//   A-HANDCOMP-1 (I) what the four compute together is read (src/dev/ndsp/ jobs.mjs and handhires.mjs,
+//               docs/hle-gaps/4.6.md 4.6.43) and not used here: the lab's merged frame is the mean of the frames,
 //               rounded to the nearest value, on their black level and scale; its 8160 x 6120 are the frames' developed
 //               5184 x 3888 with the nearest group of four sites for each. The camera's frames are shifted by the hand
 //               and by the sensor's own eleven steps (known, facts-system.mjs handShifts, and not drawn), and add
@@ -36,29 +43,32 @@
 import { FirmwareError } from './errors.mjs';
 import { packing, rowBytes } from '../dev/ciccodec.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
+import { HEAD_BYTES, RECORD_BYTES, nearestBlocks, searchOf } from '../dev/ems1match.mjs';
+import { ANSWER_BYTES, Homographies, REQUEST_BYTES, requestOf } from '../dev/homography.mjs';
+import { shown } from './rawscene.mjs';
 
 export const FRAME = { stride: 5360, width: 5208, height: 3912, crop: [5184, 3888], bits: 12 };
 export const MERGED = { stride: 8240, width: 8172, height: 6132, crop: [8160, 6120], bits: 12 };
 export const MERGED14 = { ...MERGED, stride: 8280, bits: 14 };   // (E146 and E147, MODE_PIXSHIFT_SR_RAW_BITS 1; 4.3.118)
-export const LUMA = { width: 1296, height: 972 };
+export const LUMA = { width: 1296, height: 972, pitch: 1408, sites: 4 };
 // the fine planes of the jobs 11 to 14: the pitch of a sum's and a count's row in values, the size, the developed part
 const FINE = { pitch: 10432, count_pitch: 10496, width: 10384, height: 7792 };
 const COLOURS = 4, FILLS = COLOURS;
 // EMS1's result of a channel: a head of 64 bytes, then a record of 64 a block (0x501a894f), at its area word +0x284
 const VEC = { word: 0x284, page: 0x400, bytes: 64 + 352 * 64, luma: [0x260, 0x264], size: 0xc0 };
-const REPLY = { bytes: 112, status: 0 };
 export const mergedBytes = (G) => rowBytes(G) * G.height, MERGED_BYTES = mergedBytes(MERGED);
 
 // The jobs' records at a (u32 the memory's word), each {.., skip: why} where it is not the one read (X, D
 // 0x504a2731..0x504a2844, 0x504a28bd, 0x504a296c, 0x504a2f21):
 //   11  +0 the completion, +4 its argument, +8 the frame, +12 a work buffer, +16..+28 the sums of the four colours,
 //       +32..+44 the counts, +48 1 for the first frame (2 with another of the request's bytes; the sums start), else 0,
-//       +50 the frame's pitch, +52 and +54 its size, +56 and +58 the sums' and the counts' pitch, +60..+66 four gains,
-//       +68 the A53's answer; wide (E146, E147): twenty bytes more before it, the answer at +88
+//       +50 the frame's pitch, +52 and +54 its size, +56 and +58 the sums' and the counts' pitch, +60..+66 the sites'
+//       saturation levels (0x504a27c5..0x504a284b; 0 in the lab), +68 the A53's answer; wide (E146, E147): twenty bytes
+//       more before it, the answer at +88
 export function record11(u32, a, wide = false) {
   const { word, half, list } = reader(u32, a);
   const J = { from: word(8), work: word(12), sums: list(16), counts: list(32), first: half(48),
-    form: [50, 52, 54, 56, 58].map(half), gains: [60, 62, 64, 66].map(half), answer: word(wide ? 88 : 68) };
+    form: [50, 52, 54, 56, 58].map(half), levels: [60, 62, 64, 66].map(half), answer: word(wide ? 88 : 68) };
   return check(J, [FRAME.stride, FRAME.width, FRAME.height, FINE.pitch, FINE.count_pitch], [J.from, J.answer, ...J.sums, ...J.counts], J.first > 1 ? `the word ${J.first} at +48, 0 or 1 read` : null);
 }
 //   12  +8 a colour's sums, +16 its counts, +24 the plane made, +28 and +32 the pitches, +36 and +40 the size
@@ -87,6 +97,25 @@ function reader(u32, a) {
 function check(J, want, words, why = null) {
   const skip = J.form.join() !== want.join() ? `the sizes ${J.form.join(', ')}, not ${want.join(', ')}` : words.some((v) => !v) ? 'a word of it is 0' : why;
   return skip === null ? J : { ...J, skip };
+}
+
+// A-HANDLUMA-1: the luma of a packed Bayer frame, {black, white, wb} its levels, as `pitch` bytes a row
+const WEIGHTS = [0.299, 0.587 / 2, 0.587 / 2, 0.114], CURVE = 4096;
+export function lumaOf(frame, { black, white, wb }) {
+  const { width, height, pitch, sites } = LUMA, bytes = rowBytes(FRAME), { unpack } = packing(FRAME.bits), row = new Uint16Array(FRAME.stride), out = new Uint8Array(pitch * height);
+  const left = (FRAME.width - FRAME.crop[0]) / 2, top = (FRAME.height - FRAME.crop[1]) / 2, quads = sites * sites / 4;
+  const of = WEIGHTS.map((w, s) => Float32Array.from({ length: 1 << FRAME.bits }, (_, v) => w * Math.max(0, v - black) / (white - black) * wb[s] / 128 / quads * CURVE));
+  const byte = Uint8Array.from({ length: CURVE + 1 }, (_, v) => Math.round(shown(v / CURVE))), sum = new Float32Array(width);
+  for (let y = 0; y < height; y++) {
+    sum.fill(0);
+    for (let j = 0; j < sites; j++) {
+      const at = (top + y * sites + j) * bytes, [a, b] = j & 1 ? [of[2], of[3]] : [of[0], of[1]];
+      unpack(frame.subarray(at, at + bytes), row);
+      for (let x = 0, i = left; x < width; x++) for (let k = 0; k < sites; k += 2, i += 2) sum[x] += a[row[i]] + b[row[i + 1]];
+    }
+    for (let x = 0; x < width; x++) out[y * pitch + x] = byte[Math.min(CURVE, Math.round(sum[x]))];
+  }
+  return out;
 }
 
 // S-HANDCOMP's sums: the frames' values, 12 bits each, of at most 16 frames
@@ -137,6 +166,8 @@ export class HandMerge {
     this.frames = [];                  // the Bayer frames written: {frame, address, luma}
     this.vectors = 0;                  // S-HANDVEC's runs
     this.asks = [];                    // the A53's requests: the frame's number
+    this.a53 = new Homographies();     // S-HHHR, its state from the first frame on
+    this.answers = [];                 // its answers, 28 words each
     this.jobs = { 11: [], 12: [], 13: [], 14: [] };   // the records, with the channels that ended
     this.sum = null;
     this.merged = null;                // the merged frame's bus address, written
@@ -151,33 +182,47 @@ export class HandMerge {
   // S-HANDLUMA: the pipeline's run for the frame n (job: imgpipe.mjs lumaJob); its source gets the frame n's capture
   luma(n, job) {
     if (n !== this.frames.length + 1 || n > this.releases.length) throw this.no(`ISEQ_PROC develops the frame ${n} after ${this.frames.length}, of ${this.releases.length} captured`);
-    this.at.bus.write(job.src, this.at.frame(n - 1));
+    const frame = this.at.frame(n - 1);
+    this.at.bus.write(job.src, frame);
+    this.at.bus.write(job.dst, lumaOf(frame, this.levels));
     this.frames.push({ frame: n, address: job.src, luma: job.dst });
     this.at.ran('luma');
   }
   // S-HANDVEC: the run's end on the channels ch, their parameters by offset
   blocks(ch, params) {
     const now = this.frames.at(-1), first = this.frames[0];
+    let found = null;
     for (let k = 0; k < 5; k++) {
       if (!(ch & 1 << k)) continue;
       const word = (o) => (params[VEC.page * k + o] ?? 0) >>> 0, lumas = VEC.luma.map((o) => word(o) << 4 >>> 0), to = word(VEC.word) << 4 >>> 0;
       if (!now || now === first || lumas.join() !== `${first.luma},${now.luma}` || word(VEC.size) !== (LUMA.height << 16 | LUMA.width) || !this.at.bus.span(to, VEC.bytes)) {
         throw this.no(`EMS1's run by blocks on channel ${k} over ${lumas.map(h8).join(' and ')}, the size word ${h8(word(VEC.size))}, its records at ${h8(to)}: not the lumas of the frames 1 and ${now?.frame}`);
       }
-      this.at.bus.write(to, new Uint8Array(VEC.bytes));
+      const J = searchOf(word), form = [J.pitch, J.cols * J.rows * RECORD_BYTES + HEAD_BYTES].join();
+      if (J.skip || form !== `${LUMA.pitch},${VEC.bytes}`) throw this.no(`EMS1's run by blocks on channel ${k}: ${J.skip ?? `the pitch and the records' bytes ${form}`}`);
+      const grid = [J.cols, J.rows, J.x, J.y, J.across, J.below].join();
+      if (found?.form !== grid) {
+        const [a, b] = lumas.map((at) => { const p = new Uint8Array(LUMA.pitch * LUMA.height); this.at.bus.read(at, p); return p; });
+        found = { form: grid, records: nearestBlocks(a, b, J) };
+      }
+      this.at.bus.write(to, found.records);
     }
     this.vectors += 1;
     this.at.ran('blocks');
   }
-  // S-HANDMTX: the A53's request at a: +0 the luma (0 for the first), +4 the blocks' records, +8 the frame's number
+  // S-HHHR: the A53's request at a: +0 the luma (0 for the first), +4 the blocks' records, +8 the frame's number
   // less 1, +44 where the answer goes. ok false (the mutant handcomp-lost): a frame it finds no transform for
   ask(a, ok) {
     const n = (this.at.u32(a + 8) & 0xFFFF) + 1, to = this.at.u32(a + 44) >>> 0;
-    if (n !== this.asks.length + 1 || n > this.frames.length || !to) throw this.no(`the A53 is asked for the frame ${n} after ${this.asks.length}, the answer to ${h8(to)}`);
+    if (n <= (this.asks.at(-1) ?? 0) || n !== this.frames.length || !to) throw this.no(`the A53 is asked for the frame ${n} after ${this.asks.at(-1) ?? 0}, of ${this.frames.length}, the answer to ${h8(to)}`);
     this.asks.push(n);
-    const b = new Uint8Array(REPLY.bytes);
-    b[REPLY.status] = ok ? 1 : 0;
-    this.at.write(to, b);
+    const q = new Uint8Array(REQUEST_BYTES), v = new DataView(q.buffer);
+    for (let o = 0; o < REQUEST_BYTES; o += 4) v.setUint32(o, this.at.u32(a + o) >>> 0, true);
+    const Q = requestOf(q);
+    if (Q.skip) throw this.no(`the A53 is asked for the frame ${n}: ${Q.skip}`);
+    const b = this.a53.answer(Q, (at, count) => { const p = new Uint8Array(count); this.at.bus.read(at, p); return p; });
+    this.answers.push(new Int32Array(ok ? b.buffer : new ArrayBuffer(ANSWER_BYTES)));
+    this.at.write(to, ok ? b : new Uint8Array(ANSWER_BYTES));
     this.at.ran('ask');
   }
   // S-HANDCOMP: job n asked for with the record at a

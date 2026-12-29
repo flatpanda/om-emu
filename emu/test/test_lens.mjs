@@ -90,7 +90,7 @@ function deviceTests(ok) {
     'an unknown word, a halfword, a write to the count and a debugger write are bus errors');
 }
 function unitTests(ok) {
-  const { lens, dpc, intc, mec } = createMachine({ rom: new Uint8Array(0x100), insnLimit: 0 }).devices;
+  const { lens, dpc, intc, mec, stbunit } = createMachine({ rom: new Uint8Array(0x100), insnLimit: 0 }).devices;
   const units = Object.fromEntries(BOARD.lens.units.map((u, k) => [u.name, [u, k]]));
   const [fcs, kf] = units.fcs;
   lens.unitAccess(kf, 'write', fcs.base + 0x68, 0, 4, false);
@@ -100,16 +100,15 @@ function unitTests(ok) {
   if (BOARD.mec.regs) {                  // another board's unit (E144, E148, E118): its own registers, no strobe unit
     const at = Number(Object.keys(BOARD.mec.regs)[2]);
     mec.write(mec.mec, at, 0x05040e0d, 4, false);
-    ok(BOARD.lens.units.length === 1 && !mec.stb && mec.read(mec.mec, at, 4, true) === 0x05040e0d && throwsAs(() => mec.write(mec.mec, 0x20, 0, 4, false), BUS),
+    ok(BOARD.lens.units.length === 1 && !stbunit && mec.read(mec.mec, at, 4, true) === 0x05040e0d && throwsAs(() => mec.write(mec.mec, 0x20, 0, 4, false), BUS),
       'the mechanism unit of the board: its own registers keep their writes, E143\'s are refused');
   } else {
-    ok(BOARD.lens.units.length === 1 && mec && mec.mec.base === 0x9B900000 && mec.stb.base === 0x9B800000, 'the mechanism unit is board mec\'s, not a lens unit');
+    ok(BOARD.lens.units.length === 1 && mec && mec.mec.base === 0x9B900000 && stbunit, 'the mechanism unit is board mec\'s, not a lens unit; the strobe\'s unit is a device of its own (test_stbunit.mjs)');
     mec.write(mec.mec, 0x20, 0x05040e0d, 4, false);
     mec.write(mec.mec, 0x2c, 4, 4, false);
-    mec.write(mec.stb, 0x24, 1, 4, false);
-    ok(mec.read(mec.mec, 0x20, 4, true) === 0x05040e0d && mec.read(mec.mec, 0x2c, 4, true) === 4 && mec.read(mec.stb, 0x24, 4, true) === 1, 'the units\' registers keep their writes (a debugger read)');
+    ok(mec.read(mec.mec, 0x20, 4, true) === 0x05040e0d && mec.read(mec.mec, 0x2c, 4, true) === 4, 'the unit\'s registers keep their writes (a debugger read)');
     ok(throwsAs(() => mec.read(mec.mec, 0x2c, 4, false), BUS) && throwsAs(() => mec.write(mec.mec, 0x30, 0, 4, false), BUS) && throwsAs(() => mec.write(mec.mec, 0x2c, 0, 2, false), BUS)
-      && throwsAs(() => mec.write(mec.stb, 0x28, 0, 4, false), BUS) && throwsAs(() => mec.write(mec.stb, 0x24, 0, 4, true), BUS),
+      && throwsAs(() => mec.write(mec.mec, 0x24, 0, 4, true), BUS),
       'a CPU read of a register, another register, a halfword and a debugger write are bus errors');
   }
   // the deferred-call triggers
@@ -319,9 +318,9 @@ export async function lensSession() {
   const unexpected = (from) => lab.kernel.errors.slice(from).filter(([c, , , w]) => !EXPECTED_ERRLOG.has(c) && !(from === 0 && bringUp(c)) && !info(c, w)).map(([c, , , w]) => `0x${c.toString(16)} at ${w}`);
   ok(unexpected(0).length === 0, `no error log: ${unexpected(0)}`);
   let e0 = lab.kernel.errors.length;
-  // the zoom ring: the lens reports the step in its state, the driver derives the focal length from it (E118 by the
+  // the zoom ring: the lens reports the step in its state, the driver derives the focal length from it (E118 and E125 by the
   // scene's focal length, which its AE loop's next plan would turn the ring back to)
-  const ring = (mm) => { if (MODEL === 'E118') { s.scene_input({ focal_mm: mm }); s.camapp.expose(); } else s.camapp.lens_zoom(mm); };
+  const ring = (mm) => { if (MODEL === 'E118' || MODEL === 'E125') { s.scene_input({ focal_mm: mm }); s.camapp.expose(); } else s.camapp.lens_zoom(mm); };
   ring(40);
   s.idle_slice(lab.lab_time() + 500e6);
   ok(rd(8, 1)[0] === LENS_1240.zoom.length - 1 && lab.sim.u32(focal[2]) === 80, `the zoom ring at 40 mm: step ${rd(8, 1)}, ${lab.sim.u32(focal[2])} mm (35 mm)`);

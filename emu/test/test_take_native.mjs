@@ -283,9 +283,9 @@ export async function stillSession() {
     try {
       x = await open(mutant ? { x_mutant: mutant } : {}, true);
       const { pl, s, lab, ca, take, idle, seq, state, rv } = x;
-      const mec = lab.sim.m.devices.mec;
-      ok(take.still && take.stbseq_tid !== null && mec.mec.words.get(0x2c) === 4 && mec.stb.words.get(0x24) === 1 && mec.stb.words.get(0x0) === 1,
-        `${tag}: H-STBSEQ: STB_SEQ's init left the mechanism unit's +0x02c at 4 and the strobe unit's +0x024 at 1 (closed), STB_SEQ waits: ${JSON.stringify(mec.status())}`);
+      const { mec, stbunit } = lab.sim.m.devices;
+      ok(take.still && take.stbseq_tid !== null && mec.mec.words.get(0x2c) === 4 && stbunit.words.get(0x24) === 1 && stbunit.words.get(0x0) === 1,
+        `${tag}: H-STBSEQ: STB_SEQ's init left the mechanism unit's +0x02c at 4 and the strobe unit's +0x024 at 1 (closed), STB_SEQ waits: ${JSON.stringify([mec.status(), stbunit.status()])}`);
       idle(1000);
       seq.length = 0; s.key('s1', 'down'); ca.pump(); idle(600);
       ok(JSON.stringify(seq.splice(0)) === JSON.stringify(S1_AF) && state() === 'RdyTrig2Wait', `${tag}: S1 as on the default route, TAKE_MAIN in RdyTrig2Wait: ${state()}`);

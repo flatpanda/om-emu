@@ -37,8 +37,8 @@ import {
   LANG_LOADER, MODULE_STATE_GET, OUTLINE_SECOND, PAIR_SECOND, aeInit, aeRows, apiTargets, brokerInit,
   componentWrappers, connectStateAt, crtClockRead, enlargeStatus, evfCode, frameModeSet, framePeriod, framePlane,
   funcDirect, funcMovie, guiCanvas, guiTouch, hwTimer, indexRecord, langSetting, lvBank, mdetFacts, mmBank0,
-  editPool, imgRows, mmDramSize, moduleReaders, movieSecond, movieSecondFile, movieSecondRate, movieSecondTimecode, pixelMapping,
-  playDecode, playDht, playSpans, playTasks, propDevice, reactive,
+  editPool, effectTasks, eventRing, imgRows, mmDramSize, moduleReaders, movieSecond, movieSecondFile, movieSecondRate, movieSecondTimecode, pixelMapping,
+  playDecode, playDht, playEdits, playSpans, playTasks, propDevice, reactive,
   shootHistogram, soundLevel, stillConverter, stillFields, switchReaders, throughApi, touchShoot, twoReads,
   usbPowerOff, viewBank, zoomSteps,
 } from './facts-play.mjs';
@@ -71,10 +71,13 @@ export * from './facts-ui.mjs';
 export * from './facts-controls.mjs';
 export * from './facts-system.mjs';
 export * from './facts-rec.mjs';
+export * from './facts-moviemode.mjs';
+export * from './facts-wbmov.mjs';
 export * from './facts-takeask.mjs';
 export * from './facts-play.mjs';
 export * from './facts-sensor.mjs';
 export * from './facts-focus.mjs';
+export * from './facts-update.mjs';
 export * from './facts-lens.mjs';
 export * from './facts-cores.mjs';
 export * from './facts-c3d.mjs';
@@ -286,8 +289,14 @@ export function readPlacedFacts({ img, at }) {
         if (spans !== undefined) facts.play_spans = spans;
         const edits = editPool(img);                                               // (and its work buffers, off the DRAM)
         if (edits !== undefined) facts.edit_pool = edits;
+        const edited = playEdits(img);                                             // (and where an edit's pictures go)
+        if (edited !== undefined) facts.play_edits = edited;
         const rows = imgRows(img);                                                 // (and the through image's scaler, off)
         if (rows !== undefined) facts.play_rows = rows;
+        const effects = effectTasks(img);                                          // (and the slideshow's fade)
+        if (effects !== undefined) facts.play_effects = effects;
+        const ring = eventRing(img);                                               // (and the application's event ring)
+        if (ring !== undefined) facts.event_ring = ring;
       }
       const serv = servMain(img);                                                  // (the service its events then need)
       if (serv !== undefined) facts.serv_main = serv;

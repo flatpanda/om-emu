@@ -160,7 +160,7 @@ Their decoder is an independent implementation of the scheme in `docs/firmware-c
   kind 3 is 624 bytes) and sixteen 52-byte operation records; COLOR is one development request, creative MONO three
   outer entries and four requests; a list of the per-unit builders (matrix, six-axis hue/saturation, gamma, chroma,
   twelve-sector HSL, tone, sharpening, grain). This is the kind of parameter-block map `docs/hle-gaps/4.3.md` 4.3's seam
-  C2 step needs; the E143 and E147 counterparts are located since 2026-11-14 (`docs/hle-gaps/4.3.md` 4.3.12, "The
+  C2 step needs; the E143 and E147 counterparts are located since 2026-11-14 (`docs/hle-gaps/4.3a.md` 4.3.12, "The
   still's stage builders on E122, E143 and E147": each builder's entry, frame and call sites on the three bodies;
   the matrix builder, by the lead alone the list's first call, is not in that table). Its offsets agree with this
   section's: the saturation set at request + 1076 (E122), + 1479 (E143) and + 1739 (E147), and the HSL builder's
@@ -427,7 +427,7 @@ says so:
 
 Two things there touch om-emu's still path. Their E-M10 note relays that an ordinary still is a direct Bayer-to-JPEG
 job with no complete YCC image in memory the CPU can reach (`docs/color/e-m10/PROCESSING.md`, an author's report on
-another body), which is what `docs/hle-gaps/4.3.md` 4.3.9 infers for E143 from the code. And three PEN-F documents that
+another body), which is what `docs/hle-gaps/4.3a.md` 4.3.9 infers for E143 from the code. And three PEN-F documents that
 were already there at `539fcf1` and that the first reading did not compare, `docs/color/pen-f/SHARPENING.md`,
 `GRAIN.md` and `SHADING.md`, are with their probes the source of the call fixtures olyom-isp-bench runs on om-emu's
 CPU core (`analysis/olyom-isp-bench/README.md`).
@@ -471,7 +471,7 @@ report). Line numbers are theirs at `d565cb6`.
 - The browser player loaded the stock `.BIN` locally and sent only GET requests for static files
   (`OM_EMU.md:38-41`): an independent run of what `bin/webgate.mjs` checks.
 - The standalone debugger defaults to the ND128 candidate's image (`OM_EMU.md:71-72`), as `bin/debug.mjs` says.
-- A JPEG on the lab's card is no test of HSL, grain or vignette pixels (`OM_EMU.md:91-92`): `docs/hle-gaps/4.3.md` 4.3.9.
+- A JPEG on the lab's card is no test of HSL, grain or vignette pixels (`OM_EMU.md:91-92`): `docs/hle-gaps/4.3a.md` 4.3.9.
 - The alignment fault caught what their GNU harness had let through in a UI patch (`OM_EMU.md:80-82`), the point of
   section 5 above.
 - Their HSL release as an overlay: 5,145 changed main-block bytes and 725 resource bytes (`pen-f/OM_EMU.md:87-90`),

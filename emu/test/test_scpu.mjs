@@ -504,8 +504,10 @@ function batteryTests(ok, on) {
   ok(m10.send(0x02, [50, 0]) === null && d10.gio.PH1 === 0 && d10.frames.at(-1).reply === null && m10.st.message === 1 && d10.log.at(-1) === 'GIO write: port 50 PH1 0',
     `E147's 0x02 {50, 0}: a write, PH1 low, no answer and no message: ${JSON.stringify(d10.gio)}, ${d10.log.at(-1)}`);
   ok(m10.send(0x02, [50, 1]) === null && d10.gio.PH1 === 1, `0x02 {50, 1}: PH1 high: ${JSON.stringify(d10.gio)}`);
+  // the firmware update's, behind the sub-CPU's step: port 44, PC12, high, on both images (docs/hle-gaps/4.7.md 4.7.75)
+  for (const e of [e143, e147]) { const [d, m] = on(e); ok(m.send(0x02, [44, 1]) === null && d.gio.PC12 === 1, `0x02 {44, 1}: PC12 high: ${JSON.stringify(d.gio)}`); }
   const [, m11] = on(e147), [, m12] = on(e143);
-  ok(throwsAs(() => m11.send(0x02, [49, 0]), ScpuError) && throwsAs(() => m12.send(0x02, [50, 0]), ScpuError), 'control: another port, and E143\'s image (whose writes are not read), have the 0x02 refused');
+  ok(throwsAs(() => m11.send(0x02, [49, 0]), ScpuError) && throwsAs(() => m12.send(0x02, [50, 0]), ScpuError), 'control: another port, and E143\'s image with this one, have the 0x02 refused');
 }
 
 // The inbound direction, as PER_SCPU drives it: a message drops the message line, the MN polls [2, 0x8f] while the

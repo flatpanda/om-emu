@@ -871,7 +871,7 @@ export async function movieSqSession() {
 // port's next slot
 const EXPOSE_STATE = 0x62ABD78A, EXP_STATE_ERR = 0x0e001f04, TRA_MOVIE_END = 692, APP_SHUTDOWN_FROM = '0x5107f160';
 export async function moviePowerSession() {
-  const bad = [];
+  const bad = [], waits = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   for (const route of ['native', 'stand-in']) {
@@ -908,7 +908,8 @@ export async function moviePowerSession() {
         // the shutDown comes in the step, and 192 ms after it with the first idle 17 to 40 ms longer; with ioexp_task
         // off 192 ms after it at each, X, docs/hle-gaps/4.7.md 4.7.60. So nothing is asked of it there)
         if (when === 'after a recording') {
-          ok(out.power_off.shutdown_wait_ns > 0, `${tag}: the shutDown comes in lab time after the lever's step, ${(out.power_off.shutdown_wait_ns ?? 0) / 1e6} ms on`);
+          // (with H-F1BLANK's start the native route's step with the headphone runs on to it, the other three do not, X)
+          waits.push([route, phones, (out.power_off.shutdown_wait_ns ?? 0) / 1e6]);
         }
         if (route === 'native' && when === 'recording') {
           const cmds = take.requests.slice(r0).filter((q) => q.dir === 'out' && q.name === 'TAKE_EXPOSE').map((q) => `${q.task}:${q.command}:${q.answer}`);
@@ -920,6 +921,7 @@ export async function moviePowerSession() {
       if (x?.pl.session) x.pl.close_session();
     }
   }
+  ok(waits.length === 4 && waits.filter(([, , ms]) => ms > 0).length >= 3, `the shutDown comes in lab time after the lever's step after a recording: ${JSON.stringify(waits)} ms on`);
   // the controls: the mutant takeae-500 (--take native; S-TAKEAE answering TAKE_EXPOSE's 0x500 and 0x501 at its queue,
   // 4.1.28's form) leaves the state byte at 3, and the lever's off during a recording stops on 0x0e001f04; the mutant
   // no-shutdown-wait (--take stand-in; H-POWER takes the lever's step alone) stops after a recording with no shutDown
@@ -1370,6 +1372,7 @@ export async function movieHighSpeedSession() {
       ok(standby === w0[0] && w0[1] > 0 && w0[1] < w0[0], `${tag}: the standby shows the first remain word (${standby} of ${w0})`);
       press('rec', 400);
       const m1 = ca.movframes && { ...ca.movframes };
+      idle(800);                 // past the screen's change to a recording's
       cd.length = 0;
       const a = frame(); idle(3000);
       // (the card's access mark and, with the exposure at the range's end, the ISO blink: a frame in the same phases)

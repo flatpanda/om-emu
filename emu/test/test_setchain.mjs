@@ -134,7 +134,8 @@ export async function setchainSession() {
     return out;
   };
   const on = run(null), off = run('0', on.at);
-  ok(on.phases[1]?.startsWith('settings init chain ') && off.phases[1]?.startsWith('property store init '), `${MODEL}: the store's phases: ${JSON.stringify(on.phases)} / ${JSON.stringify(off.phases)}`);
+  const chain = (p) => p.find((x) => !/^(registry bootstrap|H-)/.test(x)) ?? '';     // the first phase after the lab's own (4.7.76)
+  ok(chain(on.phases).startsWith('settings init chain ') && chain(off.phases).startsWith('property store init '), `${MODEL}: the store's phases: ${JSON.stringify(on.phases)} / ${JSON.stringify(off.phases)}`);
   ok(!on.standins.includes('H-STOREINIT') && off.standins.includes('H-STOREINIT'), `${MODEL}: H-STOREINIT in use with the chain ${on.standins.includes('H-STOREINIT')}, without ${off.standins.includes('H-STOREINIT')}`);
   for (const k of ['start', 'dial']) {
     const diff = on[k].values.map((v, i) => (v === off[k].values[i] ? null : `${ids[i]} ${names.name(ids[i])}: ${v} / ${off[k].values[i]}`)).filter(Boolean);

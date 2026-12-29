@@ -323,7 +323,7 @@ export function recFile(img, kcb) {
 }
 
 // REC_IMAGE's task natively (fact 'rec_image', src/lab/rec.mjs H-RECSHARED, H-RECIMGPRO, H-RECIMAGE, S-RECREQ,
-// S-EXIFPRM; docs/hle-gaps/4.3.md 4.3.3, 4.3.5), read where recFile reads REC_FILE's parts (rec, its result), at the port's
+// S-EXIFPRM; docs/hle-gaps/4.3a.md 4.3.3, 4.3.5), read where recFile reads REC_FILE's parts (rec, its result), at the port's
 // place of E143's CPU 0 kcb. D on E143 (REC_IMAGE_E143: the values src/lab/rec.mjs gave by hand before the rule) unless
 // tagged; REC's traced functions by recTraced (rec_bracket_entry 0x5053b1dc and rec_make_image_finish 0x50541ec5 with K
 // 0x31010000, rec_bracket_update 0x5053b39c with 0x31000000, "REC post_msg_main" 0x5053984b with 0x11010000):
@@ -359,7 +359,7 @@ export function recFile(img, kcb) {
 //   `movbu`, one site each), and the picture mode in its own, `mov ID,d0; mov 0,a0; call S; mov (4,sp),a2; add
 //   OFF,a2; movbu d0,(a2); extbu d0; cmp W,d0; bne; mov ID2,d0; mov 0,a0; clr d1; call S; movbu d0,(a2)`, one site,
 //   which reads ID2 instead where ID gives W: [ID, OFF, 1, W, ID2] (38017 and 40209 where it gives 6, D on the three)
-// - encode {set_call, set, run, result, release, id, packet}: S-JPEGENC's points (src/lab/rec.mjs; docs/hle-gaps/4.3.md
+// - encode {set_call, set, run, result, release, id, packet}: S-JPEGENC's points (src/lab/rec.mjs; hle-gaps/4.3a.md
 //   4.3.4, 4.3.9; given there by hand for E143 before the rule, REC_ENCODE_E143). rec_jpeg_make_image (rec's
 //   jpeg.make_image) calls, to its return, its trace, a clear, rec_ImgPro_CreateParam (by its trace, K 0x31000000),
 //   the image library's create, rec_ImgPro_ImageParam (by its trace), an error log, the run, rec_ImgPro_Jpeg_Result
@@ -373,9 +373,9 @@ export function recFile(img, kcb) {
 // - iso: REC_IMAGE's ISO converter (d0 an Sv in 1/256 EV, answering the nominal ISO), the function
 //   rec_bracket_after_trig (by its trace, K 0x31000000; 0x5053bfe2) calls on the Sv in d2 before it writes the record's
 //   ISO, `exth d2; mov d2,d0; call C; mov d0,d2; cmp 65535,d2` (0x5053c018), and once more on the base speed, `mov
-//   1536,d0; call; exth d0; call C` (0x5053c047): C 0x50590ca6 (docs/hle-gaps/4.3.md 4.3.4, 4.3.56)
+//   1536,d0; call; exth d0; call C` (0x5053c047): C 0x50590ca6 (docs/hle-gaps/4.3a.md 4.3.4, 4.3.md 4.3.56)
 // E146 and E147 read every part (X: their sessions make S2's picture in REC_IMAGE's task with them; D: E146's task
-// 0x5051ee03 and the rest at docs/hle-gaps/4.3.md 4.3.5; the encode's points D on E146: 0x5051ff50, 0x50484597,
+// 0x5051ee03 and the rest at docs/hle-gaps/4.3a.md 4.3.5; the encode's points D on E146: 0x5051ff50, 0x50484597,
 // 0x5051f653, 0x5051ff9a, 0x50520568). Returns the parts in REC_IMAGE_E143's shape; throws where a part is not found
 // in its shape or is found twice.
 const REC_IMAGE_SPAN = 0x200, REC_RECV_SPAN = 0x20, REC_SHARED_SPAN = 0x200, IMGPRO_UNITS_SPAN = 0x200, REC_HANDLER_SPAN = 0x200;
@@ -1992,7 +1992,7 @@ export function recRequest(img, at) {
   return { build: 0x50000000 + e, receive: 0x50000000 + c.to, back: 0x50000000 + back };
 }
 
-// TAKE's exposure for a still's record as S-EXIFPRM gives it (fact 'take_exposure', src/lab/rec.mjs; docs/hle-gaps/4.3.md
+// TAKE's exposure for a still's record as S-EXIFPRM gives it (fact 'take_exposure', src/lab/rec.mjs; docs/hle-gaps/4.3a.md
 // 4.3.13), read where recFile reads REC_FILE (E143, E146, E147). D on E143 unless tagged; the single still's TAKE_MAIN
 // states in order are StlRdy1, StlRdy2 and StlTake (the state table as takeRequests reads it, by name):
 // - record {size, fill, flags, reads}: StlRdy1's entry takes an exposure record from TAKE's ring and fills it, `call G;
@@ -2073,9 +2073,9 @@ export function takeExposure(img, at) {
   };
 }
 
-// TAKE's shot for a still as H-SHOTALLOC allocates it (fact 'take_shot', src/lab/rec.mjs; docs/hle-gaps/4.3.md 4.3.13),
+// TAKE's shot for a still as H-SHOTALLOC allocates it (fact 'take_shot', src/lab/rec.mjs; hle-gaps/4.3a.md 4.3.13),
 // read where recFile reads REC_FILE (E143, E146, E147). D on E143 unless tagged (E146's and E147's callers, intake
-// and still states read against E143's: docs/hle-gaps/4.3.md 4.3.13). A normal still's shot is not
+// and still states read against E143's: docs/hle-gaps/4.3a.md 4.3.13). A normal still's shot is not
 // TAKE_MAIN's to allocate: its still states allocate one only under TAKE context bytes of other modes (StlRdy1
 // 0x503b1365 kind 8, 0x503b1341, 0x503b1391), and keep the take-picture request's own id, the packet's +0, which
 // api_rec's takePicture (0x5040ee43) stores from its second argument. The id is the take buffer the application's
@@ -2176,7 +2176,7 @@ export function takeProtocol(img, at, qewr) {
   }
 }
 
-// TAKE's own fills of a still's shot as H-TAKEFILLS runs them (fact 'take_fills', src/lab/rec.mjs; docs/hle-gaps/4.3.md
+// TAKE's own fills of a still's shot as H-TAKEFILLS runs them (fact 'take_fills', src/lab/rec.mjs; hle-gaps/4.3a.md
 // 4.3.13), read where recFile reads REC_FILE (E143, E146, E147). D on E143 unless tagged; the still states by name in
 // TAKE_MAIN's state table (as takeExposure reads it), each fill a function of TAKE's context and the take-picture
 // request's packet or its shot id:
@@ -2396,6 +2396,12 @@ const EXIF_DATES_Q = [
   { pat: [0xfa, 0xd2, null, null, 0xfa, 0xc0, null, null, 0x42, 0x0c, 0x98, 0xf1, 0xe1, 0x2c, null, null], time: 6, code: 14 },
   { pat: [0xfa, 0xd2, null, null, 0x58, 0x08, 0xfa, 0xc0, null, null, 0x42, 0x0c, 0x98, 0xf1, 0xe1, 0x2c, null, null], time: 8, code: 16 },
 ];
+// the double-slot test of REC_FILE's packet, a function of its own: `movhu (RecordDevice,a0),d1; clr d0; btst 1,d1; beq;
+// mov MODE,a1; add a0,a1; movbu (a1),d1; cmp d0,d1; beq; cmp 1,d1; beq; movhu (Media2,a0),d1; cmp 65535,d1; beq; mov 1,d0`
+// (E139 0x503f1fff, E134 0x504082fc, E125 0x503f762d, MODE 281 on the three; E143 0x5053dcf8, where the dump names
+// it; once on each two-slot body and on none of the other 13: X, a scan of the 19)
+const REC_DOUBLE_SLOT = [0xfa, 0x64, null, null, 0x00, 0xf8, 0xed, 0x01, 0xc8, null, 0x25, null, null, 0xf1, 0x71, 0xf0, 0x45, 0xa1, 0xc8, null, 0xa5, 0x01, 0xc8, null,
+  0xfa, 0x64, null, null, 0xfc, 0xc9, 0xff, 0xff, 0x00, 0x00, 0xc8, null, 0x80, 0x01];
 const EXIF_CROP_Q = [0xfa, 0xd0, null, null, 0xf0, 0x60, 0xf8, 0x64, 0x04, 0xfa, 0xd1, null, null, 0x40, 0xfb, 0x00];
 export function recFileQueue(img, kcb) {
   const rule = 'recFileQueue', { base } = imageBase(img), D = (o) => h8(0x50000000 + o), s16 = (o) => (img[o] | img[o + 1] << 8) << 16 >> 16;
@@ -2502,6 +2508,12 @@ export function recFileQueue(img, kcb) {
     fields[name] = f.at;
   }
   const { Addr: addr, Size: imageSize, ...packetFields } = fields;
+  // RecordMediaMode, on the bodies with two slots: the byte REC_FILE's double-slot test reads between two fields the dump names
+  const ds = oneAt(img, REC_DOUBLE_SLOT, rule, 'double-slot tests');
+  if (ds !== null) {
+    if (u16(ds + 2) !== packetFields.RecordDevice || u16(ds + 26) !== packetFields.Media2 || u16(ds + 11) >= size) throw new Error(`${rule}: the double-slot test ${D(ds)} reads the packet's +${u16(ds + 2)}, +${u16(ds + 11)} and +${u16(ds + 26)}, not RecordDevice, a byte of the ${size} and Media2`);
+    packetFields.RecordMediaMode = u16(ds + 11);
+  }
   // rec_jpeg_exec, the encode, the header maker's HeaderSize and crop area, the RAW header's
   const exec = traced('rec_jpeg_exec', REC_ENTRY_TRACE), make = traced('rec_jpeg_make_image', REC_ENTRY_TRACE);
   const header = traced('rec_jpeg_make_header', REC_ENTRY_TRACE), raw = traced('rec_raw_make_header', REC_ENTRY_TRACE);
@@ -3292,6 +3304,13 @@ export function recTaskIds(img) {
   if (found.length !== 1) return { skip: `${found.length} tables of REC's task names, want one` };
   const id = (k) => u16(found[0] + TASK_ROW * k + TASK_NAME), u16 = (o) => img[o] | img[o + 1] << 8;
   return { main: id(2), prepro: id(3), rawnr: name(found[0] + TASK_ROW * 5) === 'REC_RAWNR' ? id(5) : null };
+}
+// The word that holds the queue a REC task of REC_IMAGE's opening takes its packets from, by the task's entry
+// (disassembly notation): `mov (0x8050),d1; movhu (Q),d0` behind the registers and the frame, as recImage reads
+// REC_IMAGE's. D: REC_RAWNR's 0x600432a0 on E146 (0x5052fedd) and 0x60043212 on E147 (0x5053f112). null in another form
+export function recTaskQueue(img, entry) {
+  const e = entry - 0x50000000;
+  return bytesAt(img, e, REC_TASK_OPEN) && (img[e + 10] & 0xfc) === 0xac ? u32(img, e + 11) : null;
 }
 
 // REC's white-balance cache, as the restore REC_PREPRO's step asks first reads it (src/lab/rawedit.mjs; docs/hle-gaps/4.8.md

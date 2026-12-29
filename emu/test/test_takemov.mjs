@@ -14,8 +14,8 @@
 //     back at P    the frames change their kind, and MVR_MAIN its state
 //     controls     --lv-frames off: a recording of 2 s has two frames and S-MOVFRAMES' count. The mutant
 //                  movie-one-slice (no stop for a frame inside a slice): it has a third of its frames too few or more
-//     refused      a recording at the size code 3 and one of 120 frames a second, which MVR does not end, by name at REC,
-//                  with --lv-frames on and off
+//     refused      a recording at the size code 3, which MVR does not end, by name at REC, with --lv-frames on and off
+//                  (120 frames a second: test_moviemodes.mjs)
 //     node emu/test/test_takemov.mjs
 import { fileURLToPath } from 'node:url';
 import { A, MODEL } from '../src/fw/model.mjs';
@@ -26,7 +26,7 @@ import { readMov } from '../refs/mov.mjs';
 import { open } from './test_movrec.mjs';
 
 const STATE = MODEL === 'E143' ? { still: 2, movie: 16, rec: 18 } : { still: 2, movie: 6, rec: 8 };
-// the codes MVR takes for a size (0x5043292c, D; src/lab/mvrec.mjs FRAME_CODES: the lower one)
+// the codes MVR takes for a size (0x5043292c, D), H.264's (src/lab/mvrec.mjs frame_code_of)
 const CODES = { 3: 2, 6: 2, 8: 8, 9: 9 }, FPS = { 23: 24000 / 1001, 24: 24, 30: 30000 / 1001, 60: 60000 / 1001 };
 const SETTING = { mode: 61473, rate: 61537, size: 61489 }, READ = A(0x500417DA), WRITE = A(0x5004188B), BEGIN = A(0x5042D793);
 const POOL = 32;                          // CPU 2's records of this size (0x500032a9, D)
@@ -140,8 +140,7 @@ export async function takemovRecording() {
   try { x?.pl.close_session(); } catch { /* ended by an error above */ }
   for (const through of [true, false]) {
     for (const [what, prepare, want] of [
-      ['the size code 3', ({ read, set }) => set(SETTING.size, read(SETTING.mode), 3), /S-MVRIMG: a recording at the size code 3 does not end/],
-      ['120 a second', ({ set }) => set(SETTING.mode, 0, 8), /S-MVRIMG: a recording of 120 frames a second/]]) {
+      ['the size code 3', ({ read, set }) => set(SETTING.size, read(SETTING.mode), 3), /S-MVRIMG: a recording at the size code 3 does not end/]]) {
       let err = null, ready = null;
       try {
         x = await start(through);

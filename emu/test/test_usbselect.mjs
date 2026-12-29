@@ -15,7 +15,7 @@
 //               and its texts drawn; then the unplug. leverOff true: the lever's off keeps the session, and the
 //               unplug's OLY_USB_DISCONNECTED makes the application's own power-off, followed to its last write.
 //               leverOff false: UP moves the cursor bar and wraps from Storage to Exit, OK takes mode 6 (wait for the
-//               disconnect), and the unplug calls the same shutDown, refused with the lever on (4.3.md 4.3.43)
+//               disconnect), and the unplug calls the same shutDown, declined with the lever on (4.3.md 4.3.124)
 //   usbModeUnits()  (firmware-free) the choice's rule (play.mjs usbModeChoice) on a composed image: one place gives the
 //               read and the mode word, both call lengths; none, two, another property, another compare or another
 //               word at the end are refused; --usb host is refused under control camapp 1 and 2
@@ -240,6 +240,7 @@ export async function usbDpsSession(leverOff) {
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { MODEL } = await import('../src/fw/model.mjs');
   const { displayed_windows } = await import('../src/lab/windows.mjs');
+  const { POWER_OFF } = await import('../src/lab/power.mjs');
   if (MODEL !== 'E143') return { checks, bad: [`the USB select path is E143's here, not ${MODEL}'s`] };
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1' }, env);
@@ -284,9 +285,12 @@ export async function usbDpsSession(leverOff) {
   ok(cursorOf(rowsOf()) === 4, `UP wraps the cursor to the last row: ${cursorOf(rowsOf())}`);
   press('ok');
   ok(mode() === 6 && startPc === 0 && lab.state() === GUI_WARNING, `OK on Exit: mode 6, no startPc, 0x0105: ${mode()}, ${startPc}, ${h8(lab.state())}`);
+  let shutdowns = 0;
+  lab.observe(POWER_OFF.shutdown.entry, () => { shutdowns += 1; }, 'test: shutDown');
   let err = null;
   try { const r = pl.run_input({ type: 'usb', action: 'unplug' }); err = r.error ? { message: String(r.error) } : null; } catch (e) { err = e; }
-  ok(/H-POWER: at the USB unplug with the power lever on the application calls shutDown\(1, 1\) from .*0x5107f160/.test(err?.message ?? ''), `the unplug with the lever on: the application's shutDown, refused by H-POWER: ${err?.message.split('\n')[0] ?? 'no error'}`);
+  // the application's own power-off, which the firmware declines with the lever on (docs/hle-gaps/4.3.md 4.3.124)
+  ok(!err && shutdowns === 1 && pl.session === s && !s.power_off_due(), `the unplug with the lever on: the application's shutDown, declined, the session kept: ${shutdowns} calls, ${h8(lab.state())}, ${err?.message.split('\n')[0] ?? 'no error'}`);
   return { checks, bad };
 }
 

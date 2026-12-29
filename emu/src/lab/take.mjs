@@ -100,12 +100,9 @@
 //               takepic runs for a frame without a shot (the lab until 4.3.96). The AE planes' result names the frame,
 //               with statistics of 0 (4.3.87); the mutant no-uhsae writes none, and EXP gives up after 2 s (the lab
 //               until 4.3.87)
-//   S-PIXMAP    (4.4.18) Setup's Pixel Mapping: TAKE_FUNC's mapping (0x503a87b4) sends LENS_EXEC command 6 (natively
-//               with the native lens) and asks the camera driver for an exposure (request 7 from 0x503a8e5c), then has
-//               the image pipe look for defects in it. The lab has no sensor frame to look in: the exposure's completion
-//               comes after the step with the status 0x5100, the one the mapping keeps as its result where the pipe's
-//               request answers it (0x503a91b2..0x503a91c0), so the mapping skips its detections and ends (another
-//               status, 1, ended it too, but no picture came after it, X). It says nothing about a sensor's defects
+//   S-PIXCLEAN  (4.7.76) Setup's Pixel Mapping on a sensor without defects (pixclean.mjs): TAKE_FUNC's mapping
+//               (0x503a87b4) sends LENS_EXEC command 6 (natively with the native lens) and asks the camera driver for an
+//               exposure, then has the image pipe look for defects in it; each look finds none, and the rest is native
 //   S-THRTAKEOVER (control camapp 3) the through image capability's state word (0x60362b38, CapThr_ThroughImage's
 //               "entryState": a byte scan finds only its getter 0x50bcccc9 and its setter 0x50bcecb8 naming it) set to
 //               0x01010202 through that setter, as the boot take-over (API 70405, 0x50adffda) sets it together with
@@ -160,7 +157,7 @@
 // RdyFcsTake, StlRdy1 and StlRdy2 into StlTake, and since round 2 StlTake to StlEnd2 (the paragraph after this one),
 // where S-TAKEPIC stands in for the capture at StlTake's capture request 7 (0x503b89f7). On the way:
 //   H-STBSEQ    after H-STBINIT: STB_SEQ's module init (0x501c169d, USTART2's call at 0x501e901b; it writes the
-//               mechanism unit's +0x02c and opens, writes and closes the strobe's control unit, src/dev/mec.mjs) and
+//               mechanism unit's +0x02c and opens, writes and closes the strobe's trigger unit, src/dev/mec.mjs, stbunit.mjs) and
 //               STB_SEQ (task 102, the tid word 0x60042df2, entry 0x501c15c8) started with act_tsk as the stage starts
 //               it (0x501e9029); it waits on its queue STB_SEQ (0x58), which then goes natively: StlRdy2's command 1
 //               (token 45, reply on TAKE_POST, 0x503b81b0) is STB_SEQ's own, and its reply TAKE_MAIN's
@@ -270,7 +267,9 @@ import { STATE_READ } from './mec.mjs';
 import { startsFor } from './cpu1.mjs';
 import { CamFe } from '../dev/camfe.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
-import { PIXEL_MAP_E143 } from '../fw/facts-const.mjs';
+import { PixClean } from './pixclean.mjs';
+import { FLASH_VIEW, PIXEL_MAP_E143 } from '../fw/facts-const.mjs';
+import { focusOpenBlock } from '../fw/facts-focus.mjs';
 
 class TakeError extends FirmwareError {}
 
@@ -380,8 +379,8 @@ const USF = { gate_on: A(0x50064A69) };
 // called from 0x506decd9). The front end would end the request at its next frame after the stop (I); the stand-in
 // calls the completion after the step in which the stop was set. The through stop then hands TAKE_MOV a function
 // (0x503a7bb8, H-TAKEMOV) and waits on its own flag for bit 0x200
-// S-PIXMAP: Pixel Mapping (docs/hle-gaps/4.4.md 4.4.18; D, src/fw/facts.mjs pixelMapping): {from, the return address of
-// the call that starts its exposure; refused, the status}
+// S-PIXCLEAN: Pixel Mapping's place in TAKE_FUNC (D, src/fw/facts.mjs pixelMapping): {from, the return address of the call
+// that starts its exposure; refused, the status a detection keeps as the mapping's result}
 const pixelMap = () => fact('pixel_map', PIXEL_MAP_E143);
 const CAM_THROUGH = { from: A(0x506DEFA9), stop: A(0x506DEFAD) };
 // S-TAKEAE (the native route): TAKE_EXPOSE's queue and the commands answered in its reply form (0x500 and 0x501 native
@@ -636,6 +635,23 @@ export const FOCUS_SERIES = {
   settings: [A(0x508C23FC), A(0x508C2418)], drive: A(0x506EE09E),
   block: 32, av_at: 6, busy: A(0x6296E242), at: null,           // (at: focus_series's reading, at first use)
 };
+// H-FOCUSBLOCK: TAKE_FOCUS's target function hands the lens driver a block on its stack whose byte 13 it never writes
+// (src/fw/facts-focus.mjs focusOpenBlock; not on E146 and E147, whose builds clear it, D). The driver tests it
+// (0x502bf8e8): not 0, and the aperture's drive goes out without the focus (0x502bfc28), so that the frame has the focus
+// of the one before (X, E143). What stands there is what an earlier call or interrupt left on the stack, which on a
+// camera is ?; the lab gives the byte the later builds' 0. lab.focus_block: how often it was not 0 already, or null
+export function closeFocusBlock(s) {
+  const { lab } = s;
+  if (lab.focus_block !== undefined) return;
+  const at = ruleOf(lab.image, 'focusOpenBlock', () => focusOpenBlock(lab.image));
+  lab.focus_block = at === null ? null : 0;
+  if (at === null) return;
+  lab.observe(FLASH_VIEW + at, (l, r) => {
+    const b = (r.a0 + 13) >>> 0, left = l.sim.read(b, 1)[0];
+    if (s.opts.mutant === 'focus-residue') l.sim.write(b, Uint8Array.of(0x4F));
+    else if (left !== 0) { l.sim.write(b, Uint8Array.of(0)); l.focus_block += 1; }
+  }, 'H-FOCUSBLOCK');
+}
 function focus_series(image) {
   const imm = (a, op) => {
     const o = a - 0x50000000;
@@ -866,7 +882,7 @@ export class TakeProbe {
     this.stb_frames = [];                                 // S-STBCAM's frames {number, flash, shutter_s, aperture, iso}
     this.still_caps = [];                                 // S-STLCAP's requests {q, t_ns}
     this.uhs = null;                                      // S-UHSCAP's open request {q, cb, slots, number, frames, next}
-    this.pixmaps = 0;                                     // S-PIXMAP's refusals
+    this.pixclean = null;                                 // S-PIXCLEAN (pixclean.mjs), from TAKE_FUNC's first request
     this.dark_due = null;                                 // the end due of a High Res Shot's dark exposure (tripod_dark)
     this.tripod_darks = 0;
     this.uhs_frames = 0;                                  // its frames started, all bursts
@@ -1653,15 +1669,6 @@ export class TakeProbe {
       Math.floor(Math.min(METER_FULL, METER_TARGET * l * k) * cell[0] * cell[1] / 4 / 2 ** shift), true));
     return rows;
   }
-  // S-PIXMAP (from cam_request): Pixel Mapping's exposure (q the request, cb its completion) refused: accepted, then
-  // its completion with the status the mapping returns where a detection cannot be made
-  pixmap_refuse(h, r, q, cb) {
-    const lab = this.lab, at = disasm(cb), { from, refused } = pixelMap();
-    this.pixmaps += 1;
-    this.pending.push({ what: `S-PIXMAP: Pixel Mapping's exposure refused: completion ${h8(at)}(0x${refused.toString(16)}, request)`, run: () => lab.calls(at, { d0: refused, a0: q }, undefined, undefined, LIMIT) });
-    this.record({ task: 'TAKE_FUNC', queue: null, name: 'camera driver request 7 (Pixel Mapping, the exposure)', command: 7, parameter: q, token: null, sync: false, from, via: 'camera driver 0x502a4a46', answer: `S-PIXMAP: no sensor frame: its completion ${h8(at)} with status 0x${refused.toString(16)}` });
-    h.finish(r, { d0: 0 });
-  }
   // S-TAKECAM: the camera driver's request switch (0x502a4a46, a0 the 192-byte request) from TAKE's tasks
   cam_request(h, r) {
     const lab = this.lab, task = this.tids ? this.task() : null;
@@ -1676,7 +1683,7 @@ export class TakeProbe {
     if (this.still && task === 'TAKE_MAIN' && this.still_request(h, r, q, id, cb)) return;   // S-TAKEPIC at StlTake
     if (this.still && task === 'TAKE_MAIN' && id === 7 && disasm(r.mdr) === UHS_E143.from) return this.uhs_request(h, r, q, cb);   // S-UHSCAP
     if (task === 'TAKE_FUNC_CP' && this.tripod_dark(h, r, q, id, cb)) return;   // S-TAKEPIC (TRIPOD_DARK)
-    if (id === 7 && task === 'TAKE_FUNC' && !through && cb && disasm(r.mdr) === pixelMap().from) return this.pixmap_refuse(h, r, q, cb);   // S-PIXMAP
+    if (task === 'TAKE_FUNC' && pixelMap() && (this.pixclean ??= new PixClean(this, pixelMap())).request(h, r, q, id, cb, LIMIT)) return;   // S-PIXCLEAN
     // with the camera front end (S-CAMFE, the cam_fe opt-in) the sensor's power-on and power-off and TAKE_EXPOSE's request
     // 134 before a shot run natively, to their own completions (docs/hle-gaps/4.2.md 4.2.27)
     if (this.cam_fe_inited && CAM_FE_NATIVE.has(id)) {
@@ -1756,7 +1763,7 @@ export class TakeProbe {
     if (t && this.thr_mode === 'auto') {
       if (!this.thr_frames) { t.slots = null; return; }                              // detection or the scene off: they stop
       if (!t.slots) {                                                                // on: the first a frame time later
-        if (!this.ems1_ready && !this.camapp.hand_ready) this.ems1_bring_up();       // H-EMS1INIT, once
+        if (!this.camapp.ems1_ready) this.ems1_bring_up();                           // H-EMS1INIT, once
         Object.assign(t, this.thr_source(t.q));
       }
     }
@@ -2117,6 +2124,7 @@ export class TakeProbe {
     if (!lens) return;
     const at = (F.at ??= focus_series(lab.image));
     if (!at.settings.some((id) => (lab.call(STATE_READ, { d0: id, d1: 0, a0: 0 }, null, null, 20000).d0 & 0xFF) !== 0)) return;
+    closeFocusBlock(s);
     const from = shot.series && shot.focus ? this.lens_at : null, block = new Uint8Array(F.block), av = lab.sim.read(rq.rec + STILL.exposure.av, 2);
     block.set(av, F.av_at);
     lens.mcu.driven = null;
@@ -2172,11 +2180,11 @@ export class TakeProbe {
     return h.finish(r, { d0: 0 });
   }
   // H-STBSEQ (from bring_up, after H-STBINIT): STB_SEQ's module init natively, then its task started; it waits on its
-  // queue. Checked: the init leaves the mechanism unit's +0x02c at 4 and the strobe unit's +0x024 at 1 (src/dev/mec.mjs)
+  // queue. Checked: the init leaves the mechanism unit's +0x02c at 4 and the strobe unit's +0x024 at 1 (src/dev/mec.mjs, stbunit.mjs)
   stbseq_bring_up() {
-    const lab = this.lab, S = STILL.stbseq, mec = lab.sim.m.devices.mec;
+    const lab = this.lab, S = STILL.stbseq, { mec, stbunit } = lab.sim.m.devices;
     lab.call(S.init, null, null, null, LIMIT);
-    if (!mec || mec.mec.words.get(0x02c) !== 4 || mec.stb.words.get(0x024) !== 1) throw new TakeError(`H-STBSEQ: STB_SEQ's init ${h8(S.init)} left the units ${JSON.stringify(mec?.status())}`);
+    if (!mec || mec.mec.words.get(0x02c) !== 4 || stbunit?.words.get(0x024) !== 1) throw new TakeError(`H-STBSEQ: STB_SEQ's init ${h8(S.init)} left the units ${JSON.stringify([mec?.status(), stbunit?.status()])}`);
     const b = lab.sim.read(S.tid, 2), t = b[0] | b[1] << 8, e = lab.nk.entry(t);
     if (e !== S.entry || lab.nk.state(t) !== 0x10) throw new TakeError(`H-STBSEQ: STB_SEQ task ${t} has entry ${h8(e)} state ${lab.nk.state(t)}, not a dormant ${h8(S.entry)}`);
     lab.lt.allow.add(e);
@@ -2466,7 +2474,7 @@ export class TakeProbe {
     const lab = this.lab, e0 = lab.kernel.errors.length, init = ems1Init(lab.image, TAKE_MAIN_E143.init);
     lab.call(init, null, null, null, LIMIT);
     if (lab.kernel.errors.length !== e0) throw new TakeError(`H-EMS1INIT: ${h8(init)} logs ${lab.kernel.errors.slice(e0).map(([c]) => h8(c)).join(', ')}`);
-    this.ems1_ready = true;
+    this.camapp.ems1_ready = true;
     this.s.settle('H-EMS1INIT');
     this.log.push(['init', `EMS1's driver by ${h8(init)}`]);
   }

@@ -127,7 +127,7 @@ E143 patch site for this row. What the Mark II adds near fps is in cam.c's conti
 computed CFPS, SP3 gone), which is not a one-site edit. The `--patch` session was not run: no patch has evidence.
 
 **The handler delta (D).** The request gets TAKE's context in a0 (`0x62a4a358`, E146 `0x62a77988` by the port; the
-same context `docs/hle-gaps/4.3.md` 4.3.13 reads). E143 offsets, then E146's:
+same context `docs/hle-gaps/4.3a.md` 4.3.13 reads). E143 offsets, then E146's:
 
 | What | E143 `0x503b8e73` | E146 `0x503b95a6` |
 |---|---|---|
@@ -142,7 +142,7 @@ d0,(a1)`); E146 `fa 42 b8 0e a0 00 c9 0e fa 42 e0 0e a0 00 c9 06 2c 00 04 61`. B
 differ only in the context fields' offsets and the call displacements.
 
 **What the flags are (D unless tagged).** Standby's entry copies the take's mode record into the context
-(`docs/hle-gaps/4.3.md` 4.3.13): record +19 is +3640 on E143 (`0x503b0acf`, `0x62a4b190`) and +3768 on E146; E146's
+(`docs/hle-gaps/4.3a.md` 4.3.13): record +19 is +3640 on E143 (`0x503b0acf`, `0x62a4b190`) and +3768 on E146; E146's
 record has a new byte +20, copied to +3808 (`0x503b0f0f`, `0x62a78868`), and its later fields sit 2 bytes on (E143 +22
 -> `0x62a4b1bc`, E146 +24 -> `0x62a78894`). RdyStart's mode builder (E143 `0x503c28c7`, E146 `0x503c30d7`) fills the
 first: its byte +17 is `0x503c464c`, setting kind 7745 not 0 (0 where +0 is 2, the request's bit 9 is set or the Rdy

@@ -10,7 +10,12 @@
 //                  IMG2 off. With 0 IMG2 stays off and nothing is drawn. In the other aspect ratios (E143's TFT) the
 //                  image is in the request's place and black beside it; at the selfie position it is PLAY's view
 //                  mirrored. Control: the mutant recview-unfilled leaves the application's fill, a black view, as before
-//   node emu/test/test_recview.mjs [--units | --session]      (OM_EMU_MODEL=E146 or E147 for those bodies)
+//   recviewDetail  (DETAIL_BODIES, control camapp 3; the E118 family's three: the form is refused by name) after playback's INFO at Detail the request has the form 1: a small
+//                  picture on IMG2 with its highlights and shadows marked (docs/hle-gaps/4.3.md 4.3.124). An overexposed
+//                  chart: IMG2 alone, by the latched mode word cleared for one composite, is PLAY's own picture there,
+//                  and with the modes it is that with the pixels at the two levels in the two colours, by hand; after
+//                  it IMG2 is off and the live view composes. Control: the mutant recview-detail, the form refused
+//   node emu/test/test_recview.mjs [--units | --session | --detail]      (OM_EMU_MODEL=E146 or E147 for those bodies)
 import { showScene } from './testscene.mjs';
 
 const IMG1 = 0x20, IMG2 = 0x10, MOVING = 10;
@@ -76,25 +81,32 @@ export async function recviewUnits() {
     const put = (at, ...w) => w.forEach((x, k) => v.setUint16(at + 2 * k, x, true));
     put(R.shot_at, 3); put(R.mode_at, R.mode); put(R.handle_at, 0xe01); put(R.view_at, 900, 600, 450, 300, 800, 600);
     const ca = Object.assign(Object.create(CamApp.prototype), { takepic_on: true, log: [], takepic_releases: new Map([[3, 9]]),
-      queue_name: () => 'REC', s: { lab: { sim: { read: (a, n) => block.slice(0, n) } } } });
+      queue_name: () => 'REC', s: { opts: {}, lab: { sim: { read: (a, n) => block.slice(0, n) } } } });
     const ask = (cmd = R.command, queue = q) => ca.recview_request(queue, [6, 1, cmd, 0x1000], { [TAKEFREE_E143.queue]: q });
     ok(JSON.stringify(ask()) === JSON.stringify({ release: 9, handle: 0xe01, view: [900, 600], centre: [450, 300], size: [800, 600], mirrored: false }), `the request's fields: ${JSON.stringify(ask())}`);
     ok(ask(16) === null && ask(R.command, q + 1) === null, 'another command or queue is none');
     put(R.form_at, 0x4000); ok(ask()?.mirrored === true, 'the format bit 0x4000: mirrored');
-    put(R.form_at, 1); refused(ask, /format bits 0x1 .*the rec view with playback's INFO display at Detail/, 'the form 1');
-    for (const v of [3, 0x8000]) { put(R.form_at, v); refused(ask, new RegExp(`the display form and format bits 0x${v.toString(16)} `), `the form and format bits 0x${v.toString(16)}`); }
+    put(R.form_at, 1); const small = ask(); put(R.form_at, 0x4001);
+    ok(small?.mirrored === false && ask()?.mirrored === true, 'the form 1, and mirrored');
+    ca.s.opts.mutant = 'recview-detail'; put(R.form_at, 1); refused(ask, /format bits 0x1 /, 'control: the form 1 with the mutant recview-detail'); ca.s.opts.mutant = null;
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b), form = (v) => { put(R.form_at, v); return ask(); };
+    ok(same(form(0x8000), form(0)) && same(form(0xc000), form(0x4000)) && same(form(0x8001), form(1)) && form(0xc000).mirrored, 'the second slot\'s bit 0x8000 changes nothing in the request');
+    ca.s.opts.mutant = 'recview-second'; put(R.form_at, 0x8000); refused(ask, /format bits 0x8000 /, 'control: the bit 0x8000 with the mutant recview-second'); ca.s.opts.mutant = null;
+    for (const v of [3, 0x1000, 0x8003]) { put(R.form_at, v); refused(ask, new RegExp(`the display form and format bits 0x${v.toString(16)} `), `the form and format bits 0x${v.toString(16)}`); }
     // for a remote host (docs/hle-gaps/4.10.md 4.10.13, 4.10.16): the JPEG's buffer, beside the element with Rec View on or alone
     put(R.form_at, 0x2000); put(R.jpeg_at, 0x7f01);
     const both = { release: 9, shot: 3, jpeg: 0x7f01, handle: 0xe01, view: [900, 600], centre: [450, 300], size: [800, 600], mirrored: false };
     ok(JSON.stringify(ask()) === JSON.stringify(both), `the format bit 0x2000 with an element: ${JSON.stringify(ask())}`);
     put(R.form_at, 0x6000); ok(JSON.stringify(ask()) === JSON.stringify({ ...both, mirrored: true }), `and the element mirrored: ${JSON.stringify(ask())}`);
-    for (const v of [0xa000, 0x2001]) { put(R.form_at, v); refused(ask, /only 0x2000, with 0x4000 for an element/, `0x${v.toString(16)} with an element`); }
+    ok(same(form(0xa000), both) && same(form(0xe000), { ...both, mirrored: true }), 'the same with the second slot\'s bit');
+    for (const v of [0x3000, 0x2001]) { put(R.form_at, v); refused(ask, /only 0x2000, with 0x4000 for an element/, `0x${v.toString(16)} with an element`); }
     put(R.form_at, 0x2000); put(R.first_at, 0xa01); refused(ask, /only 0x2000/, 'a JPEG, an element and another handle first'); put(R.first_at, 0);
     put(R.handle_at, 0);
     ok(JSON.stringify(ask()) === JSON.stringify({ release: 9, shot: 3, jpeg: 0x7f01 }), `the format bit 0x2000 without an element: ${JSON.stringify(ask())}`);
     for (const v of [0, 0xffff]) { put(R.jpeg_at, v); refused(ask, /only 0x2000, .*and a buffer of the memory manager's/, `the JPEG's buffer ${v}`); }
     put(R.jpeg_at, 0x7f01);
-    for (const v of [0x6000, 0xa000, 0x2001]) { put(R.form_at, v); refused(ask, /only 0x2000/, `0x${v.toString(16)}`); }
+    ok(same(form(0xa000), form(0x2000)), 'and without an element');
+    for (const v of [0x6000, 0x3000, 0x2001]) { put(R.form_at, v); refused(ask, /only 0x2000/, `0x${v.toString(16)}`); }
     put(R.form_at, 0x2000); put(R.shot_at, 4); refused(ask, /no picture of the lab's for the shot/, 'a JPEG of a shot without a picture'); put(R.shot_at, 3);
     put(R.jpeg_at, 0); put(R.handle_at, 0xe01);
     put(R.form_at, 0);
@@ -237,10 +249,91 @@ export async function recviewSession() {
   return { checks, bad };
 }
 
+export const DETAIL_REFUSED = ['E118', 'E120', 'E122'];           // no histogram unit in the lab (kind 3)
+// (E125: with the live view on nothing is composed after S2 there, whatever the form: FMT_UNMODELLED of IMG3, +0x19c
+// 0x201000, X, before this change too; without the live view its session passes)
+export const DETAIL_BODIES = ['E130', 'E133', 'E134', 'E137', 'E139', 'E140', 'E142', 'E143', 'E144', 'E145', 'E146', 'E147', 'E148'];
+export async function recviewDetail() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  process.env.OM_EMU_CARD = 'off';
+  const { MODEL } = await import('../src/fw/model.mjs'), { BOARD } = await import('../src/fw/board.mjs');
+  const { openSession } = await import('../host/session.mjs'), { PROMPT } = await import('../host/walk.mjs');
+  const { DEVICE } = await import('../src/lab/display.mjs');
+  const later = BOARD.vsc.kind !== 1, HI = later ? [0x250, 0x254, 0x258, 0x25C] : [0x5D0, 0x5D4, 0x5D8, 0x5DC], c = DEVICE.tft.channel, C = later ? 0 : c;
+  const session = async () => {
+    const x = await openSession({ nvram: 'off', settle: 1000, goOn: true, camapp: '3' });
+    const run = (...tokens) => { for (const t of tokens) { const r = x.step(t); if (!r.ok) throw new Error(`${t}: ${String(r.error).slice(0, 400)}`); } };
+    run(...PROMPT[MODEL] ?? [], 'SET:19=100');                          // (MODE_RECVIEW on the bodies, X: the names' own where they have them)
+    x.player.run_input({ type: 'scene', change: { preset: 'chart', liveview: true, mode: 'manual', shutter_s: 1 / 60, iso: 200, aperture: 5.6 } });
+    run('wait:500', 's2', 'wait:3000', 'play', 'wait:500', 'info', 'wait:500');
+    return { x, run, s: x.player.session };
+  };
+  if (DETAIL_REFUSED.includes(MODEL)) {
+    const { x, run } = await session();
+    let error = null;
+    try { run('play', 'wait:500', 's2', 'wait:500'); } catch (e) { error = e.message; } finally { try { x.close(); } catch { /* the refusal stopped it */ } }
+    ok(/S-RECVIEW: .*format bits 0x1 .*histogram/.test(error ?? ''), `${MODEL}: refused by name: ${error ?? 'passes'}`);
+    return { checks, bad };
+  }
+  const { x, run, s } = await session();
+  try {
+    const lab = s.lab, m = lab.sim.m.devices.vsc.ch[C].m, h = (n) => (n === undefined ? 'none' : `0x${n.toString(16)}`), gui = () => lab.state_names.get(lab.state());
+    // one image plane alone over the background (its bit in the view), without the unit's modes or as it is
+    const plane = (bit, plain) => {
+      const word = m[HI[0] / 4];
+      if (plain) m[HI[0] / 4] = 0;
+      lab.vsc.set_view(C, bit);
+      try { return lab.compose('tft', false, false); } finally { lab.vsc.set_view(C, 0x3F); m[HI[0] / 4] = word; }
+    };
+    const detail = gui(), own = plane(1, true).words, drawn = s.camapp.recview_images;
+    let asked = null;
+    const draw = s.recview_image.bind(s);
+    s.recview_image = (rq, ...a) => { asked = rq; return draw(rq, ...a); };
+    run('play', 'wait:500', 's2:down', 'wait:100', 's2:up');
+    for (let k = 0; k < 40 && !asked; k++) run('wait:50');
+    run('wait:100');
+    const word = m[HI[0] / 4], levels = m[HI[1] / 4], [high, low] = later ? [levels >>> 8, levels & 0xFF] : [192 + (levels >>> 10), (levels & 0xFF) >>> 2];
+    const [w, hgt] = asked?.size ?? [0, 0], size = lab.compose('tft', false, false).words.length;
+    ok(detail === 'SS_PLAY_SINGLE/ID_ST_DISP_DETAIL' && s.camapp.recview_images === drawn + 1 && w > 0 && w * hgt < size / 2, `${MODEL}: ${detail}, then a rec view of ${w} x ${hgt}`);
+    ok(word === 0x221, `${MODEL}: HILIGHT1 ${h(word)}, blinking marks on the layer 1`);
+    const raw = plane(2, true).words, want = raw.map((v) => ((v & 0xFF) >= high ? m[HI[2] / 4] : (v & 0xFF) <= low ? m[HI[3] / 4] : v)), ground = raw[0];
+    let on = null, off = null;
+    for (let k = 0; k < 60 && !(on && off); k++) {
+      s.frame();
+      const f = plane(2, false).words, shown = s.hilight_blink();
+      if (shown === false) off ??= f; else if (shown) on ??= f;
+      run('wait:50');
+    }
+    const wrong = (a, b) => (a === null ? 'none' : a.filter((v, i) => v !== b[i] && !(raw[i] === ground && a[i] === ground)).length), marked = want.filter((v, i) => v !== raw[i] && raw[i] !== ground).length;
+    ok(wrong(on, want) === 0 && marked > 300, `${MODEL}: IMG2 with its marks as by hand at ${high} and ${low}: ${wrong(on, want)} pixels wrong, ${marked} marked`);
+    ok(wrong(off, raw) === 0, `${MODEL}: the blink's other half without marks: ${wrong(off, raw)} pixels wrong`);
+    // PLAY's detail view has the picture in the same place (X)
+    const at = raw.map((v, i) => i).filter((i) => raw[i] !== ground), mean = at.reduce((n, i) => n + Math.abs((raw[i] & 0xFF) - (own[i] & 0xFF)), 0) / at.length;
+    ok(at.length > 0.8 * w * hgt && mean < 6, `${MODEL}: the picture on IMG2 against PLAY's own: Y ${mean.toFixed(2)} apart over ${at.length} of ${w * hgt} pixels`);
+    const used = x.player.stand_ins_in_use();
+    ok(used.includes(later ? 'A-HILIGHT-3' : 'A-HILIGHT-2'), `${MODEL}: the assumption is listed: ${used.filter((n) => /HILIGHT/.test(n))}`);
+    for (let k = 0; k < 24 && (s.frame(), plane(2, false).words.some((v, i, a) => v !== a[0])); k++) run('wait:500');
+    run('wait:7000');
+    const frame = s.frame(), left = plane(2, false).words;
+    ok(gui() === 'SS_COMMON/ID_ST_CA_REQ_DISP' && Array.isArray(frame[2]) && left.every((v) => v === left[0]) && s.camapp.images.length === 2, `${MODEL}: after it ${gui()}, HILIGHT1 ${h(m[HI[0] / 4])}, ${s.camapp.images.length} pictures, nothing on IMG2: ${left.every((v) => v === left[0])}`);
+  } catch (e) { ok(false, `${MODEL}: ${e.stack.slice(0, 600)}`); } finally { try { x.close(); } catch { /* stopped */ } }
+  const n = await session();
+  try {
+    n.s.opts.mutant = 'recview-detail';
+    let error = null;
+    try { n.run('play', 'wait:500', 's2', 'wait:500'); } catch (e) { error = e.message; }
+    ok(/S-RECVIEW: .*format bits 0x1 /.test(error ?? ''), `${MODEL}, the mutant recview-detail (control): ${error ?? 'passes'}`);
+  } finally { try { n.x.close(); } catch { /* the refusal stopped it */ } }
+  return { checks, bad };
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   const only = process.argv[2], parts = [];
-  if (only !== '--session') parts.push(['units', await recviewUnits()]);
-  if (only !== '--units') parts.push(['session', await recviewSession()]);
+  if (!['--session', '--detail'].includes(only)) parts.push(['units', await recviewUnits()]);
+  if (only === '--detail') parts.push([`with playback's INFO at Detail on ${process.env.OM_EMU_MODEL ?? 'E143'}`, await recviewDetail()]);
+  else if (only !== '--units') parts.push(['session', await recviewSession()]);
   for (const [name, r] of parts) {
     console.log(`the rec view's picture, ${name}: ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((x) => console.log('  ', x));

@@ -58,6 +58,7 @@
     <label class="tb" title="The camera's own Wi-Fi and Bluetooth code runs behind the wireless menus, and makes the QR code of Device Connection itself. No phone can connect (wifi=native)"><input type="checkbox" id="opt-wifi"> Wireless code</label>
     <label class="tb" title="At the start the camera loads its program from its flash memory, part by part, as a real one does (loader=native)"><input type="checkbox" id="opt-loader"> Loading from flash</label>
   </div></details>
+  <label class="tb" id="opt-dmlbox" title="Subject detection looks into a picture of your own with the camera's own network, once you have chosen the kind of subject in the camera's menu (dml=auto). Off: it knows only the subjects you add or mark (dml=scene)" hidden><input type="checkbox" id="opt-dml"> Find subjects in your picture</label>
   <span class="note" id="optnote">Fixed for the session once it starts; another lens restarts the camera.</span>
 </div>
 
@@ -103,6 +104,7 @@
       <div class="screen" id="screen">
         <div id="poster"></div>
         <canvas id="cv" width="900" height="600"></canvas>
+        <div class="finding" id="finding" role="status" hidden>Looking for subjects in your picture. The camera stands still meanwhile.</div>
         <div class="ovl" id="ovl">starting…</div>
       </div>
     </div>
@@ -221,15 +223,17 @@
   <div class="read" id="sc-read"></div>
   <p class="note">Your picture: choose a file above or drop it on this panel. It is read here and never uploaded; a saved session has only
   its size and digests. It stands 3 m away and fills the frame at the focal length the lens has when you choose it, so zoom, focus,
-  exposure and noise act on it. Pictures over 1600 pixels a side are scaled down. Nothing looks for subjects in it: draw a box round one
-  above to give it to the subject detection.</p>
+  exposure and noise act on it. Pictures over 1600 pixels a side are scaled down. <span id="sc-finds">Nothing looks for subjects in it: draw a box round one
+  above to give it to the subject detection.</span></p>
+  <p class="note" id="sc-findbox" hidden><button type="button" class="tb" id="sc-find">Find subjects in your picture</button>
+    <input type="file" id="sc-findfile" accept=".BIN,.bin" hidden> <span id="sc-findnote" role="status"></span></p>
   <p class="note">Sound input: a tone in place of the microphones (S-SOUNDIN), which the audio port records while the
   camera has its sound input open (Movie); the camera's level meters show it. The level is that of the recorded samples at the
   camera's sound recording level 0, which changes it from there (A-SOUNDIN-2). The bodies before the OM-1 take it for a movie's
   file alone (A-SOUNDIN-3).</p>
   <p class="note">Subject detection: the scene's subjects are those added above and its patterns' (the moving scene's rider
-  and the race scene's two motorcycles stand for motorsport subjects). The network itself does not run: the lab hands the
-  camera's code their boxes. The camera's own setting chooses the kind (id 1682 on the OM-1, 1
+  and the race scene's two motorcycles stand for motorsport subjects). For these the network itself does not run: the lab hands the
+  camera's code their boxes. In a picture of your own it can run (OM-1, OM-1 Mark II, OM-3). The camera's own setting chooses the kind (id 1682 on the OM-1, 1
   motorsports to 5 animals, and 6 humans on the OM-1 Mark II and OM-3: its menu, or the debug API's token SET:1682=1), and while it names the kind of a subject the
   live view shows, DISP_FRAME draws the frames natively from MDET's own frame table: on the OM-1, CPU 3's MDET runs
   natively on the scene's subjects as the engine's records and reports a subject from its seventh frame (elsewhere
@@ -360,9 +364,10 @@ const ui = createPlayerUI({
   },
   getModel: () => MODEL,
   settingName: (id) => NAMES?.name(id) ?? null,
+  findsSubjects: () => finds === 'auto' || finds === 'net',
   hdmiHow: 'reload the page with the HDMI port start option (?hdmi=on; E143, E146, E147)',
   usbHow: 'reload the page and choose a computer or a charger behind the cable in the start options (?usb=host, ?usb=charger; E143, E146, E147)',
-  sessionHow: 'These are fixed when the session starts: the start options, above the camera until then (the page\'s query: hdmi=on, usb=host or charger, battery=PERCENT, rotate=off, sleep=on, lens=stand-in, camapp=3, lens_model=olympus-12-50-3.5-6.3, nvram=0, card=0, card_size=GiB). Another lens there restarts the camera with it.',
+  sessionHow: 'These are fixed when the session starts: the start options, above the camera until then (the page\'s query: hdmi=on, usb=host or charger, battery=PERCENT, rotate=off, sleep=on, lens=stand-in, camapp=3, lens_model=olympus-12-50-3.5-6.3, nvram=0, card=0, card_size=GiB, dml=scene). Another lens there restarts the camera with it.',
   cardApi: (p) => PP.api(p),
   async drawCardImage(r, canvas) {
     const w = +r.headers.get('X-Image-Width'), h = +r.headers.get('X-Image-Height'), rgba = await r.bytes();
@@ -375,7 +380,7 @@ const ui = createPlayerUI({
 // ---- firmware and start (the browser player) ------------------------------------------------------------------------
 const Q = new URLSearchParams(location.search);
 const ARGS = {};
-for (const k of ['lang', 'device', 'a15', 'start', 'tab', 'idle', 'touch', 'us_clock', 'compose', 'hdmi', 'usb', 'audio', 'rotate', 'sleep', 'cpu2', 'irq', 'time', 'camapp', 'play_native', 'jpeg', 'lv_frames', 'wifi', 'loader', 'battery', 'lens', 'lens_model', 'card_size', 'creative_dial']) if (Q.has(k)) ARGS[k] = Q.get(k);
+for (const k of ['lang', 'device', 'a15', 'start', 'tab', 'idle', 'touch', 'us_clock', 'compose', 'hdmi', 'usb', 'audio', 'rotate', 'sleep', 'cpu2', 'irq', 'time', 'camapp', 'play_native', 'jpeg', 'lv_frames', 'wifi', 'loader', 'dml', 'battery', 'lens', 'lens_model', 'card_size', 'creative_dial']) if (Q.has(k)) ARGS[k] = Q.get(k);
 // The options that are 0 or 1 in the query; any other text goes on as it is, and the start is refused (web/args.mjs)
 const flag = (k, unset) => { const v = Q.get(k) ?? unset; if (v !== '0') ARGS[k] = v === '1' ? true : v; };
 flag('no_bgdraw', '0'); flag('debug_api', '0');
@@ -389,8 +394,8 @@ flag('card', '1');
 const START_OPTS = [['opt-hdmi', 'hdmi', 'on'], ['opt-rotate', 'rotate', 'on'], ['opt-sleep', 'sleep', 'on'], ['opt-lens', 'lens', 'stand-in'], ['opt-camapp', 'camapp', '3'], ['opt-lvframes', 'lv_frames', 'on'], ['opt-wifi', 'wifi', 'native'], ['opt-loader', 'loader', 'native'], ['opt-nvram', 'nvram', '1']];
 $('opt-camappbox').hidden = !MODEL.own_steps;           // (the bodies it is a choice on: src/fw/modeldoc.mjs)
 // (and those of the OM-1's kind, which these are for; dropped with a switch to another body, as camapp is)
-const POWER_OPTS = ['usb', 'battery', 'lv_frames', 'wifi', 'loader'];
-for (const id of ['opt-usbbox', 'opt-batterybox', 'opt-more']) $(id).hidden = !MODEL.own_power;
+const POWER_OPTS = ['usb', 'battery', 'lv_frames', 'wifi', 'loader', 'dml'];
+for (const id of ['opt-usbbox', 'opt-batterybox', 'opt-more', 'opt-dmlbox']) $(id).hidden = !MODEL.own_power;
 $('opt-more').open = ['lv_frames', 'wifi', 'loader'].some((k) => Q.has(k));
 const START_OFF = { nvram: '0', rotate: 'off' };     // the options checked by default: their query value when unchecked
 for (const [id, k, on] of START_OPTS) {
@@ -403,6 +408,50 @@ for (const [id, k, on] of START_OPTS) {
     history.replaceState(null, '', '?' + Q.toString());
   };
 }
+// Subject detection in the user's own picture (--dml auto, src/lab/mdetnet.mjs). It needs the networks' learning data, 47
+// to 56 MB of the .BIN kept beside the firmware (web/learning.mjs). On where the start will have it: from a .BIN, or kept
+// (learning, from the Worker's cache answer: null on a body without it). A firmware kept before the page kept that data
+// starts without it, with no word; whoever turns this on is asked for the .BIN (learningAsk). The query has dml=auto or
+// dml=scene only where that is not what the start would do by itself
+let learning = null, learningAsk = '', finds = null;         // finds: the running session's dml
+const wantsLearning = () => fwCached && learning === false && ['auto', 'net'].includes(Q.get('dml'));
+const showDml = () => { $('opt-dml').checked = finds ? finds !== 'scene' : Q.has('dml') ? Q.get('dml') !== 'scene' : !fwCached || learning !== false; };
+$('opt-dml').onchange = (e) => {
+  const on = e.target.checked, itself = !fwCached || learning !== false;
+  if (on && itself) { Q.delete('dml'); delete ARGS.dml; } else { ARGS.dml = on ? 'auto' : 'scene'; Q.set('dml', ARGS.dml); }
+  history.replaceState(null, '', '?' + Q.toString());
+  if (wantsLearning()) fwStatus(learningAsk); else if (learning === false) PP.worker.postMessage({ type: 'cache-info' });     // (its answer has the line as it was)
+};
+// the same in a running session, on the scene's panel: what looks into the picture, and the button that turns it on. The
+// camera restarts with it, as with another lens; without the data the button asks for the .BIN first
+const showFinds = () => {
+  if (!MODEL.own_power || !finds) return;
+  $('sc-findbox').hidden = finds !== 'scene';
+  $('sc-finds').textContent = finds === 'scene' ? 'In this session nothing looks for subjects in it: draw a box round one above to give it to the subject detection, or let the camera find them:'
+    : 'To have the camera find subjects in it, choose their kind under Subject Detection in the camera\'s menu. The camera stands still for a second or more each time it looks at a new view of the picture. A box you draw above takes the place of what it finds.';
+};
+const findNote = (t) => { $('sc-findnote').textContent = t; };
+async function findSubjects() {
+  const next = new URLSearchParams(Q);
+  next.set('dml', 'auto');
+  if (learning) next.delete('dml');
+  $('sc-find').disabled = true;
+  await restartWith(next, { text: 'the camera restarts to find subjects in your picture', yes: 'Restart the camera', refuse: (why) => { $('sc-find').disabled = false; findNote(why); } });
+}
+const UNKEPT = 'The firmware is not kept in this browser, so the camera cannot restart by itself. Reload the page, turn on Find subjects in your picture, then choose the .BIN.';
+$('sc-find').onclick = async () => {
+  if (!fwCached) { findNote(UNKEPT); return; }
+  if (learning) { findSubjects(); return; }
+  if (await ask(learningAsk, [['file', `Choose ${MODEL.bin}`], ['no', 'Not now']]) === 'file') $('sc-findfile').click();
+};
+$('sc-findfile').onchange = (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  $('sc-find').disabled = true;
+  findNote(`reading ${file.name}…`);
+  PP.worker.postMessage({ type: 'keep-learning', file });
+};
 // the patch file (src/fw/patch.mjs): its text for the boot (ARGS.patch {name, text}, or {name, error} when the read
 // failed: the Worker then refuses the boot rather than start the stock firmware); not in the query, a file is chosen
 // again after a reload. patchRead: the read in flight, which the start waits for. The input is emptied when its dialog
@@ -476,14 +525,19 @@ async function changeLens(sel) {
   const label = sel.value ? `the ${sel.selectedOptions[0].textContent}` : 'no lens asked for';
   const refuse = (why) => { sel.value = Q.get('lens_model') ?? ''; $('optnote').textContent = `no change to ${label}: ${why}`; ui.note(`no change to ${label}: ${why}`); };
   if (!fwCached) { refuse('the firmware is not cached in this browser, so the camera cannot restart by itself; reload the page, choose the lens, then the .BIN'); return; }
-  sel.disabled = $('model').disabled = true;
-  if (!(await loseCard('Change the lens'))) { sel.disabled = $('model').disabled = false; refuse('the camera keeps running with its card'); return; }
   const next = new URLSearchParams(Q);
   if (sel.value) next.set('lens_model', sel.value); else next.delete('lens_model');
+  await restartWith(next, { text: `changing to ${label}: the camera restarts with it`, yes: 'Change the lens', refuse, before: () => ui.previewLens(LENSES[sel.value] ?? null) });
+}
+// The camera restarted with the query next, for a lens or for subject detection: refuse(why) where it goes on as it is
+async function restartWith(next, { text, yes, refuse, before = null }) {
+  $('opt-lensmodel').disabled = $('model').disabled = true;
+  const stay = (why) => { $('opt-lensmodel').disabled = !!BUILTIN; $('model').disabled = false; refuse(why); };
+  if (!(await loseCard(yes))) { stay('the camera keeps running with its card'); return; }
   try { sessionStorage.setItem(CARRY, JSON.stringify({ query: next.toString(), ...ui.carryScene(), patch: ARGS.patch ?? null })); }
-  catch (e) { sel.disabled = $('model').disabled = false; refuse(`this browser does not keep the scene and the patch file for the restart (${e.message})`); return; }
-  ui.previewLens(LENSES[sel.value] ?? null);
-  await leave(`changing to ${label}: the camera restarts with it`, () => ui.carryPhoto());
+  catch (e) { stay(`this browser does not keep the scene and the patch file for the restart (${e.message})`); return; }
+  before?.();
+  await leave(text, () => ui.carryPhoto());
   location.replace('?' + next.toString());
 }
 // Before the page goes to another address with a session running: the session stops as a signal stops it, its last saves
@@ -520,7 +574,7 @@ const CARRIED = (() => {
     return c && c.query === Q.toString() ? c : null;
   } catch (_) { return null; }
 })();
-if (CARRIED?.patch) { ARGS.patch = CARRIED.patch; $('optnote').textContent = `The patch file ${CARRIED.patch.name} is kept from before the lens change; reload the page to start without it.`; }
+if (CARRIED?.patch) { ARGS.patch = CARRIED.patch; $('optnote').textContent = `The patch file ${CARRIED.patch.name} is kept from before the restart; reload the page to start without it.`; }
 $('nvclear').onclick = () => PP.worker && PP.worker.postMessage({ type: 'clear-nvram' });
 // A question with its answers as buttons, in place of the page until one is pressed: resolves to the answer's name, null
 // for Escape. The camera's keys do not see what is typed in it
@@ -602,7 +656,7 @@ if (RUN) {
   addEventListener('pageshow', (e) => { if (e.persisted && PP.status && !PP.stopped) RUN.start(document.hidden); });
 }
 PP.onEvent = (m) => {
-  if (m.type === 'stopped') RUN?.end();
+  if (m.type === 'stopped') { RUN?.end(); $('finding').hidden = true; }
   if (m.type === 'boot-failed' || m.type === 'error') { const text = memoryText(m.message); if (text !== null) m = { ...m, message: `${text}\n(${m.message})` }; }
   if (m.type === 'boot-failed') {
     started = false; bootError = m.message;
@@ -617,12 +671,21 @@ PP.onEvent = (m) => {
   else if (m.type === 'error') { fwStatus('error: ' + m.message); $('ovl').textContent = 'error: ' + m.message; $('screen').classList.add('show-ovl'); }
   else if (m.type === 'progress' && m.stage === 'unpack') fwStatus(`unpacking ${m.name} (${MiB(m.size)}) in this browser…`);
   else if (m.type === 'progress' && m.stage === 'firmware') { fwCached = !!m.manifest; fwStatus(`firmware ${m.from === 'cache' ? 'from the cache in this browser' : m.manifest ? 'unpacked and cached in this browser' : `unpacked in this browser, not cached (${m.cache_error ?? 'no cache asked for'})`}: main code ${MiB(m.rom)}, resources ${MiB(m.res)}${m.nand ? `, NAND extract ${MiB(m.nand)}` : ''} (${JSON.stringify(m.T)} ms)`); }
+  else if (m.type === 'progress' && m.stage === 'subject-run') $('finding').hidden = !m.on;
+  else if (m.type === 'progress' && m.stage === 'session') { finds = m.args.dml ?? 'scene'; showDml(); showFinds(); }
+  else if (m.type === 'progress' && m.stage === 'learning') { const t = `keeping what finds subjects in this browser, ${m.i + 1} of ${m.n}…`; if (finds) findNote(t); else fwStatus(t); }
+  else if (m.type === 'progress' && m.stage === 'learning-error') $('optnote').textContent = `What finds subjects in your picture was not kept in this browser, so the next visit starts without it: ${m.message}`;
+  else if (m.type === 'progress' && m.stage === 'learning-kept') {
+    if (m.error) { $('sc-find').disabled = false; findNote(`not kept: ${m.error}`); } else { learning = true; findSubjects(); }
+  }
   else if (m.type === 'progress' && m.stage === 'cache') {
     fwCached = !!m.manifest; $('fwcache').disabled = !m.manifest || started; if (m.manifest) $('fwhelp').open = false;
     if (m.manifest && bootError === null) fwStatus(`cached firmware: ${m.manifest.bin.name} (${MiB(m.manifest.bin.size)}); choose or drop a .BIN to replace it`);
     // a browser without OPFS it can use (web/opfs.mjs refused): the player runs from the .BIN alone, nothing is kept
     // the firmware kept here lacks a part this version reads (web/opfs.mjs outdated): why the .BIN is asked for again
     if (m.outdated && bootError === null && !started) { fwStatus(m.outdated); $('ovl').textContent = m.outdated; }
+    learning = m.learning ?? null; learningAsk = m.learning_ask ?? ''; showDml();
+    if (wantsLearning() && bootError === null && !started) { fwStatus(learningAsk); $('ovl').textContent = learningAsk; }
     noOpfs = m.opfs ?? null;
     if (noOpfs) {
       $('fwclear').disabled = $('nvclear').disabled = $('cardclear').disabled = $('opt-nvram').disabled = true;
@@ -630,7 +693,7 @@ PP.onEvent = (m) => {
       if (bootError === null && !started) fwStatus(`Choose or drop the camera's firmware file (${MODEL.bin}) at each visit: ${noOpfs}, so it is not cached. It is read here; nothing is uploaded.`);
     }
   }
-  else if (m.type === 'progress' && m.stage === 'cache-cleared') { fwCached = false; $('fwcache').disabled = true; fwStatus('the cached firmware is gone from this browser'); }
+  else if (m.type === 'progress' && m.stage === 'cache-cleared') { fwCached = false; if (learning) learning = false; showDml(); $('fwcache').disabled = true; fwStatus('the cached firmware is gone from this browser'); }
   else if (m.type === 'progress' && m.stage === 'nvram-cleared') $('optnote').textContent = 'the kept settings, the stock build\'s and every patched build\'s, are gone from this browser (a running session with them keeps its own until it saves again)';
   else if (m.type === 'progress' && m.stage === 'card-cleared') $('optnote').textContent = 'the kept card, the stock build\'s and every patched build\'s, is gone from this browser (a running session goes on with its own, and keeps it again at its next write)';
   else if (m.type === 'progress' && m.stage === 'card-file') { delete ARGS.card_file; delete ARGS.card_replace; $('optnote').textContent = `started with the card ${m.name}${m.kept ? ', which this browser now keeps' : ', in memory: this browser does not keep it'}`; }
@@ -642,10 +705,11 @@ PP.onEvent = (m) => {
       : `No setting names in this session (ids only): ${m.error}`;
   }
   else if (m.type === 'progress' && m.stage === 'nvram-error') $('optnote').textContent = 'S-NVRAM: a save was not kept in this browser: ' + m.message;
+  else if (m.type === 'progress' && m.stage === 'nvram-note') $('optnote').textContent = m.message;
 };
 // (an option the body does not take is off, unless the address has it: it can then be taken out)
 const untaken = (id) => { const [, k, v] = START_OPTS.find(([i]) => i === id) ?? []; return MODEL.takes?.[k] === false && Q.get(k) !== v; };
-const startOpts = (on) => { for (const id of [...START_OPTS.map(([i]) => i), 'opt-lensmodel', 'opt-card', 'opt-usb', 'opt-battery', 'opt-cardfile', 'opt-patch']) $(id).disabled = !on || (id === 'opt-nvram' && !!noOpfs) || (id === 'opt-lensmodel' && !!BUILTIN) || untaken(id); };
+const startOpts = (on) => { for (const id of [...START_OPTS.map(([i]) => i), 'opt-dml', 'opt-lensmodel', 'opt-card', 'opt-usb', 'opt-battery', 'opt-cardfile', 'opt-patch']) $(id).disabled = !on || (id === 'opt-nvram' && !!noOpfs) || (id === 'opt-lensmodel' && !!BUILTIN) || untaken(id); };
 startOpts(true);
 $('model').innerHTML = (MODEL.error ? '<option value="" disabled>choose a model</option>' : '') +
   MODEL_LIST.map((m) => `<option value="${esc(m.model)}">${esc(m.label)}</option>`).join('');

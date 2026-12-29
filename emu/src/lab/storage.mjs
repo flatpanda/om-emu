@@ -67,7 +67,7 @@
 //   S-ALBM      the album manager's per-drive init (where the rule finds one) returns at once: ALBM_MAIN, which it
 //               would start, sends its first request to the image engine (0x5048ee61 on E143, a kind 14 fill on the
 //               imgpro unit 0x9c600000, whose model S-IMGPRO the IRQ attach of camapp 3's H-IMGPROINIT serves only
-//               after the mount: docs/hle-gaps/4.3.md 4.3.1), and the movie module it asks does not run
+//               after the mount: docs/hle-gaps/4.3a.md 4.3.1), and the movie module it asks does not run
 //   S-RECFILE   (on no body since 2026-11-16: REC_FILE runs natively in its task from REC_IMAGE's packet on all 19,
 //               src/lab/rec.mjs) the picture's file at a release's
 //               END_SHOOTING_PICTURE
@@ -691,7 +691,7 @@ export class Storage {
   // REC_FILE natively (src/lab/rec.mjs): its file on each drive, with the header REC_IMAGE's header maker builds
   rec_picture(bytes, [drive, drive2] = [DRIVE], mode = 0) {
     const files = this.rec.record(bytes, drive, drive2, mode);
-    return files && this.rec_files(files, drive, drive2);                          // (null: it waits for the PC)
+    return files && this.rec_files(files, drive, drive2);                          // (null: it waits for the PC; undefined: none was made)
   }
   rec_files(files, drive = DRIVE, drive2 = drive) {
     for (const [i, file] of files.entries()) {

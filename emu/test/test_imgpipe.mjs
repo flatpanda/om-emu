@@ -29,7 +29,8 @@
 //   packing's fixed-taps branch's words (the taps 34, 29, 18 without the unit, 4.1.48): the prefiltered decode, apart
 //   from the reduced computation;
 //   the destination's x (+0xb588, INFO's 24; docs/hle-gaps/4.1.md 4.1.51): each row 24 pixels on and nothing else
-//   written, apart from the rows at x 0; an odd x, one past the pitch, the word not written and an x with 3079 refused;
+//   written, apart from the rows at x 0; an odd x, one past the pitch, and the word not written refused;
+//   in 3079 both planes' rows (4.8.62);
 //   the limited stream (+0xae0c, a file given in parts; 4.1.51): the codec's stop at each limit (+0x12c bit 2 under
 //   +0x154, no pixel written), the go on with more bytes and with the rest, the picture whole although memory past a
 //   limit held other bytes at the stop, and a part's bytes were overwritten after it; a stream that fits its limit
@@ -1318,8 +1319,24 @@ export function imgpipeUnits() {
       `the memory program into the image format 3079: the luma and the even rows' chroma pairs, the test's own computation (${wy} luma bytes, ${wc} chroma pairs differ, ${spilled} bytes beside them)`);
   }
   ack(); end();
-  pmem({ [P.format]: 0x1000007, [P.pitch]: (ypitch / 128) << 3, 0xb574: CDST >>> 4, [P.dst_x]: 8 });
-  ok(refused(/destination's x 0x00000008 in the image format 3079/, mgo), `the image format 3079: a destination's x is refused: ${said.slice(said.indexOf('('))}`);
+  // with a destination's x (A-IMGPIPE-9; a time-lapse movie's 240, 4.8.62): both planes' rows as many bytes on, each byte
+  // of the buffer that of the run above 8 bytes back; an odd one and one that leaves the pitch are refused
+  {
+    const at0 = mem(MDST - 32, fsent2.length), X = 8;
+    bus.write(MDST - 32, fsent2);
+    t0 = clock.t;
+    pmem({ [P.format]: 0x1000007, [P.pitch]: (ypitch / 128) << 3, 0xb574: CDST >>> 4, [P.dst_x]: X }); mgo(); clock.advance(t0 + RUN_NS);
+    const got = mem(MDST - 32, fsent2.length), last = u.last();
+    let wrong = 0;
+    for (let i = 0; i < got.length; i++) if (got[i] !== (i < X ? 0x5a : at0[i - X])) wrong++;
+    ok(wrong === 0 && last.dst_x === X && last.dst === MDST + X && last.dst2 === CDST + X,
+      `the image format 3079: a destination's x starts both planes' rows ${X} bytes on (${wrong} bytes differ)`);
+    ack(); end();
+    for (const [name, x, re] of [['an odd x', 7, /destination's x 0x00000007 in the image format 3079/], ['an x that leaves the pitch', ypitch - pdw + 2, /at a pitch of 128/]]) {
+      pmem({ [P.format]: 0x1000007, [P.pitch]: (ypitch / 128) << 3, 0xb574: CDST >>> 4, [P.dst_x]: x });
+      ok(refused(re, mgo), `the image format 3079: ${name} is refused: ${said.slice(said.indexOf('('))}`);
+    }
+  }
   pmem({ [P.format]: 0x1000007, [P.pitch]: (ypitch / 128) << 3 });
   ok(refused(/chroma plane \+0xb574 not written/, mgo), `the image format 3079: a go without its chroma plane's address is refused: ${said.slice(said.indexOf('('))}`);
   pmem({ [P.format]: 0x1000007, [P.pitch]: (ypitch / 128) << 3, 0xb574: (MDST + ypitch * 8) >>> 4 });

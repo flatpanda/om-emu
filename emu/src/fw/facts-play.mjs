@@ -681,6 +681,33 @@ export function editPool(img) {
   return found.length === 1 ? found[0] : undefined;
 }
 
+// Where an edit in playback puts its pictures on the bodies before the OM-1 (fact 'play_edits': src/dev/bus.mjs backs it;
+// docs/model-survey.md finding 223). First the edited picture's bank, a fixed one of one element, constructed as the
+// banks above by `mov POOL,a0; mov BASE,d0; mov SIZE,d1; mov NUMBER << 8,a1`: 0x54 where its size holds a picture (D:
+// E145 0x503c6226, 0x18b0700 bytes at 0xbe74f900; X: its Resize's scale goes there), else 0x51 (E144 0x503ec835,
+// 0x5f40600 bytes at 0xb0000000; X). E137's and E125's bank 0x54 holds 0x70800 bytes. Then the variable pool of kind
+// 0x24, Red-eye Fix's second picture, by EDIT_POOL_AT's form where it has a size (D: E139 0x503eb563, 0x9a00000 bytes
+// at 0xb99c6000, and E134 0x50401b22; E144's and E148's have the size 0). [[first, end], ...], or undefined where the
+// bank is not at one site
+const EDIT_BANKS = [0x54, 0x51], EDIT_LEAST = 0x1000000, REDEYE_KIND = 0x24;
+export function playEdits(img) {
+  const banks = new Map(EDIT_BANKS.map((n) => [n, []])), more = [];
+  for (let p = img.indexOf(0xfc); p >= 0 && p + PLAY_BANK_POOL.length < img.length; p = img.indexOf(0xfc, p + 1)) {
+    if (!bytesAt(img, p, PLAY_BANK_POOL)) continue;
+    const base = u32(img, p + 8), size = u32(img, p + 14), found = banks.get(img[p + PLAY_BANK_POOL.length]);
+    if (found && size >= EDIT_LEAST) found.push([base, base + size]);
+  }
+  for (let p = img.indexOf(0x2c); p >= 0 && p + EDIT_POOL_AT.length < img.length; p = img.indexOf(0x2c, p + 1)) {
+    if (!bytesAt(img, p, EDIT_POOL_AT)) continue;
+    const entry = [REDEYE_KIND, 0, 0, 0, ...img.subarray(p + 7, p + 11)], base = u32(img, p + 13), size = u32(img, p + 19);
+    let listed = false;
+    for (let q = img.indexOf(REDEYE_KIND); size && q >= 0 && !listed; q = img.indexOf(REDEYE_KIND, q + 1)) listed = q % 4 === 0 && bytesAt(img, q, entry);
+    if (listed) more.push([base, base + size]);
+  }
+  const own = banks.get(EDIT_BANKS.find((n) => banks.get(n).length));
+  return own?.length === 1 && more.length < 2 ? [...own, ...more] : undefined;
+}
+
 // The display driver's setter of IMG1's vertical scaler for a through image (fact 'play_rows', src/lab/playmod.mjs
 // display_message; docs/model-survey.md finding 213): `mov a0,a2; call CHANNEL; mov (4,a2),a0; movhu (2,a0),d1; mov
 // (12,a2),a0; movhu (2,a0),d3; cmp d3,d1; bne; asl 12,d0; asl2 d0; mov 0x9c000104,a0`: d0 the device mask, +4 and +12
@@ -1374,7 +1401,7 @@ export function apiTargets(img, ret) {
 // 0x10c, "Busy") and updateCategoryInfo (0x50710d83) posts its request to CATEGORY_MAIN; unanswered, the screen stayed
 // (X). E145 has the same check as a stub that returns 0 (0x50743489). E132's LOGGER_MAIN: a request at the start;
 // unanswered, the session stopped after the clock was set, the application's queue 6 full (X; why is ?); it no longer
-// does (X, 2026-11-10: docs/hle-gaps/4.3.md 4.3.2). E134's LOGGER_MAIN: the power-off's OlyHfwOpeLogOperation asks API
+// does (X, 2026-11-10: docs/hle-gaps/4.3a.md 4.3.2). E134's LOGGER_MAIN: the power-off's OlyHfwOpeLogOperation asks API
 // 0x190032 (0x502e8ed3), the module's command 5, logger_main_prepare_pwoff, and waits without a timeout for its answer
 // (0x508d3f5d); LOGGER_MAIN (its loop 0x514edf87, the commands 0 to 30 through the table 0x615f085c) answers commands
 // below 29 with {status, the request's word 1, its word 3} to the queue of word 0 (0x514eefc8, 0x514efef5),
@@ -1461,7 +1488,7 @@ export function caTouchEvent(img, caller) {
   return events[0];
 }
 
-// Pixel Mapping's exposure (fact 'pixel_map', src/lab/take.mjs S-PIXMAP; docs/hle-gaps/4.4.md 4.4.18): from, the return
+// Pixel Mapping's exposure (fact 'pixel_map', src/lab/pixclean.mjs; docs/hle-gaps/4.4.md 4.4.18): from, the return
 // address of the camera driver's call that starts it (E143 0x503a8e55, D): `clr d0; mov (64,a0),a0; movhu d0,(a0)`, the
 // packet's phase 0, `mov (N,sp),a0; call; mov -1,d0; mov d0,(4,sp); movhu (flag),d0`, then the wait for its completion;
 // the phases 1 and 6 of the same request have `mov n,d0` for the `clr`. refused: the status that the mapping's detection
@@ -1627,6 +1654,42 @@ export function playTasks(img) {
   const callees = new Set(starts.map((p) => callAt(img, p + 7).to));
   if (callees.size !== 1) throw new Error(`${rule}: the starts call ${[...callees].map((o) => h8(0x50000000 + o)).join(', ')}, want one function`);
   return starts.map((p, k) => [u32(img, p + 2), PLAY_TASK_NAMES[k]]);
+}
+// The two tasks that draw playback's effects, the slideshow's fade among them (fact 'play_effects', src/lab/playmod.mjs
+// H-EFFECTSTART; docs/model-survey.md finding 223): USTART5 calls each one's init and starts it, `call INIT; movhu
+// (W),d0; exth d0; call OlyTaSt; mov <name>,a0`, EFFECT_EXE first and EFFECT after its log call (D: E130 0x50171972 and
+// 0x50171994, E142 0x50171c9a). The two starts call one function, 0x22 bytes apart. EFFECT's init
+// opens with the id word of its queue, `movhu (Q),d0` (E130 0x50bc6c5e). Returns {tasks: [[init, W, name], ...] in that
+// order, queue: Q}; undefined where neither name is logged so; throws for one alone, two starts of a name or another form
+const EFFECT_TASK_NAMES = ['EFFECT_EXE', 'EFFECT'], EFFECT_STEP = 0x22;
+export function effectTasks(img) {
+  const rule = 'effectTasks', { base } = imageBase(img), D = (o) => h8(0x50000000 + o);
+  const at = EFFECT_TASK_NAMES.map((name) => {
+    const starts = findString(img, name, { nul: true, after: true }).flatMap((o) => loadsOf(img, base + o)).filter((p) => img[p + 1] === 0xdc && bytesAt(img, p - PLAY_START_NAME, PLAY_START)).map((p) => p - PLAY_START_NAME);
+    if (starts.length > 1) throw new Error(`${rule}: ${name} logged after ${starts.length} task starts (${starts.map(D).join(', ')}), want one`);
+    return starts[0] ?? null;
+  });
+  if (at.every((p) => p === null)) return undefined;
+  if (at[0] === null || at[1] !== at[0] + EFFECT_STEP) throw new Error(`${rule}: the starts of ${EFFECT_TASK_NAMES.join(' and ')} at ${at.map((p) => (p === null ? 'none' : D(p))).join(' and ')}, want them 0x${EFFECT_STEP.toString(16)} bytes apart`);
+  const inits = at.map((p) => { const c = callAt(img, p - 7); if (c?.len !== 7) throw new Error(`${rule}: no call right before the start at ${D(p)}`); return c.to; });
+  const to = at.map((p) => callAt(img, p + 7).to);
+  if (to[0] !== to[1]) throw new Error(`${rule}: the two starts call ${to.map(D).join(' and ')}, want one function`);
+  const q = inits[1];
+  if (!bytesAt(img, q, [0xfc, 0xac])) throw new Error(`${rule}: EFFECT's init ${D(q)} does not open with its queue's id word`);
+  return { tasks: at.map((p, k) => [0x50000000 + inits[k], u32(img, p + 2), EFFECT_TASK_NAMES[k]]), queue: u32(img, q + 2) };
+}
+
+// The camera application's event ring (fact 'event_ring', src/lab/playmod.mjs H-EVENTRING; docs/model-survey.md finding
+// 223): the application's receive parks the messages of its queue there, and the first call of the settings init chain's
+// step 10 (E143 0x503ea27e -> 0x503eb3df, docs/hle-gaps/4.6.md 4.6.10) empties it and gives it its size: `mov 300,d0;
+// mov RING,a0; mov a0,(BASE); mov a0,(HEAD); mov a0,(TAIL); movhu d0,(SIZE)` (2c 2c 01 .. fc dc .. fc 80 .. x 3, fc 83).
+// While the size is 0 every push is dropped. One such function on each of the 19 bodies (X, a byte scan), also on those
+// whose chain facts-ui.mjs settingsChain does not read. Returns {init (disassembly notation), size (run time)}, or
+// undefined where the image holds none; throws for two
+const EVENT_RING = [0x2c, 0x2c, 0x01, 0xfc, 0xdc, null, null, null, null, ...[0, 1, 2].flatMap(() => [0xfc, 0x80, null, null, null, null]), 0xfc, 0x83];
+export function eventRing(img) {
+  const at = oneAt(img, EVENT_RING, 'eventRing', 'inits of the event ring');
+  return at === null ? undefined : { init: 0x50000000 + at, size: u32(img, at + EVENT_RING.length) };
 }
 // The play module's view decode at the image library (fact 'play.decode', src/lab/playmod.mjs S-IMGPIPE, A-IMGPIPE-8;
 // docs/hle-gaps/4.8.md 4.8.11, 4.8.13, 4.8.18, 4.1.md 4.1.45), from the library's issue (the place of E143's
@@ -1882,6 +1945,7 @@ export function mdetFacts(img, at) {
     mdet: {
       kinds, api,
       record: { size: bytes, buff_id: 4, w: 6, h: 8, movie: 13, zoom: 32, aspect: 34, tail },
+      movie: { on: callee(off(K.aspect_code), 'DISP_FRAME\'s question for the movie position'), fcs: w.fcs_movie },
       post,
       tasks: [waits(req, w.req), waits(ldl, w.ldl), waits(send, w.e_send), { ...calc, queue: w.queue },
         { ...waits(pdt, w.pdt), core3: true }, { ...waits(trc, w.trc), core3: true }],

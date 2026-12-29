@@ -188,7 +188,7 @@ export const FAMILIES = {
     // board, their drivers not read; passive until a start
     ems1: { base: 0x9BD80000, irq: 276 },
     // the imgpro unit at 0x9c600000, the image library's unit 7 (src/dev/imgpro.mjs, S-IMGPRO; docs/om1-imgpro-spec.md,
-    // docs/hle-gaps/4.3.md 4.3.1): its registers (every operand of its driver 0x5050a6b2..0x5050b547 and of the handler
+    // hle-gaps/4.3a.md 4.3.1): its registers (every operand of its driver 0x5050a6b2..0x5050b547 and of the handler
     // 0x5048bfe3: +0x000..+0x3b0) and IRQ 300, which the library's init attaches with that handler at level 4 on CPUs
     // 0..3 (0x5048c728..0x5048c799) and each request's go enables on the calling core (0x5050a8bd). E143's (D); E146
     // and E147 sit on the same board, their drivers not read; passive until a start
@@ -302,11 +302,14 @@ export const FAMILIES = {
       ssc: 0x9B980000, irq: 14, detect: { pin: 172, word: 0x9B882C80 },
       units: [{ name: 'fcs', base: 0x9BF00000, size: 0x770, words: [0x000, 0x068] }],
     },
-    // the shutter mechanism's unit (271 registers, docs/hle-gaps/7.md section 7.2) and the strobe's control unit
-    // (src/dev/mec.mjs, its registers' evidence there; docs/hle-gaps/4.1.md 4.1.33): the words the lens attach's
-    // mechanism power-on and STB_SEQ's module init write. E143's (D); E146 and E147 sit on the same board, their
-    // drivers not read; passive until written
-    mec: { base: 0x9B900000, size: 0x1000, stb: { base: 0x9B800000, size: 0x1000 } },
+    // the shutter mechanism's unit (271 registers, docs/hle-gaps/7.md section 7.2; src/dev/mec.mjs, its registers'
+    // evidence there; docs/hle-gaps/4.1.md 4.1.33): the words the lens attach's mechanism power-on and STB_SEQ's module
+    // init write. E143's (D); E146 and E147 sit on the same board, their drivers not read; passive until written
+    mec: { base: 0x9B900000, size: 0x1000 },
+    // the strobe's trigger unit (src/dev/stbunit.mjs, its registers' evidence there; docs/hle-gaps/4.7.md 4.7.74), IRQ 10
+    // (E143 0x501b3a90, D); clock 105's source select, halving and divider words and the oscillator's rate
+    // (0x5006334d, 0x500619da, 0x50061836, D); passive until written
+    stb: { base: 0x9B800000, size: 0x1000, irq: 10, clock: { select: 0x98800118, halve: 0x98800108, divider: 0x98800038, hz: 48000000 } },
     // the deferred-call triggers (src/dev/dpc.mjs): the six words the posts write 1 to and the IRQs their init
     // 0x50050279 attaches (53 and 54 on CPUs 0..3 through 0x50053fcd, 55..58 on the calling core through 0x50053f76;
     // the words 0x9b880044..0x9b880058, D; src/fw/facts.mjs deferredCalls reads the same on E143, E146 and E147, X)

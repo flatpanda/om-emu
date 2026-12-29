@@ -8,7 +8,7 @@
 import { parentPort } from 'node:worker_threads';
 import fs from 'node:fs';
 import path from 'node:path';
-import { FakeDir, FakeLocks, installFakeOpfs } from './fakeopfs.mjs';
+import { FakeDir, FakeLocks, installFakeOpfs, syncBlob } from './fakeopfs.mjs';
 
 const seed = process.env.OM_TEST_FAKE_OPFS ? JSON.parse(process.env.OM_TEST_FAKE_OPFS) : undefined;
 const fake = seed ? new FakeDir().seed(seed) : null;
@@ -26,7 +26,7 @@ parentPort.on('message', (m) => {
   if (m.type === 'fake-opfs-dump') { parentPort.postMessage({ type: 'fake-opfs', files: fake ? fake.dump() : null }); return; }
   if (m.type === 'boot' && m.binPath) {
     const b = fs.readFileSync(m.binPath);
-    m = { ...m, file: new File([b], path.basename(m.binPath)) };
+    m = { ...m, file: syncBlob(new File([b], path.basename(m.binPath)), new Uint8Array(b.buffer, b.byteOffset, b.length)) };
     delete m.binPath;
   }
   if (recvMs > 0) setTimeout(() => globalThis.onmessage({ data: m }), recvMs);

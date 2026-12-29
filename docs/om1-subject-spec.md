@@ -138,9 +138,9 @@ with the AF library's unit `0x9bf00000` (`0x5095769d`), not with detection.
   gate, sets `+0x000 = 2` and calls the stored callback with 0. MDET's event `DL_CPU3_DML_COMPLETE` (names at
   `0x509c657f`) is the result (I).
 - **Register map (D, from the constants the driver uses: 971 distinct addresses).** `+0x000..+0x248` control (136
-  registers); thirteen blocks of the same shape at `+0x400 + 0x100 n`, n = 0..12 (53 registers each, `+0x00..+0xd8`,
-  56 in the last); `+0x1100..+0x12bc` (112); `+0x1400..+0x142c` (12, the power writes above); `+0x1a08..+0x1aac` (19).
-  What the thirteen blocks are (layers, DMA channels, tensor descriptors) is ?.
+  registers); thirteen blocks of the same shape at `+0x400 + 0x100 n`, n = 0..12 (53 registers each, `+0x00..+0xd8`, 56
+  in the last); `+0x1100..+0x12bc` (112); `+0x1400..+0x142c` (12, the power writes above); `+0x1a08..+0x1aac` (19). The
+  thirteen blocks are stage descriptors, nine used (hle-gaps/4.6.md 4.6.42).
 - **Code size.** The fwmap static pass finds only 88 instructions in 4 functions in `0x507f68a8..0x507f906b`; a linear
   disassembly finds about 2,150, mostly the eight writers (X). The writers are reached by plain calls from the start,
   so the static pass's miss is its own (I).
@@ -149,10 +149,10 @@ with the AF library's unit `0x9bf00000` (`0x5095769d`), not with detection.
   `dml_start` (614), which calls `learning_data_select` `0x5080cbe9` (615), `dml_set_control_reg` `0x5080ccbe` (616),
   `dml_set_sp_reg` `0x5080dd8b` (617), `dml_set_sp_reg_norm` `0x5080e182` (618) and `dml_set_common_reg` `0x5080e2cc`
   (619: one function of 5,413 instructions, 3,737 of them `mov`s and 660 calls, the fwmap's "subject-detection network
-  evaluation" guess; it fills register images, I), stores the output buffer's address `0xb64f5c80` in MDET's
-  global `0x62f404e0` (beside `0x62f404da` and `0x62f404e4`; section 5.2), and starts the engine through `0x507f9099`
-  -> `0x500503d4` -> `0x507f69cb` (`0x5080cb91`). The rest of the names (`dml_open` .. `change_parts_data`) are placed
-  in section 5.2. Whether one start runs the whole network or one part of it, and what "study" configures, are ?.
+  evaluation" guess; it fills register images, I), stores the output buffer's address `0xb64f5c80` in MDET's global
+  `0x62f404e0` (beside `0x62f404da` and `0x62f404e4`; section 5.2), and starts the engine through `0x507f9099` ->
+  `0x500503d4` -> `0x507f69cb` (`0x5080cb91`). The rest of the names (`dml_open` .. `change_parts_data`) are placed in
+  section 5.2. One start runs the whole network; "study" is the weights and biases (hle-gaps/4.6.md 4.6.42).
 
 ### 2.2 PDT and TRC (`0x9be00000`)
 
@@ -269,15 +269,15 @@ per slot at `0x502839d4`); `0x501a921f(group, item, dest, ...)` maps group `0x80
 ### 3.3 What an item looks like (X, D; nothing extracted)
 
 - No header or magic: the first bytes are already data (D).
-- The first `0x2000` bytes are 256 rows of 32 bytes, each one 8-byte group repeated four times; a group is three
-  16-bit values and a zero 16-bit word (D: byte pattern). A first layer over three input planes padded to four, laid
-  out for a four-lane engine, would look like this (I).
-- From `0x3000` to about `0x880000` the bytes have 6.0-6.8 bits of entropy per byte with 5-18% zero bytes, rising
-  toward the end (X, per-256 KiB statistics); that fits 8-bit quantised weights better than 16-bit or float data (I).
+- The first `0x2400` bytes are the first stage's weights, int16: 16 outputs, 9 taps, three inputs padded to 16
+  (hle-gaps/4.6.md 4.6.42). In the bytes each 8-byte group, three values and a zero, is repeated four times (D: byte
+  pattern).
+- From `0x3000` to about `0x880000` the bytes have 6.0-6.8 bits of entropy per byte with 5-18% zero bytes, rising toward
+  the end (X, per-256 KiB statistics); they are 16-bit weights all the same (hle-gaps/4.6.md 4.6.42).
 - The last `0x3a000` bytes mix repeated-group rows (about 22% of rows) with other data, and the item ends in zero
   padding (X).
-- So the layer schedule (shapes, strides, activations, the order of the passes) is not in the item. It is either in
-  the register images MDET_DL builds (section 2.1) or in tables the builders read (I); decoding it is open (U3).
+- So the layer schedule (shapes, strides, activations, the order of the passes) is not in the item. It is in the
+  register images MDET_DL builds (section 2.1; hle-gaps/4.6.md 4.6.42).
 
 ### 3.4 The face dictionary (`0x800b`, E143)
 
@@ -378,14 +378,14 @@ the lens driver (`0x50817e11` from `0x5013f077`) and the init chain `0x501e94a5`
 | A | S-SUBJECT at seam S1: S-SCENE's layers report screen boxes (the rider, the ball) with a kind; when the camera's subject-detection setting is on, write MDET's frame table and post UP_FACE (and UP_LOCKON for the tracked one) so DISP_FRAME draws subject frames natively, as S-AFOSD does for the AF frame | static: the frame table's record layout and how DISP_FRAME reads it (U1); the setting's property and its value per kind (U2) | about 1 week; done 2026-10-27 (5.1: UP_FACE only, UP_LOCKON is the AF module's) | adds S-SUBJECT; nothing retires |
 | B | S-SUBJECT moves to seam S2: the subject records answered to the AF module, which then chooses the AF point and uploads frames itself | native AF module (hle-gaps/4.4.md 4.4: TakeReady, CPU 1 and 3; months) | 2-3 weeks after that | S-AFOSD's frame part and step A's display writes |
 | C | MDET natively on CPU 3 with S-DML: a register-file model at `0x9c180000` (start `+0x010`, status `+0x004` bit 14 W1C, IRQ 285, the gates and clock 50), the `0x800f` load through the flash-read path, and on each start output heads synthesised so that MDET's own `get_dml_result` / `judge_dml_result` / stabilisation produce the scene's boxes | ROADMAP HLE step 4 (CPU 3); a flash read model or a resource reader at `0x501a921f`; the output head layout read from the post-processing code (U4); PDT / TRC and, on E143, the face engines as models or stand-ins | 4-6 weeks after CPU 3; part 1 (MDET_DL native at single call sites, S-DML with an empty output, the load stubbed), part 2 (S-DML's records from the scene) and part 3 (the frames from MDET's table) done 2026-11-07 (5.3, 5.4, 5.5); several subjects and parts the same day (5.6); the trap fixed, the AF area from the AF target and MDET_CALC_MAIN native on the firmware's posts 2026-11-08 (5.7); the chase cycle read, S-PDT, H-MDETINIT and LAF's start on PDT / TRC native the same day (5.8); U11 read, S-EMS1, take_mov's LAF mode and LAF's start and end from TAKE's message 81 natively in a test (5.9); the main and part records wait for TAKE_MOV's frame events (U9, U12) | S-SUBJECT retires (on E143 in part 3, 5.5); adds S-DML, S-PDT, S-EMS1 (and S-FACE on E143) |
-| D | A reproduced DML: run the real network on the frame | the layer schedule from the register builders (U3); the engine's arithmetic (U5); a reference to check against | months; bit-exactness ? | S-DML's synthetic heads |
+| D | A reproduced DML: run the real network on the frame | read and run as `--dml net` (hle-gaps/4.6.md 4.6.42); a reference to check against | done as an option; bit-exactness ? | S-DML's synthetic heads |
 
 Notes on D, against the e7-bird-network work: there the model resource carried its own command stream, and the
 accelerator's numerics were fitted to outputs captured on a real camera. Here the item carries only parameters; the
-schedule must be recovered from the register-image builders (`dml_set_common_reg` alone is 5,413 instructions, section 2.1), and the engine's
-rounding, accumulation and activations are unknown. Without an OM-1 to capture DML outputs, a float approximation
-could at best give plausible boxes, never a checked equivalence. The weights stay in the user's firmware file: an
-emulator would read them at run time like the rest of the image, and none enter the repository.
+schedule is in the registers, and the arithmetic was found by what the network then finds (hle-gaps/4.6.md 4.6.42). It
+is not checked against a camera: without an OM-1 to capture DML outputs there is no checked equivalence. The weights
+stay in the user's firmware file: an emulator would read them at run time like the rest of the image, and none enter the
+repository.
 
 Risks: the feature-map area `0x94a12a00` (section 5.2) needs memory the lab does not map (U6; the learning data's
 `0x9511ca00` has it since hle-gaps/4.3.md 4.3.99); which core owns IRQ 285 (2.1); each kind change reloads 9.4 MB, which
@@ -528,22 +528,23 @@ paired with w / h as centre +- size / 2 in calc_intersect `0x5081661b` and in th
 descriptors; nine are used, each with an input and an output in a work area at `0x94a12a00` (`_work`: obj +
 `0x094a12a0`, `0x5080dc81`), weights at item +0, +0x2400, +0x4800, +0xd800, +0x31800, +0xc1800, +0x1e1800, +0x421800,
 +0x8a1800 and per-stage parameters at item +0x8f1800..+0x8f2680 (`_study`: obj + `0x09511ca0`, the learning data at
-`0x9511ca00`), the output of one being the input of the next (a lead for U3). The head stage takes stage 8's output
-(`0x9c181104` = `0x94e7b600`, strides `0x9c181108` / `0x9c18110c`), writes the records (`0x9c181118`, `0x9c18111c`), and
-is configured by dml_set_sp_reg and the kind block: `0x9c1811c4` = `(480 << 16) | 640`, the 20 per-kind "bias" words at
-`0x9c1811c8..0x9c181214` (dml_set_sp_reg `0x5080df6c..0x5080e12d`: ten widths then ten heights in Q16, I; items 0, 1,
-2 and 4 share one block, BIRD has its own; the heights are scaled by 360 / 480 and 340 / 480 for aspects 1 and 2), and
-three breakpoint / slope tables at `0x9c181120..0x9c1812bc` whose slopes rise and fall symmetrically (0xae, 0x1334,
-0x617c, 0x1334, 0xae), the shape of a piecewise-linear sigmoid (I). `0x9c181100` = 0x14, `0x9c181110` = 0xa and
-`0x9c181114` = 0x08ca000f are ?.
+`0x9511ca00`), the output of one being the input of the next. The head stage takes stage 8's output (`0x9c181104` =
+`0x94e7b600`, strides `0x9c181108` / `0x9c18110c`), writes the records (`0x9c181118`, `0x9c18111c`), and is configured
+by dml_set_sp_reg and the kind block: `0x9c1811c4` = `(480 << 16) | 640`, the 20 per-kind "bias" words at
+`0x9c1811c8..0x9c181214` (dml_set_sp_reg `0x5080df6c..0x5080e12d`: ten widths then ten heights, Q9 pixels of the frame;
+items 0, 1, 2 and 4 share one block, BIRD has its own; the heights are scaled by 360 / 480 and 340 / 480 for aspects 1
+and 2), and a sigmoid and an exponential, each twice (places and scores), as breakpoint / slope tables at
+`0x9c181120..0x9c1812bc`. `0x9c181100` = 20 classes, `0x9c181110` = 10 anchors, `0x9c181114` the 15 x 15 cells
+(hle-gaps/4.6.md 4.6.42).
 
 **Aspects (D).** get_index_yc_aspect wants a 640-wide YC and gives 0, 1, 2 for heights 480, 360, 340, else 3
 (`0x508125ad..0x5081262c`); dml_set_sp_reg returns early on 3. The resize words (`0x9c180074..`, `0x9c180100..`) give
-640 x 480, 640 x 360, 640 x 340 with a vertical factor 0x1000, 0xc00, 0xb55 (I: the input stretched into a 480-row
-frame). The record layout is the same for every aspect. In movie mode (the offered record's byte +25, which
-calc_disp_area_lv `0x508131c5` reads as the movie flag, I) get_dml_result remaps `cy' = (cy - 240) * 360 / 480 + 240`
-for aspect 1 and `* 340 / 480` otherwise (`0x508122d5..0x50812308`), and leaves h alone: the engine's cy is in the
-480-row frame, its h already letterboxed (I, with the scaled anchor heights). Movie shapes are 16:9 and 17:9 (I).
+640 x 480, 640 x 360, 640 x 340 with a vertical factor 0x1000, 0xc00, 0xb55 (the picture is squeezed to 480 x 480). The
+record layout is the same for every aspect. In movie mode (the offered record's byte +25, which calc_disp_area_lv
+`0x508131c5` reads as the movie flag, I) get_dml_result remaps `cy' = (cy - 240) * 360 / 480 + 240` for aspect 1 and `*
+340 / 480` otherwise (`0x508122d5..0x50812308`), and leaves h alone: the engine's cy is in the 480-row frame, its h
+already letterboxed (I, with the scaled anchor heights). TAKE_MOV's drive modes give 640 x 360 and 640 x 340
+(hle-gaps/4.6.md 4.6.42).
 
 **Completion (D).** dl_init_boot copies the request `0xa3375c78` from ROM `0x609e9bf8` (`0x5080b2e0`): seven image
 pointers, slot 7 empty, +36 = `0x60833072`, the run-time address of dml_start_callback. The IRQ handler `0x507f6abd`
@@ -559,13 +560,14 @@ MDET reads no engine register after IRQ 285, and the driver reads only `+0x004`.
 3. judge_dml_result: a per-kind class mask (`0x62f2395f + 20 item`, all 0), then the IP area and the detect area from
    FCS (`0x508c0139` -> `0x5099d8ab`, `0x5099dbf2`: x 0..639, y 0..479, or y 36..443 when object 0x85b1 reads 5). No
    score threshold.
-4. stabilization: per class up to 50 tracks; a detection matches a track when its centre is within w / 2 + 100 and
-   h / 2 + 100 of it, the area ratio is 30..300 %, the mean area at least 100 px^2 (classes 0, 3, 6) or 10, the mean
-   score at least 50 (`0x50813d79..0x50813eb2`). A new track needs 6 hits to register ([915]; 10 when the score is
-   <= 100 and the area <= 37,200 px^2; `0x5081455a`), so a box first seen in one pass reports in the seventh (I from the
-   order). A registered track survives 8 missed passes ([905]; 4 or 6 for small or weak boxes), an unregistered 4.
-   The eight best registered tracks per class with the centre in the display area (calc_disp_area_lv `0x5081303c`:
-   e.g. 4:3 {0, 0, 640, 480}, 16:9 still or movie {0, 60, 640, 420}, 17:9 {0, 70, 640, 410}) go on (`0x50814b5b`).
+4. stabilization: per class up to 50 tracks; a detection matches a track when its centre is within w / 2 + 100 and h /
+   2 + 100 of it, the area ratio is 30..300 %, the mean area at least 100 px^2 (classes 0, 3, 6) or 10, the mean score at
+   least 50 (`0x50813d79..0x50813eb2`). A new track needs 6 hits to register ([915]; 10 when the score is <= 100 and the
+   area <= 37,200 px^2; `0x5081455a`), so a box first seen in one pass reports in the seventh (I from the order). A
+   registered track is lost at the 8th miss in a row ([905]; the 4th or 6th for small or weak boxes), one not yet
+   registered at the 4th (the 2nd or 3rd). The eight best registered tracks per class with the centre in the display
+   area (calc_disp_area_lv `0x5081303c`: e.g. 4:3 {0, 0, 640, 480}, 16:9 still or movie {0, 60, 640, 420}, 17:9 {0, 70,
+   640, 410}) go on (`0x50814b5b`).
 5. combination: classes 3g, 3g+1, 3g+2 are the body and two parts of group g = 0, 1, 2 (`0x50815041..0x508151bd`);
    a body alone makes an entry; parts pair with bodies through judge_comb / judge_parts_comb (not read in detail).
 6. calc_offer_data: bodies, then lone part 2, then lone part 1, by score, at most 24; set_subject_detect_result
@@ -653,7 +655,7 @@ S-SUBJECT wrote before, and LAF's setter refuses an offer's result while it is 0
 
 | Label | What |
 |---|---|
-| S-TAKEMDET | TAKE's and take_mov's requests on the stand-in route, where TAKE and TAKE_MOV do not run (on TAKE's native route the offers alone, above): with S-SCENE's live view and the setting at a kind, mdet_dl_start once, mdet_dl_change_mode at a change of kind, mdet_dl_end at OFF, and one offer per S-SCENE frame step with {frame number, a buffer id, 640, 480, still, 100 %, DISP_FRAME's aspect code}; the buffer id names a 640 x 480 YC buffer at an address of the lab's with no memory behind it, whose lock, address and release are answered (a bank the manager refuses natively); nothing reads its pixels |
+| S-TAKEMDET | TAKE's and take_mov's requests on the stand-in route, where TAKE and TAKE_MOV do not run (on TAKE's native route the offers alone, above): with S-SCENE's live view and the setting at a kind, mdet_dl_start once, mdet_dl_change_mode at a change of kind, mdet_dl_end at OFF, and one offer per S-SCENE frame step with {frame number, a buffer id, 640, 480, still, 100 %, DISP_FRAME's aspect code}; the buffer id names a 640 x 480 YC buffer at an address of the lab's with no memory behind it, whose lock, address and release are answered (a bank the manager refuses natively); nothing reads its pixels. At Movie the offer is 640 x 360 or 640 x 340 with the movie flag (hle-gaps/4.6.md 4.6.42) |
 | S-MDETDL | the poster's return path serves ring [3][0] at once through S-CPU3 (which now dispatches by function and still fails on any other): `0x5080b987` in interrupt context, then a turn of each MDET_DL task whose flag is set, from its entry on a harness stack until it waits for its flag with the flag clear; CPU 3's flags 0x3003..0x3006 kept by the lab at OlyEvSt, iOlyEvSt, OlyEvWt and OlyEvCl; the offer's wait for the engine takes IRQ 53, runs the lab clock to S-DML's completion and delivers IRQ 285 (lab-delivered, its firmware-attached handler in interrupt context); a request that makes the firmware log an error stops the session |
 | S-LEARNDATA | only on a host without the large-data block (a browser): learning_data_load's read of group 0x800f to `0x9511ca00` answered with the reader's record {address, 9,383,936} and nothing copied. Elsewhere the read runs natively (`hle-gaps/4.3.md` 4.3.99) |
 | S-DML | the engine's registers as storage, the power words, a start that keeps the register image written since the last one (the debug API's `dml` op), zeroes 9 x (`0x9c18111c`) x 16 bytes at (`0x9c181118`) << 4, and completes after 10 ms of lab time (A-DML-1) with `+0x004` bit 14 (W1C) and IRQ 285 |
@@ -692,8 +694,9 @@ area is zeroed, as the engine's records are laid out (5.2): u16 words +0 score, 
 slot 0 of the record's class; a record that does not fit is the lab's error. For each offer S-TAKEMDET gives S-SCENE's
 subjects of the offer's kind at the offer's scene time, placed in MDET's 640 x 480 frame as S-SUBJECT places them (its
 `frames()`: the subject's box on the panel taken back through DISP_FRAME's transform, 5.1), each as a body record of
-class 0 (group g = 0 of 5.2's classes 3g, 3g + 1, 3g + 2: S-SCENE's subjects carry no sub-kind, I) with the score
-`0x0e00` (223 after MDET's scaling) and its centre and even size (5.2.1 items 3 and 4). No part records are written.
+class 0 (group g = 0 of 5.2's classes 3g, 3g + 1, 3g + 2; since hle-gaps/4.6.md 4.6.42 the scene names the group) with
+the score `0x0e00` (223 after MDET's scaling) and its centre and even size (5.2.1 items 3 and 4). No part records are
+written.
 
 **Evidence (X, E143, `test_mdet.mjs`; the rider of the moving preset held still, MOTOR_SPORTS, the TFT at 4:3).**
 S-DML's record in class 0, slot 0 is {score `0x0e00`, h 244, w 232, cy 325, cx 320} for S-SUBJECT's box `{204, 203, 436,
@@ -827,13 +830,13 @@ frame's width and their own instead (hle-gaps/4.2.md 4.2.25).
 **Which part is which (D, I, ?).** No string names a group or a part: the code says parts1 / parts2, `parts[0]` /
 `parts[1]`, `dl_target_part`, `dl_cp_part2_to_body_flg` (D). What the code orders (D): combination pairs part 1 into
 part 2 as well as into the body (the (2, 1) call below); calc_offer_data offers bodies, then a lone part 2, then a lone
-part 1 (5.2); and LAF tries subject 0's parts as a target in the order of object 0x79a2's words 159..161, which read
-1, 2, 0 (X, through the property read; mdet_laf_init_param `0x508215df..0x5082162a` copies them to `0xa337ed18..1a`,
-and mdet_laf_dl_internal_start walks them, below). So part 2 is the larger part that holds part 1, part 1 the most
-specific (I: a head around an eye). S-DML writes the racer's helmet as part 2, class 3g + 2 (I), in group 0 (the
-scene's subjects carry no sub-kind). Which object each part is per kind (helmet, eye, cockpit) is I at most (section 8).
-For AIRPLANE S-DML writes MDET's classes 7 and 8 the other way round, as the network does (change_parts_data, 5.2); the
-added airplane's cockpit is part 2 (section 8).
+part 1 (5.2); and LAF tries subject 0's parts as a target in the order of object 0x79a2's words 159..161, which read 1,
+2, 0 (X, through the property read; mdet_laf_init_param `0x508215df..0x5082162a` copies them to `0xa337ed18..1a`, and
+mdet_laf_dl_internal_start walks them, below). So part 2 is the larger part that holds part 1, part 1 the most specific
+(I: a head around an eye). S-DML writes the racer's helmet as part 1 of group 2, class 7, and its body as class 6
+(hle-gaps/4.6.md 4.6.42; until then as part 2 of group 0, class 2, which the runs below had). Which object each part is
+per kind (helmet, eye, cockpit) is I at most (section 8). For AIRPLANE S-DML writes MDET's classes 7 and 8 the other way
+round, as the network does (change_parts_data, 5.2); the added airplane's cockpit is part 2 (section 8).
 
 **The pairing rule (D, read in the VM's objdump; the trace ids are the logger table's at `0x509bec34 + 36 id`).**
 combination (`0x50814eb7`, trace id 648) runs, for each group g of classes 3g..3g + 2 (`0x50815050..0x50815100`):
@@ -858,17 +861,18 @@ when more than one part overlaps it (`0x50815804..0x50815822`) never applies, an
 pairs with the body whose box it overlaps, the nearest in centre and size when several do (I from the arithmetic).
 S-DML places each part at its own box; nothing is placed for the rule.
 
-**MDET with several subjects and parts (X).** Scratch probes with records written by hand (not committed): two bodies
-in class 0 gave two subject records of sbj_kind 6 and two list records; a body with part 1 and part 2 inside it one
-record with both parts; a part 2 at (600, 50), outside the body, two records, the body alone and a lone part 2 (body
-empty); classes 3..5 sbj_kind 7. With the race held still (`test_mdet.mjs`): S-DML's class 0 holds the two bodies, class
-2 the two helmets, class 1 nothing; MDET reports nothing for [915] = 6 runs, then two records, far {142, 298, 150, 120,
-223, 1} with part 2 {159, 249, 22, 22, 223, 1}, near {475, 341, 264, 210, 223, 1} with {503, 255, 38, 38, 223, 1}, part
-1 empty, each helmet with its own body. LAF keeps its subjects as [3][8] arrays, body, part 1, part 2 by 8 subjects:
-the valid bytes at `0xa337d53c`, cx, cy, w, h as halfwords at `0xa337d554`, `0xa337d584`, `0xa337d5b4`, `0xa337d5e4`
-(the bodies in row 0, the helmets in row 2), and its list writer `0x5083a761` writes row 0 alone: two list records,
-the bodies'. A lone part gets no LAF entry and no frame. DISP_FRAME draws the two list frames, each on its racer
-(`test_subject.mjs`); main and part flags stay 0.
+**MDET with several subjects and parts (X).** Scratch probes with records written by hand (not committed): two bodies in
+class 0 gave two subject records of sbj_kind 6 and two list records; a body with part 1 and part 2 inside it one record
+with both parts; a part 2 at (600, 50), outside the body, two records, the body alone and a lone part 2 (body empty);
+classes 3..5 sbj_kind 7. With the race held still (`test_mdet.mjs`; the classes and parts as they were before 4.6.42:
+now classes 6 and 7, sbj_kind 8, part 1): S-DML's class 0 holds the two bodies, class 2 the two helmets, class 1
+nothing; MDET reports nothing for [915] = 6 runs, then two records, far {142, 298, 150, 120, 223, 1} with part 2 {159,
+249, 22, 22, 223, 1}, near {475, 341, 264, 210, 223, 1} with {503, 255, 38, 38, 223, 1}, part 1 empty, each helmet with
+its own body. LAF keeps its subjects as [3][8] arrays, body, part 1, part 2 by 8 subjects: the valid bytes at
+`0xa337d53c`, cx, cy, w, h as halfwords at `0xa337d554`, `0xa337d584`, `0xa337d5b4`, `0xa337d5e4` (the bodies in row 0,
+the helmets in row 2), and its list writer `0x5083a761` writes row 0 alone: two list records, the bodies'. A lone part
+gets no LAF entry and no frame. DISP_FRAME draws the two list frames, each on its racer (`test_subject.mjs`); main and
+part flags stay 0.
 
 **Tracks across a change of scene (X).** MDET's stabilisation keeps a registered track through passes without a
 detection and through mdet_dl_end and start; a detection inside its gate takes it over at once. Switched straight from
@@ -927,14 +931,15 @@ and mode (FCS: the AF module of step B, CPU 1 and CPU 3) and LAF's frame trace o
 input a minimal stand-in could give as the camera would (I), so U9 stays open with its inputs named. Nothing in the lab
 writes `0xa337f082` or the candidate bytes.
 
-**What the lab does (changed stand-ins).** S-DML writes every subject of the kind S-SCENE shows (up to the table's 8)
-as a body record in class 0 and each part it names at the part's own box in its class of the group (the helmet in class
-2), all with the score 0x0e00; S-TAKEMDET is unchanged. S-SCENE has the race preset.
+**What the lab does (changed stand-ins).** S-DML writes every subject of the kind S-SCENE shows (up to the table's 8) as
+a body record in the body's class of its group and each part it names at the part's own box in its class of the group
+(the race's body in class 6, the helmet in class 7, 4.6.42), all with the score 0x0e00; S-TAKEMDET is unchanged. S-SCENE
+has the race preset.
 
-**Evidence (X, E143).** `test_mdet.mjs`: after 10 passes without a subject, the race held still: S-DML's class 0
-holds the two bodies and class 2 the two helmets ({cx, cy, w, h, score} from the placed boxes); after [915] = 6 runs no
-subject and no frame; after the seventh two subject records of sbj_kind 6, each body with its own helmet as part 2 and
-part 1 empty; MDET's table holds the two bodies as list records, main and part flags 0; OFF empties it and takes the
+**Evidence (X, E143).** `test_mdet.mjs`: after 10 passes without a subject, the race held still: S-DML's class 6 holds
+the two bodies and class 7 the two helmets ({cx, cy, w, h, score} from the placed boxes); after [915] = 6 runs no
+subject and no frame; after the seventh two subject records of sbj_kind 8, each body with its own helmet as part 1 and
+part 2 empty; MDET's table holds the two bodies as list records, main and part flags 0; OFF empties it and takes the
 subject bit away. `test_subject.mjs`: the racers' boxes and helmets against the pixels S-SCENE renders; in play, no
 frame after six offers, two frames after the eighth, each on its racer's panel box (at least 70 % of each edge), and
 none at OFF.
@@ -1446,18 +1451,18 @@ once started; EMS1's block trigger, its pause and its run time; the result RAMs'
 - **U1** Read (section 5.1): MDET's frame table, FACE's and MDET's getters and DISP_FRAME's draw_face; UP_LOCKON's
   record. What the fifth halfword's other byte and the lockon box's fields are beyond position and state is ?.
 - **U2** Read (section 5.1): settings id 1682, object `0x1e71`, TAKE's context +206, take_mov, `mdet_dl_change_mode`.
-- **U3** The layer schedule: what the eight register groups and the thirteen `+0x400` blocks hold, and the tables
-  `dml_set_*` read.
-- **U4** Read (section 5.2): the engine writes 9 x 32 records of `{score Q12, h, w, cy, cx}` at `(0x9c181118) << 4`
-  = `0xb64f5c80`; MDET decodes no tensor, reads no engine register, and runs class swap, area filters, 6-hit
-  stabilisation and body / part combination to 8 subject records at `0xa3376b5c`. Open: what the head's own words mean
-  (`0x9c181100`, `0x9c181110`, `0x9c181114`, the piecewise tables, the anchors' unit, the grid), which S-DML does not
-  need. LAF's step from `0xa337b1e4` to the frame table (with U9): measured in 5.4 for one body, which LAF writes as
-  the list record of its box (X), through the writer `0x5083a761` (5.5), and in 5.6 for two bodies with parts (a list
-  record per body; the parts in LAF's rows 1 and 2, not drawn). judge_comb's pairing rule is read (5.6: a part pairs
-  with the body whose box it overlaps, the nearest in centre and size); which object each part is per kind is I (section
-  8: part 2 a head for birds and animals, a face for humans).
-- **U5** The engine's numerics (operand widths, rounding, activations); not decidable statically.
+- **U3** Closed (hle-gaps/4.6.md 4.6.42): the layer schedule, what the eight register groups and the thirteen `+0x400`
+  blocks hold, and the tables `dml_set_*` read.
+- **U4** Read (section 5.2): the engine writes 20 x 32 records, of which MDET reads the first 9 x 32, of `{score Q12, h,
+  w, cy, cx}` at `(0x9c181118) << 4` = `0xb64f5c80`; MDET decodes no tensor, reads no engine register, and runs class
+  swap, area filters, 6-hit stabilisation and body / part combination to 8 subject records at `0xa3376b5c`. The head's
+  own words are read (5.2) but for `+0x1218`, a threshold (I). LAF's step from `0xa337b1e4` to the frame table (with
+  U9): measured in 5.4 for one body, which LAF writes as the list record of its box (X), through the writer `0x5083a761`
+  (5.5), and in 5.6 for two bodies with parts (a list record per body; the parts in LAF's rows 1 and 2, not drawn).
+  judge_comb's pairing rule is read (5.6: a part pairs with the body whose box it overlaps, the nearest in centre and
+  size); which object each part is per kind is I (section 8: part 2 a head for birds and animals, a face for humans).
+- **U5** The engine's numerics: closed (hle-gaps/4.6.md 4.6.42) but for rounding, the removal of doubles and a box above
+  its anchor (A-DMLNET-1 to 4).
 - **U6** What the `0x95xxxxxx` window is on a camera. The lab backs the learning data's part (hle-gaps/4.3.md 4.3.99),
   not the work area from `0x94a12a00`.
 - **U7** What PDT stands for and what it computes; the face engines' clock name (which IRQ is which: hle-gaps/4.6.md
@@ -1534,17 +1539,18 @@ A picture of the user's own had none either.
   about 2.8 times the focal length it was added at, and one stopped after it had gone round was gone (X, E143 and E147).
 - Once a scene has one, its layers are drawn, metered and focused on by distance, the first one always at the back. A
   scene without one is drawn as before, byte for byte (`test_scene.mjs`).
-- In the user's picture a box can be marked instead: a body of a kind, without parts. Nothing looks for subjects there.
+- In the user's picture a box can be marked instead: a body of a kind, without parts. Nothing looks for subjects there
+  without `--dml auto` or `net` (hle-gaps/4.6.md 4.6.42).
 - Inputs: the pages' scene panel ("Add a subject"; with a picture, a box drawn on a small copy of it), the token
   `scene:subject=KIND[,subject.depth_m=M,subject.speed=V,subject.at=X/Y]`, `scene:subject=KIND,subject.box=X0/Y0/X1/Y1`
   and `scene:subject=none`. A lens change carries them. They are session-log inputs, so `--replay` repeats them.
 
-**Parts (I).** Head, cockpit, cab and the person's face are part 2, as the helmet is, and an eye is part 1. New evidence
-for the head: E147's list box function `0x5084e857` compares the subject's kind with 4, 5 and 13 (birds, animals,
-humans) at `0x5084e98d..0x5084e998`, and only for these takes part 2's row, where part 2 is present and its centre lies
-in the area given (`0x5084e99a..0x5084e9cb`), else the body's (D). E143's `0x50837b05` has no such choice and uses the
-body's row (D). That part 2 is a head there is I; no string names it. For humans part 2 is a face and part 1 an eye (D,
-`docs/hle-gaps/4.6.md` 4.6.37).
+**Parts (I).** Head, cockpit and the person's face are part 2; an eye, a helmet and a cab are part 1. For birds and dogs
+the network's own finds show it (X (net), hle-gaps/4.6.md 4.6.42). Evidence for the head: E147's list box function
+`0x5084e857` compares the subject's kind with 4, 5 and 13 (birds, animals, humans) at `0x5084e98d..0x5084e998`, and only
+for these takes part 2's row, where part 2 is present and its centre lies in the area given (`0x5084e99a..0x5084e9cb`),
+else the body's (D). E143's `0x50837b05` has no such choice and uses the body's row (D). That part 2 is a head there is
+I; no string names it. For humans part 2 is a face and part 1 an eye (D, `docs/hle-gaps/4.6.md` 4.6.37).
 
 **What the frames show (X, a grey wall, one subject in the middle).**
 
@@ -1569,7 +1575,7 @@ setting at another kind: no record, no frame, focus on the wall); `--replay` on 
 `test_scenephoto.mjs`: units, session and both pages in Chrome, which add and remove a dog with the controls, mark a box
 and carry the mark over a lens change.
 
-**Open.** (1) The network is not run, so these are boxes the lab knows, with no misses and no false ones; how well a
-camera would recognise the drawings is not known. (2) Where E147 halves a body's frame. (3) Which object each part is on
-a camera. (4) A box in a picture has no parts. (5) Closed: U9's main and part records are drawn (hle-gaps/4.4.md
-4.4.24).
+**Open.** (1) The network runs only with `--dml net` or `auto` (hle-gaps/4.6.md 4.6.42); else these are boxes the lab
+knows, with no misses and no false ones; how well a camera would recognise the drawings is not known. (2) Where E147
+halves a body's frame. (3) Which object each part is on a camera. (4) A box in a picture has no parts. (5) Closed: U9's
+main and part records are drawn (hle-gaps/4.4.md 4.4.24).

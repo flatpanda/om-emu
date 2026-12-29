@@ -9,9 +9,9 @@
 //     with --gc a full collection comes first, so what is left is held
 //   - page: the same two of the page's own thread
 // The renderer is Chrome's: another browser's figures differ, and what a phone allows a tab is not known here.
-//   OM_CHROME=... node emu/bin/webmem.mjs [--model E143] [--bin FILE] [--pictures 20] [--movie 5] [--cache] [--keep]
+//   OM_CHROME=... node emu/bin/webmem.mjs [--model E143] [--bin FILE] [--pictures 20] [--movie 5] [--photo FILE] [--cache] [--keep]
 //       [--gc] [--query a=b&c=d] [--desktop] [--png DIR] [--json FILE] [--snapshot FILE [--at STEP]] [--maps]
-//       (--cache: a second session, started from the firmware kept in the browser, is measured too; --keep: the card and
+//       (--photo: a picture with a bird, put before the lens; the subject network finds it, then S1; --cache: a second session, started from the firmware kept in the browser, is measured too; --keep: the card and
 //       the settings are kept, as they are for a user, in the run's own browser profile; --desktop: 1440 x 900, a mouse;
 //       --snapshot: the Worker's heap snapshot at a step, 'at rest' without --at, for DevTools' Memory panel)
 import fs from 'node:fs';
@@ -53,7 +53,7 @@ export function procMem(pid, maps = false) {
 
 async function main() {
   const argv = process.argv.slice(2), opt = (k, d = null) => { const i = argv.indexOf(k); return i < 0 ? d : argv[i + 1]; }, has = (k) => argv.includes(k);
-  const model = opt('--model', 'E143'), pictures = +opt('--pictures', 20), movie = +opt('--movie', 5), png = opt('--png'), gc = has('--gc'), desktop = has('--desktop');
+  const model = opt('--model', 'E143'), pictures = +opt('--pictures', 20), movie = +opt('--movie', 5), photo = opt('--photo'), png = opt('--png'), gc = has('--gc'), desktop = has('--desktop');
   process.env.OM_EMU_MODEL = model;
   const { MODEL_INFO } = await import('../src/fw/model.mjs'), { binPin } = await import('../host/blobs.mjs');
   const pin = binPin(MODEL_INFO), dir = process.env.OM_FW_DIR;
@@ -92,7 +92,7 @@ async function main() {
   };
   const run = async (session, file) => {
     worker = null; pids = []; peak = 0;
-    const query = `model=${model}${has('--keep') ? '' : '&nvram=0&card=0'}${opt('--query') ? `&${opt('--query')}` : ''}`;
+    const query = `model=${model}${has('--keep') ? '' : '&nvram=0&card=0'}${photo ? '&debug_api=1' : ''}${opt('--query') ? `&${opt('--query')}` : ''}`;
     page = await openPage(c, `${server.origin}/web/index.html?${query}`, { waitLoad: true, onEvent: (m) => { if (m.method === 'Target.attachedToTarget' && m.params.targetInfo.type === 'worker') worker = m.params.sessionId; } });
     if (desktop) await page.S('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
     else { await page.S('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 3, mobile: true }); await page.S('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 }); }
@@ -115,6 +115,17 @@ async function main() {
     await key('s1');
     await key('menu'); await key('down'); await key('right'); await key('menu');
     await mark(session, 'menu, and out of it');
+    if (photo) {
+      const { root } = await page.S('DOM.getDocument'), { nodeId } = await page.S('DOM.querySelector', { nodeId: root.nodeId, selector: '#sc-photofile' }), { settingNames } = await import('../host/setnames.mjs');
+      await page.S('DOM.setFileInputFiles', { files: [photo], nodeId });
+      await until(`!!__playPage.status?.scene?.photo`, 'the picture before the lens');
+      await mark(session, 'a picture before the lens');
+      await page.ev(`T.send({ type: 'token', token: 'SET:${settingNames(model).id('MODE_SUBJECT_DETECT')}=4' }).then(() => 0)`);
+      const net = await page.ev(`__player.events.find((m) => m.stage === 'session').args.dml !== 'scene'`);
+      if (net) await until(`__playPage.status?.camapp?.mdet?.subjects > 0`, 'the bird found'); else await sleep(3000);
+      await mark(session, net ? 'the bird found' : 'the kind set, no network');
+      await key('s1', 400); await mark(session, 'S1 on it');
+    }
     for (let i = 0; i < pictures; i++) {
       const n = await page.ev('T.files()');
       await key('s2', 200);

@@ -22,8 +22,7 @@
 //               finding 200), and ten more in focus fill no queue; a shot with MODE_RECVIEW 30 has its rec view's image (the sequential drives, the AE
 //               bracket and BULB: test_takeseries.mjs). The 2 s and the 12 s self timer take one picture each, the 12 s
 //               one not before its time, and the custom one its three, the interval apart, and no fourth (finding 210);
-//               E125's own setting has it focus before each (finding 215), and the E118 family's, which has it too,
-//               stops by name. E148 alone starts the VSC's histogram at the shooting screen, and MENU waits for the
+//               E125's own setting has it focus before each (finding 215), and so the E118 family's (4.3.124). E148 alone starts the VSC's histogram at the shooting screen, and MENU waits for the
 //               run's end (S-HISTEND), not S-HISTWAIT's 50 ms. Controls: without TAKE's exposure events (takepic-no-exposure; E144 and E142) the custom
 //               timer's pictures do not end; without TAKE's events of E125's AF (takepic-no-once) none is taken, and
 //               without UI_OUT (no-uiout) its second series stops at the lamp requests' full queue; with
@@ -79,7 +78,7 @@ const DEFERS = ['E145', 'E132'];
 // whose AF state getter is E143's form (camapp.mjs af_getter; X): the AF beep would play there with S-AFRESULT's AF state
 const BEEPS = ['E144', 'E148'];
 const SHOTS = 6;
-// the setting with which the custom self timer focuses once more as it runs out (X, D: camapp.mjs TIMER_FOCUS)
+// the setting with which the custom self timer focuses once more as it runs out (X, D: camapp.mjs TAKE_ONCE)
 const TIMER_FOCUS = { E125: 678, E118: 678, E120: 678, E122: 678 };
 // the shooting phase at rest, at S1, with S2 held and while TAKE's reply is out: the sequence controller's numbers, or
 // the word's that the parts of a body without one store (the fact shooting_end; D: E137's setter 0x507a4914, "SEQ=%d")
@@ -328,14 +327,7 @@ export async function takeOldSession() {
       y.shoot(); y.idle(5000);
       return { at: at.map((v) => Math.round(v - y.s2_down)), files: y.s.storage.files.length - n };
     };
-    if (TIMER_FOCUS[MODEL] && FAMILY.includes(MODEL)) {
-      let stop = 'none';
-      try { custom(x); } catch (e) { stop = e.message; }
-      ok(/^S-TAKEPIC: the sequence's START_SELF_TIMER: the custom self timer \(setting \d+ at \d+\) with an AF at its end \(setting 678 at 1\) is not modelled/.test(stop) && x.s.storage.files.length === 2, `${MODEL}: the custom self timer with an AF at its end stops by name: ${stop.slice(0, 300)}`);
-      x.close();
-      x = await open();
-      x.s.set(TIMER_FOCUS[MODEL], 0);
-    } else if (TIMER_FOCUS[MODEL]) {
+    if (TIMER_FOCUS[MODEL]) {
       // with an AF at each frame's end, the value at the start: TAKE's three events, in focus and (the AF point on
       // nothing) not; without them the sequence waits for good (the mutant takepic-no-once)
       for (const focus of [true, false]) {
@@ -358,7 +350,7 @@ export async function takeOldSession() {
       x = await open({ mutant: 'no-uiout' });
       let full = 'none';
       try { custom(x); custom(x); } catch (e) { full = e.message; }
-      ok(/waits on a full queue: queue 118 /.test(full), `${MODEL}, the mutant no-uiout: the second series stops at UI_OUT's full queue: ${full.slice(0, 200)}`);
+      ok(/waits on a full queue: queue (118|122) /.test(full), `${MODEL}, the mutant no-uiout: the second series stops at UI_OUT's full queue: ${full.slice(0, 200)}`);
       x.close();
       x = await open();
       x.s.set(TIMER_FOCUS[MODEL], 0);

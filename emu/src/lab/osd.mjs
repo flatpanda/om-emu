@@ -238,12 +238,17 @@ export class OsdLab extends HLE {
   // their block for the native call they build and keep no pointer to it, and a long play session can allocate more
   // than the region holds. A block must not outlive the next MiB of allocations; one larger than the region is refused.
   alloc(data, align = 64) {
+    const address = this.reserve(data.length, align);
+    this.sim.write(address, data);
+    return address;
+  }
+  // ... the block alone, for one who writes it inside another core's turn (cpu2.mjs add_stops: by the stop's api)
+  reserve(length, align = 64) {
     const up = (v) => Math.ceil(v / align) * align;
     let address = up(this.data);
-    if (address + data.length > DATA_END) address = up(DATA);
-    if (address + data.length > DATA_END) throw new LabError(`alloc: ${data.length} bytes do not fit the lab's scratch region of ${DATA_END - up(DATA)}`);
-    this.sim.write(address, data);
-    this.data = address + data.length;
+    if (address + length > DATA_END) address = up(DATA);
+    if (address + length > DATA_END) throw new LabError(`alloc: ${length} bytes do not fit the lab's scratch region of ${DATA_END - up(DATA)}`);
+    this.data = address + length;
     return address;
   }
   clear(buffer) { const s = this.surfaces[buffer]; this.sim.write(s.base, new Uint8Array(s.stride * s.height)); }

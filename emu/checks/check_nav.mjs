@@ -1003,15 +1003,16 @@ export async function check(mode = 'default', write_notes = false) {
   group('1 device: om1.scpu 32-bit storage at 0x00/0x04/0x08/0x3c (0x04 the key code word of UI_IN on the E143 family board), the clock 0xe8/0xec ticks with the lab clock (0xec takes 0 only), 0xf4 stores and counts a command and reads 0, byte accesses and offsets 0x80/0xf0/0xf8 are bus errors printed as scpu UNKNOWN', p1,
     !(mode === 'quick' && MUTANT), 'not in a mutant run');
 
-  // ---- 2. store init (its phases: the registry, the settings chain, the exposure parameter init, the settings DB)
+  // ---- 2. store init (its phases: the registry, the damage recorder, the factory store with its mark, the settings chain,
+  // the exposure parameter init, the settings DB, the two kinds of kept errors)
   let p2 = [];
   for (const run of runs) {
     const s = run.store;
     if (!eq(!!s, true)) { p2.push(`${run.name}: no store record`); continue; }
-    if (!eq(!!(deepEqual(s.phases.map((x) => x[2]), [MM.REGISTRY_PRINTS, [], [], []]) && !s.phases.some((x) => x[3].length)), true)) p2.push(`${run.name}: store phases ${show(s.phases)}`);
+    if (!eq(!!(deepEqual(s.phases.map((x) => x[2]), [MM.REGISTRY_PRINTS, [], ['F1lD.'], [], [], [], [], []]) && !s.phases.some((x) => x[3].length)), true)) p2.push(`${run.name}: store phases ${show(s.phases)}`);
     if (!eq(!!(deepEqual(sortStr(s.waits.map((w) => w.flag)), ['0xf5', '0xf6', '0xf7']) && s.waits.every((w) => w.rc === 0)
       && deepEqual(s.requests.map((q) => q.request.slice(0, 2)), ['06', '01', '86'])), true)) p2.push(`${run.name}: S-SCPU requests ${show(s.requests)}, waits ${show(s.waits)}`);
-    if (!eq([s.crt, s.flash, s.cflush], [['0x5005a6d2'], ['0x503c5537'], new Map([[MM.K_CFLUSH_RETURN, 4]])])) p2.push(`${run.name}: K-CRT-134D ${show(s.crt)}, S-FLASHSAVE ${show(s.flash)}, K-CFLUSH ${show(s.cflush)}`);
+    if (!eq([s.crt, s.flash, s.cflush], [['0x5005a6d2'], ['0x503c5537'], new Map([[MM.K_CFLUSH_RETURN, 5]])])) p2.push(`${run.name}: K-CRT-134D ${show(s.crt)}, S-FLASHSAVE ${show(s.flash)}, K-CFLUSH ${show(s.cflush)}`);
     if (!eq([[s.scpu['0x00'] ?? null, s.scpu['0xe8'] ?? null, s.scpu['0xec'] ?? null], run.scpu_commands.slice(0, 1).map((c) => [c[0], c[2]])], [[0xA8, 0, 0], [[0x20041001, 1]]])) {
       p2.push(`${run.name}: SCPU after init ${show(s.scpu)}, commands ${show(run.scpu_commands)}`);
     }
@@ -1020,7 +1021,7 @@ export async function check(mode = 'default', write_notes = false) {
     notes.push(`STORE ${run.name} K-CFLUSH ${show(sortedItems([...s.cflush].map(([k, v]) => [h8(k), v])))} replies ${show(s.replies.map((r) => [r.reader, r.bytes]))} requests ${s.requests.length} `
       + `SCPU commands ${show(run.scpu_commands.map((c) => [hx(c[0]), hx(disasm(c[1])), c[2]]))}`);
   }
-  group('2 store init: FlD. BlD. ElD. MlD., no error log; PER_SCPU carries 0x06, 0x01 and 0x86 to S-SCPUDEV and the native waits on 0xf5/0xf6/0xf7 return E_OK once each, K-CRT-134D and S-FLASHSAVE once and K-CFLUSH 4 times from their listed sites, no lab-stub page over 0x98e00000; SCPU reg0 '
+  group('2 store init: FlD. BlD. ElD. MlD. F1lD., no error log; PER_SCPU carries 0x06, 0x01 and 0x86 to S-SCPUDEV and the native waits on 0xf5/0xf6/0xf7 return E_OK once each, K-CRT-134D and S-FLASHSAVE once and K-CFLUSH 5 times (the fifth of the factory store) from their listed sites, no lab-stub page over 0x98e00000; SCPU reg0 '
     + `0xa8, e8 = ec = 0, one command 0x20041001; dial table 0x60223dbc (${names.join(', ')})`, p2);
   p2 = [];
   const blank = by.get('N2');

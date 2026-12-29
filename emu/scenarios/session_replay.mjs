@@ -171,8 +171,10 @@ export const CALLS2_FORMAT = 'om-emu-player-inputs/1';
 // 2026-12-26: the sound IC's transfers end on the core the driver names (docs/hle-gaps/4.5.md 4.5.9): 0.3 us more lab
 // time, one of the 148 frames, the same GUI state and number of hook stops, other last entries of the hook log
 // (d19c2c78f277d7f7). 2026-12-27: the eye sensor's driver at the start (H-EYESTART; docs/hle-gaps/4.7.md 4.7.70): 33.4 ms
-// more lab time, one of the 148 frames, the same GUI state and number of hook stops
-export const WORKLOAD_DIGEST = 'cb46d6081dc89399';
+// more lab time, one of the 148 frames, the same GUI state and number of hook stops (cb46d6081dc89399). 2026-12-28: the
+// factory store's binding and the damage recorder at the start (H-F1BLANK, H-DAMAGEINIT; 4.7.76): 16.7 ms less lab
+// time, one of the 148 frames, the same GUI state and number of hook stops
+export const WORKLOAD_DIGEST = 'a9f42e77e99efd7d';
 // The play parser's defaults and the keys the recording adds: the ctor's kwargs must have exactly
 // these keys.
 export const PLAYER_PARSER = { lang: 'en', device: 'tft', evf_layout: false, a15: 'auto', start: 'shooting', tab: '7,1,1', idle: 'wall',
@@ -182,7 +184,7 @@ export const PLAYER_EXTRA_KEYS = ['no_wait_on_error'];
 // keys a later option added: a recording made before it lacks them, and the Player takes the option's default (irq,
 // play's --irq of 2026-12-02, too: the recordings hold inputs only, so one made under the TB-layout model replays on
 // the default, any, and its outcomes are golden's)
-export const PLAYER_ADDED_KEYS = ['hdmi', 'usb', 'audio', 'rotate', 'take', 'cpu2', 'irq', 'cpu3', 'cpu1', 'mvr', 'c3d', 'dsp', 'time', 'insn_ns', 'camapp', 'play_native', 'creative_dial', 'sleep', 'loader', 'lv_frames', 'jpeg', 'speaker_drc'];
+export const PLAYER_ADDED_KEYS = ['hdmi', 'usb', 'audio', 'rotate', 'take', 'cpu2', 'irq', 'cpu3', 'cpu1', 'mvr', 'c3d', 'dsp', 'time', 'insn_ns', 'camapp', 'play_native', 'creative_dial', 'sleep', 'heat', 'pack_temp', 'loader', 'lv_frames', 'jpeg', 'speaker_drc', 'dml'];
 export const OUT_PLACEHOLDER = '<out>', REPLAY_PLACEHOLDER = '<replay>';
 export const WALL_PATHS = {
   step: [['seconds']],

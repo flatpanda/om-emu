@@ -20,7 +20,12 @@
 //                 control: the mutant ismcu-no-step, a controller that reports no step: the sums are 0
 //   handRun       (the same) under OM_EMU_REC_WB=run, which this mode takes too (4.3.121): its development's encode has a pair
 //                 of masks that is not modelled, and the shot stops there by name with no file
-//   node emu/test/test_hireshand.mjs [units|rules|file|moves|run]
+//   handAlign     (the same) a frame moved by 8 lines and one of another scene (4.3.123): the A53's answer has
+//                 the shift, and the other frame is left out of the merge
+//   handStack     (the same) a focus stack of three between two such shots, and one before the first (4.3.123): each has its
+//                 files, the image library's dispatch has the same hook after the stack as before it, the probe of
+//                 --image-requests sees the stack's requests, and EMS1's init runs once and is named
+//   node emu/test/test_hireshand.mjs [units|rules|file|moves|run|align|stack]
 import { A, MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
 import { settingNames } from '../host/setnames.mjs';
 import { packRow, unpackRow } from '../src/dev/imgraw.mjs';
@@ -92,15 +97,16 @@ export async function handUnits() {
   ok(rows === 6132 && row_bytes(MERGED_BYTES) && off === 0 && one > 10000, `the merged frame's ${rows} rows: the mean of three frames at each place, ${off} off; control: ${one} are not the first frame's`);
   ok(/no frame/.test(thrown(() => new FrameSum().merged(() => {})) ?? ''), 'no frame, no merge');
   // the steps' order: a step out of its turn is refused by name
-  const mem = {}, asked = [], H = () => new HandMerge(7, { bus: { write: (a, x) => asked.push([a, x.length]), read: () => {}, span: () => true }, wide: false, u32: (a) => mem[a] ?? 0, write: () => {}, frame: () => new Uint8Array(16), ran: () => {} });
+  const mem = {}, asked = [], frame = new Uint8Array(ROW.frame * 3912), H = () => new HandMerge(7, { bus: { write: (a, x) => asked.push([a, x.length]), read: () => {}, span: () => true }, wide: false, u32: (a) => mem[a] ?? 0, write: () => {}, frame: () => frame, ran: () => {} });
   const put = (at, words) => words.forEach((v, i) => { mem[at + 4 * i] = v; });
-  put(0x2000, R11); put(0x3000, R12); put(0x4000, R14); put(0x5000, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xa345cd80]);
+  put(0x2000, R11); put(0x3000, R12); put(0x4000, R14); put(0x5000, [0x1000, 0, 0x10000, 0x5100580, 0x403cc, 0x200004, 0x400040, 0x360036, 0x100016, 0, 0x100016, 0xa345cd80]);
   const h = H();
+  h.levels = { black: 256, white: 4095, wb: [264, 128, 128, 225] };
   ok(/develops the frame 1 after 0, of 0/.test(thrown(() => h.luma(1, { src: RAW[0], dst: 0x1000 }))), 'a development before a capture');
   h.releases.push(1);
   ok(/develops the frame 2/.test(thrown(() => h.luma(2, { src: RAW[0], dst: 0x1000 }))), 'the second before the first');
   h.luma(1, { src: RAW[0], dst: 0x1000 });
-  ok(asked.length === 1 && asked[0][0] === RAW[0], `the frame is written to the run's source: ${JSON.stringify(asked)}`);
+  ok(asked.length === 2 && asked[0][0] === RAW[0] && asked[1].join() === `${0x1000},${1408 * 972}`, `the frame is written to the run's source, its luma to its target: ${JSON.stringify(asked)}`);
   ok(/EMS1's run by blocks/.test(thrown(() => h.blocks(1, {}))), 'a comparison of the first frame with itself');
   ok(/job 11 .*the frame at/.test(thrown(() => h.asked(11, 0x2000))), 'job 11 before the A53\'s request');
   h.ask(0x5000, true);
@@ -269,7 +275,7 @@ export async function handFile() {
         const far = Math.max(...cells.map(([a, b]) => Math.abs(a - b))), spread = Math.max(...cells.map(([, b]) => b)) - Math.min(...cells.map(([, b]) => b));
         ok(far < 8 && spread > 60, `${t}: the picture against the scene's, ${cells.length} cells: at most ${far.toFixed(1)} apart, the scene's spread ${spread.toFixed(0)}`);
       }
-      const used = pl.stand_ins_in_use(), names = ['S-HANDLUMA', 'H-EMS1INIT', 'S-HANDVEC', 'S-HANDMTX', 'S-HANDCOMP', 'A-HANDCOMP-1', 'S-EMS1', 'S-RECPREPRO', 'S-DSPENG', 'H-DSPINIT', 'S-DSPLOAD', 'H-ISEQ'];
+      const used = pl.stand_ins_in_use(), names = ['S-HANDLUMA', 'H-EMS1INIT', 'A-HANDLUMA-1', 'S-HANDVEC', 'A-EMS1-5', 'S-HHHR', 'A-HHHR-1', 'S-HANDCOMP', 'A-HANDCOMP-1', 'S-EMS1', 'S-RECPREPRO', 'S-DSPENG', 'H-DSPINIT', 'S-DSPLOAD', 'H-ISEQ'];
       ok(names.every((v) => used.includes(v)) && used.includes('A-RAWNR-1') === (!ON_LAB_MODEL && mutant !== 'handcomp-fail') && !used.includes('S-HIRESCOMP') && !used.includes('A-HOTPIX-1'), `the stand-ins in use: missing ${names.filter((v) => !used.includes(v))}, ${used.filter((v) => /HIRES|HOTPIX/.test(v))}`);
       if (mutant) continue;
       // PLAY: the last file, decoded natively
@@ -349,11 +355,97 @@ export async function handRun() {
   return { checks, bad };
 }
 
+// the frames' places through EMS1's search and the A53's program (4.3.123): one frame moved down by 8 of the sensor's
+// lines, one of another scene; what CPU 0 makes of the answers is its own. The other ten are the control
+const MOVED = 5, OTHER = 9, DOWN = 8;
+export async function handAlign() {
+  const bad = [], tag = `${MODEL}, the handheld High Res Shot's alignment`;
+  let checks = 0, x = null;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(`${tag}: ${what}`); };
+  try {
+    x = await open();
+    const { pl, s, lab, ca, idle, key } = x, rec = s.storage.rec, frame = rec.hand_frame.bind(rec), opened = ca.hand_open.bind(ca);
+    let H = null, n = 0;
+    idle(1200);
+    ok(await handheld(x, ON_LAB_MODEL) === 2, 'the mode is not on');
+    pl.run_input({ type: 'scene', change: { liveview: true, preset: 'chart' } });
+    idle(400);
+    setRow(x, settingNames(MODEL).id('MODE_QUALITY'), 34);
+    ca.hand_open = (id) => { H = opened(id); return H; };
+    rec.hand_frame = (picture, levels, noise) => {
+      const f = frame(picture, levels, noise);
+      n += 1;
+      if (n === MOVED) f.copyWithin(DOWN * ROW.frame, 0, f.length - DOWN * ROW.frame);
+      // (squares of 32 sites, light or dark by a rule of their own; two sites are three bytes)
+      if (n === OTHER) for (let y = 0; y < f.length / ROW.frame; y++) for (let c = 0; c < 162; c++) f.fill(Math.imul((y >> 5) * 163 + c + 1, 0x9e3779b1) >>> 30 ? 0x22 : 0x99, y * ROW.frame + 48 * c, y * ROW.frame + 48 * (c + 1));
+      return f;
+    };
+    const n0 = ca.card_images();
+    let stop = null;
+    try { key('s1', 'down', 700); key('s2', 'down', 1500); key('s2', 'up', 0); key('s1', 'up', 3000); } catch (e) { stop = e.message; }
+    const A = H?.answers ?? [], at = (n) => A[H.asks.indexOf(n)], still = A.filter((_, k) => k && H.asks[k] !== MOVED && H.asks[k] !== OTHER), show = (a) => Array.from(a ?? []).slice(0, 10).join(' ');
+    ok(stop === null && ca.card_images() === n0 + 1 && A.length === FRAMES - 1, `one .JPG, ${FRAMES - 1} answers: ${ca.card_images() - n0}, ${A.length}, ${stop}`);
+    ok(A[0]?.every((v) => v === 0) && still.length === FRAMES - 3 && still.every((a) => a[0] >= 1 && [a[1], a[5], a[9]].every((v) => Math.abs(v - 16384) < 40) && Math.abs(a[3]) <= 8 && Math.abs(a[6]) <= 8), `the frames that did not move: the unit matrix within half a site: ${still.map(show).join('; ')}`);
+    const m = at(MOVED);
+    ok(m?.[0] >= 1 && Math.abs(m[3]) <= 8 && Math.abs(m[6] + 16 * DOWN) <= 16, `the frame moved ${DOWN} lines down, to a line: ${show(m)}, want ${-16 * DOWN} at the seventh word`);
+    ok(!H.asks.includes(OTHER) && H.vectors === FRAMES - 1 && H.jobs[11].length === FRAMES - 1 && H.count === FRAMES - 1, `the frame of another scene is not asked for and not in the merge: ${H?.asks}, ${H?.jobs[11].length} jobs 11, a merge of ${H?.count}`);
+  } catch (e) { checks++; bad.push(`${tag}: ${e.stack.slice(0, 1200)}`); } finally { x?.pl.close_session(); }
+  return { checks, bad };
+}
+
+// a focus stack between two such shots (4.3.123): its hook at the image library's dispatch stands where H-ISEQ's observer
+// does, which has to be there again after it, and the probe of --image-requests, which the observer calls, sees its
+// requests too; EMS1's init runs once for both, and is named after a stack alone
+export async function handStack() {
+  const bad = [], tag = `${MODEL}, the handheld High Res Shot and a focus stack`;
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(`${tag}: ${what}`); };
+  const { handMerge, imageLibrary } = await import('../src/fw/facts-system.mjs'), { runtime } = await import('../src/lab/hle.mjs'), { API_SET } = await import('../src/lab/menu.mjs');
+  const { watchRequests } = await import('../src/lab/imgwatch.mjs'), { stackScene } = await import('./test_focusbkt.mjs'), SC = await import('../src/lab/scene.mjs');
+  for (const order of ['hand stack hand', 'stack hand']) {
+    let x = null;
+    try {
+      x = await open();
+      const { pl, s, lab, ca, idle, key } = x, rec = s.storage.rec, ids = settingNames(MODEL), at = runtime(imageLibrary(lab.image).dispatch), init = handMerge(lab.image).ems1, log = [], call = lab.call;
+      const set = (name, v) => { lab.call(API_SET, { d0: ids.id(name), d1: v }, null, null, 50000000); s.settle(`test ${name}`); idle(300); };
+      let inits = 0;
+      lab.call = function (a, ...more) { if (a === init) inits += 1; return call.call(this, a, ...more); };
+      idle(1200);
+      pl.run_input({ type: 'scene', change: { liveview: true } });
+      stackScene(SC, s.scene);
+      idle(400);
+      watchRequests(lab, log);
+      const probe = lab.hooks.get(at);
+      setRow(x, ids.id('MODE_QUALITY'), 34);
+      for (const [k, what] of order.split(' ').entries()) {
+        const t = `${order}, ${k + 1}`, n0 = ca.card_images(), had = lab.hooks.get(at), seen = log.length, stacks = rec.stacks.length;
+        if (what === 'hand') { set('MODE_FOCUS_STACKING_ONOFF', 0); ok(await handheld(x, true) === 2, `${t}: the mode is not on`); } else {
+          setRow(x, ids.id('MODE_PIXSHIFT_SR_MENU'), 0);
+          set('MODE_FOCUS_STACKING_ONOFF', 1); set('MODE_FOCUS_STACKING_NUMBER', 3);
+          for (let j = 0; j < 2; j++) { key('menu', 'down', 100); key('menu', 'up', 2000); }
+        }
+        let stop = null;
+        try { key('s1', 'down', 700); key('s2', 'down', 2500); key('s2', 'up', 0); key('s1', 'up', 3000); } catch (e) { stop = e.message; }
+        const S = rec.stacks.at(-1), files = ca.card_images() - n0;
+        ok(stop === null && pl.phase === 'running' && files === (what === 'hand' ? 1 : 4), `${t}: ${files} files, ${stop}`);
+        if (stop !== null) break;
+        const now = lab.hooks.get(at);
+        if (what === 'hand') { ok(/^H-ISEQ/.test(now?.[1] ?? ''), `${t}: the dispatch has the hook ${now?.[1]}`); continue; }
+        ok(rec.stacks.length === stacks + 1 && !S.lost && now === had && (k > 0 || now === probe), `${t}: a merge, and the dispatch's hook is the one before it: ${now?.[1]}, was ${had?.[1]}`);
+        ok(S.requests > 10 && log.length - seen + (log.dropped ?? 0) >= S.requests, `${t}: the probe saw ${log.length - seen} requests of the stack's ${S.requests}`);
+        ok(inits === 1 && pl.stand_ins_in_use().includes('H-EMS1INIT') && rec.ran.has('H-EMS1INIT'), `${t}: EMS1's init ran ${inits} times, named ${pl.stand_ins_in_use().includes('H-EMS1INIT')}`);
+      }
+      ok(inits === 1, `${order}: EMS1's init ran ${inits} times, not once`);
+    } catch (e) { checks++; bad.push(`${tag}, ${order}: ${e.stack.slice(0, 1200)}`); } finally { x?.pl.close_session(); }
+  }
+  return { checks, bad };
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const parts = { units: handUnits, rules: handRules, file: handFile, moves: handMoves, run: handRun };
+  const parts = { units: handUnits, rules: handRules, file: handFile, moves: handMoves, run: handRun, align: handAlign, stack: handStack };
   let bad = 0;
   for (const k of process.argv.length > 2 ? process.argv.slice(2) : Object.keys(parts)) {
-    if (!parts[k]) { console.error(`test_hireshand.mjs: ${k}: not units, rules, file, moves or run`); process.exit(2); }
+    if (!parts[k]) { console.error(`test_hireshand.mjs: ${k}: not units, rules, file, moves, run, align or stack`); process.exit(2); }
     const r = await parts[k]();
     console.log(`handheld High Res Shot ${k} (${MODEL}): ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((x) => console.log('  ', x));

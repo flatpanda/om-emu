@@ -120,8 +120,10 @@ export class HotShoe {
     this.page = null;          // the register page allowed
     this.flash = null;         // S-SHOEFLASH: the flash on the shoe (shoeflash.mjs ShoeFlash), or null
     this.flash_used = false;   // the input has put one on in this session
+    this.flash_forms = false;  // and one of the new or the relative form
     this.arriving = null;      // a flash's reply on its way {t, bytes, kept}
     this.replies = 0;          // replies delivered
+    this.after_pre = false;    // a pre-flash came since the last main light
     this.lights = [];          // the light commands no exposure has taken yet {pre, gv} (shoeflash.mjs)
   }
   // the input's flash (shoeflash.mjs flashSource's fields), or null: the shoe empty. A flash put on is a new one
@@ -131,6 +133,8 @@ export class HotShoe {
     this.flash = f;
     if (f) this.flash_used = true;
     else this.arriving = null;
+    this.after_pre = false;
+    if (f && f.flash.form !== 'old') this.flash_forms = true;
     this.lights = [];
   }
   // the first-byte event's tables [flag, bits, count] of the running body, from its registration (SHOE_E143.event)
@@ -196,8 +200,10 @@ export class HotShoe {
       try { bytes = this.flash.answer(this.lab.sim.read(r.a0 >>> 0, n), t.rx ?? 0); } catch (e) { if (!(e instanceof RangeError)) throw e; this.fail(r, `S-SHOEFLASH: ${e.message}`); }
       if (bytes) this.arriving = { t, bytes, kept: this.kept };
       t.reply = bytes && bytesHex(bytes);
-      const l = lightOf(this.lab.sim.read(r.a0 >>> 0, n));
-      if (l) this.lights.push(l);
+      if (/^55(87|0b)/.test(tx)) this.after_pre = false;   // none comes between a pre-flash and its main light (X)
+      let l = null;
+      try { l = lightOf(this.lab.sim.read(r.a0 >>> 0, n), this.flash.flash.form, this.after_pre); } catch (e) { if (!(e instanceof RangeError)) throw e; this.fail(r, `S-SHOEFLASH: ${e.message}`); }
+      if (l) { this.lights.push(l); this.after_pre = l.pre; t.light = l; }
     }
     if (this.kept) this.kept.taken = true;
     this.ends.push(t);

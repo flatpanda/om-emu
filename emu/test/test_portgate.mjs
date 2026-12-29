@@ -47,6 +47,7 @@ export const REVIEWED = [
   ['*', [0xa3193780], 'the lens record of a body without the fact lens_record.static (camapp.mjs lensStatic)'],
   [`${K3} E125 E129 E132 E139 E140 E142 E144`, [0xa32ddaf4], 'camapp.mjs TFT_FRAME_STATE\'s base; its byte is written with DISP_FRAME (E143, E146, E147) only'],
   [`${SEVEN} E134 E137`, [0xa3209010], 'camapp.mjs DF_MODE, read'],
+  ['E118 E120 E122 E129 E130 E132 E133 E145', [0xa32ede94], 'livewbold.mjs THROUGH, read on its three bodies (OLD_WB: E137, E144, E148) only'],
   [SEVEN, [0xa3251704], 'cpu1.mjs ISC_NODE_RECORDS, read by test_cpu1.mjs only'],
   ['E125', [0xa3258360], 'cpu2.mjs RELEASE, written with CPU 2 native only'],
   ['E125', [0xa32c6502, 0xa32d7290], 'menu.mjs SCPU_REPLY_READERS, the replies\' buffers'],

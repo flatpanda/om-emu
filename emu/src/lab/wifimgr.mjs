@@ -1,6 +1,7 @@
 // The wireless manager natively (--wifi native; docs/hle-gaps/4.10.md 4.10.15; E143, E146 and E147, where CPUs 1, 2 and
 // 3 are native). WIFI_MNGR, BLE_MAIN_HDLR and SYS_CA53_PWR_MNG run on CPU 1; the A53 they start is the lab's node 4
-// (src/lab/a53node.mjs), which has no Bluetooth controller.
+// (src/lab/a53node.mjs), which has no Bluetooth controller, or a peer of the lab's in its place (--ble,
+// src/lab/blepeer.mjs).
 //   H-WIFISTART  USTART5's start of the wireless side, made when the application first waits for the manager's ready
 //                byte (S-WIFIMNGR's wait, wifi_mngr_start 0x50a6bf22) instead of at the boot, from the lab task: the
 //                doorbells' handlers (IRQ 323, the boot's call 0x5002cd53 of 0x50039e4b), then the stretch
@@ -15,7 +16,11 @@
 //   A-WIFIPERMIT setting 449 reads 1 where the wireless side asks for its permit (after 0x518f394d for the Bluetooth,
 //                after 0x517eb3e1 and 0x517eb4de for the access point). The code also permits a camera whose setting
 //                3505 is 1 and whose destination area, property 4508, is not 0 (0x518f3922..0x518f3941, D): factory
-//                data the lab's settings do not have, and a sold camera does (I)
+//                data the lab's settings do not have, and a sold camera does (I). The switch of the Bluetooth's mode
+//                0x518f3bee asks on CPU 0 (its call 0x518f3c2e), the others on CPU 1. On CPU 0 the permit is given only
+//                with a peer (--ble): without one the switch is refused, since its start (command 12) could only fail,
+//                and E147's manager repeats a failed 12 with no limit in that path (0x51910809 -> 0x519103b6, D), in
+//                which the application never comes to its shutDown (X, the mutant switch-permit)
 //   S-WIFISIO    the registers of PER_SIO's channel 1 (controller index 1, 0x98300000), which the end of the Bluetooth
 //                supply stops and closes on CPU 0 (0x517eed04..0x517eed0f), keep what is written: nothing is sent on it
 //   S-CA53LOAD   the load of the A53's images 0x5003b819 returns at once: no A53 runs them here
@@ -72,7 +77,7 @@ const FIRST_TASKS = ['TSK_BLE_MAIN_HDLR', 'PTPIP', 'PTPIP_CDC', 'PTPIP_EVC', 'TS
 const CPU0_TASKS = ['WIFI_REMO'];
 // the tasks that take a synchronous send on their queue
 const SYNC_TASKS = ['WIFI_REMP', 'WIFI_PUSH', 'WIFI_CGI', 'WIFI_S_M', 'WIFI_S_S', 'WIFI_S_P', 'PTPIP', 'PTPIP_CDC', 'PTPIP_EVC'];
-export const WIFI_NATIVE_STAND_INS = ['H-WIFISTART', 'A-WIFIPERMIT', 'S-WIFISIO', 'S-CA53LOAD', 'S-A53ISC', 'A-A53NORADIO', 'S-A53AP'];
+export const WIFI_NATIVE_STAND_INS = ['H-WIFISTART', 'A-WIFIPERMIT', 'S-WIFISIO', 'S-CA53LOAD', 'S-A53ISC', 'S-A53AP'];
 
 export class WifiManager {
   // facts: S-WIFIMNGR's reads (camapp.mjs wifiManager)
@@ -84,7 +89,7 @@ export class WifiManager {
     this.tasks = [];               // [id, name] of WIFI_TASKS
     this.kernels = [0, 1].map((cpu) => new NativeKernel(session.lab, cpu));
     this.queues = new Map();       // SYNC_TASKS' queue ids and names, once started
-    this.permits = 0; this.loads = 0; this.flushes = 0;
+    this.permits = 0; this.switch_permits = 0; this.loads = 0; this.flushes = 0;
     this.start_ns = 0;             // the lab time the start took
     this.node = new A53Node(session);
     this.view = new RemoteView(session);   // S-HOSTVIEW for the station (ptpview.mjs)
@@ -132,6 +137,12 @@ export class WifiManager {
         this.permits += 1;
         return cpu1.finish(api, 1);
       }]]);
+    // the same setting where CPU 0 asks: at the getter's return in the permit's code, which runs there for the mode
+    // switch alone; not without a peer (the header's A-WIFIPERMIT)
+    lab.hook(this.at.permit_from[0], (h, r) => {
+      if (this.node.ble_peer ? lab.mutant !== 'no-wifipermit' : lab.mutant === 'switch-permit') { this.switch_permits += 1; lab.sim.set_registers({ ...r, d0: 1, fault: 0 }); }
+      lab.passthrough(r);
+    }, 'A-WIFIPERMIT');
     cpu1.idle_turns = Math.max(cpu1.idle_turns, WIFI_IDLE_TURNS);
     // and the two of the memory window that get_resizeimg opens and ends (X); CPU 1's own window, which it needs next,
     // is not modelled (0x98100458, src/dev/bus.mjs): the request ends in that fault

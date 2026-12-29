@@ -154,7 +154,7 @@ async function evfOnce(pad, ok) {
   try {
     ok(s.touch_on && s.device === 'evf', `${what}: a session on the EVF with touch on`);
     if (pad) ok(lab.store_log.persist.some((p) => p.id === sid && p.why === 'seed' && p.before === 0 && p.after === 1), `${what}: the pad's store id ${sid} set from 0 to 1 (${JSON.stringify(lab.store_log.persist)})`);
-    s.idle_slice(lab.lab_time() + IDLE_MS * 1e6);
+    s.idle_slice(lab.lab_time() + (IDLE_MS + (MODEL === 'E137' ? 200 : 0)) * 1e6);   // (E137's finder takes its last look 25 ms after the others', X)
     // the frame before the taps: its pixels sampled every 100 ms for a second without input, of which none may change
     // (E120 blinked its ISO-A LOW item until the plan's fields were read at its own offsets, X; docs/hle-gaps/4.4.md
     // 4.4.11); a later frame is the same where they held

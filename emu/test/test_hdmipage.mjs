@@ -164,10 +164,10 @@ async function unseen(args, sent) {
   return out;
 }
 async function replayed(args, text) {
-  const { Player } = await import('../src/lab/player.mjs'), { replayJpeg } = await import('../src/lab/sessionfile.mjs');
+  const { Player, replayDml } = await import('../src/lab/player.mjs'), { replayJpeg } = await import('../src/lab/sessionfile.mjs');
   let last = null;
-  // (the pages' sessions run with --jpeg full, which the document names)
-  const pl = new Player({ ...args, jpeg: replayJpeg('saved.json', text), replay: 'saved.json' }, { ...await nodeEnv(), readReplay: () => text, onFrame: (w, h, raw, meta) => { last = meta.sha16; } });
+  // (the pages' sessions run with --jpeg full, the browser's with --dml auto, which the document names)
+  const pl = new Player({ ...args, jpeg: replayJpeg('saved.json', text), dml: replayDml('saved.json', text), replay: 'saved.json' }, { ...await nodeEnv(), readReplay: () => text, onFrame: (w, h, raw, meta) => { last = meta.sha16; } });
   pl.submit({ type: 'control', op: 'quit' });
   pl.run();
   return { last, error: pl.error?.message ?? null };

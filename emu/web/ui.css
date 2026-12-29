@@ -104,6 +104,9 @@ h1 .refused { color: var(--err); }
 .screen .ovl { position: absolute; inset: 0; display: none; place-items: center; text-align: center; background: #000b;
                color: #fff; font-size: 15px; padding: 20px; white-space: pre-wrap; }
 .screen.show-ovl .ovl { display: grid; }
+.screen .finding { position: absolute; left: 50%; bottom: 8%; transform: translateX(-50%); width: max-content; max-width: 90%; padding: 5px 12px;
+                   border-radius: 6px; background: #000c; color: #fff; font-size: 14px; text-align: center; pointer-events: none; }
+.screen .finding[hidden] { display: none; }
 .switch { display: flex; gap: 6px; align-items: center; }
 .switch .state { color: var(--accent); font: 11px ui-monospace, monospace; }
 /* status */
@@ -185,6 +188,8 @@ body.dropping .wrap { outline: 2px dashed var(--accent); outline-offset: 4px; bo
 .more .opts { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0 0; }
 .ports .more summary { font-weight: 400; color: var(--dim); }
 .ports .more .lbl { min-width: 56px; }
+/* (the times in it are one word, wider than a phone) */
+#fwstatus { overflow-wrap: anywhere; }
 /* the HDMI output's picture, whole in itself: as wide as fits, or (full) pixel for pixel in a box that scrolls */
 .hdmiview { max-width: 960px; margin: 8px 0; }
 .hdmiview .bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 0 0 6px; }

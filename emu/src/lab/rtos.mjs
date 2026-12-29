@@ -23,9 +23,17 @@ export const DRAW_PATH_RTOS = new Set(['OlySmWt', 'OlySmSi', 'OlyEvWt', 'iOlyEvS
 const s32 = (v) => v | 0;
 const h = (v) => v.toString(16);
 
+// the modules the report names (0x50047361: `cmp 72,d0; bcs`), by the code's top byte
+const ERRLOG_MODULES = 72;
+// BC's driver at a shot's command 10, in state 0 instead of 4, as the lab does not start its IS controller by default
+// (docs/hle-gaps/4.7.md 4.7.61: with is_mcu native it is gone): the lab's doing, not the camera's
+const LAB_REPORT = 0x2D000403;
+
 export class Kernel {
   constructor(hle) {
     this.hle = hle;
+    this.native_report = false;        // CPU 0's level 1 error reports run natively (src/lab/nvstate.mjs), from the store init on
+    this.native_reports = 0;           // how many have
     this.events = []; this.errors = []; this.flags = new Map(); this.irq_handlers = new Map();
     this.sources = []; this._delivered = []; this.intc = null; this._native_seen = 0;
     for (const [address, name] of RTOS) hle.hook(address, this._rtos(name), name);
@@ -99,6 +107,12 @@ export class Kernel {
     const args = unpack('<6I', hle.sim.read(r.sp + size + 4, 24));
     this.errors.push([r.d0, r.d1, args, where(r.mdr)]);
     this.events.push(['errlog', `0x${fx(r.d0, 8)}`, args.map((a) => `0x${h(a)}`).join(' '), where(r.mdr)]);
+    // H-DAMAGEINIT (src/lab/nvstate.mjs): a level 1 report of a module the record takes runs on natively, noted here,
+    // so that the first of a start leaves its record in the settings store as on the camera (0x500473a4..0x5004752e).
+    // Every other one ends here, as before: level 2 and 3 only print, and a module byte of 72 and up is reported by a
+    // second report of the logger's own (0x500475c2), which makes no record either
+    // Nor does the report the lab itself causes at every shot, LAB_REPORT: it would stand in each session's record
+    if (this.native_report && (r.d1 >>> 0) === 1 && (r.d0 >>> 24) < ERRLOG_MODULES && (r.d0 >>> 0) !== LAB_REPORT) { this.native_reports += 1; hle.sim.run([], true); return; }
     hle.finish(r);
   }
   _irq_attach(hle, r) {

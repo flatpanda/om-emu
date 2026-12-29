@@ -13,10 +13,14 @@
 // The node runs at CPU 0's idle points (its own time is not known: at once there). It starts its FIFO when the A53
 // leaves reset, as isc_start does, and sccore's start-complete goes out on port 27; the stop doorbell 0x8000 is
 // answered with 0x8000 to CPU 0, whose handler clears the A53's running byte (0x50039c8b, 0x5003bf6b). It has no radio
-// (A-A53NORADIO): blebridge answers a start -102 after 5 s and a stop 0 (X in the oracle), and the start of the
-// advertising, command 12, which E147's manager sends 1 s after the -102 (X), -1: a command's failure is a negative
-// code (D) and nothing can advertise with no controller (I); the code itself is not known, and the manager tests it for
-// 0 alone (E147 0x519103c0, D). A failure ends the pairing there as the -102 does on E143 and E146 (X).
+// (A-A53NORADIO): blebridge answers a stop 0 (X in the oracle), and a start (command 1) and the start after a switch
+// (command 12) -102 once it has not opened bsa_server: on E143 and E146 after 50 tries 100 ms apart, 5 s (X for
+// command 1; command 12's 0x16214 calls the same open 0x18228, whose count is at 0x18310, and gives -102 at 0x1623c,
+// D), on E147 after 10, 1 s (its open 0x18458, the count at 0x18540, the answers at 0x1605c and 0x1645c, D). E147's
+// manager sends command 12 1 s after the -102 (X), with +4 = 1: a failed open or a stop has ended bsa_server there
+// (0x16468, 0x1613c), so blebridge starts it again and waits 500 ms before its tries (0x163f4..0x16420, D). A failure
+// ends the pairing there as the -102 does on E143 and E146 (X). With --ble shutter or phone a peer of the lab's
+// answers in blebridge's place (S-BLEPEER, src/lab/blepeer.mjs).
 // isc_olnet, the Wi-Fi daemon, has an access point that comes up (S-A53AP, src/lab/a53ap.mjs), and a station of the
 // lab's may join it (S-WIFIPEER, src/lab/wifipeer.mjs): isc_cgi then relays its requests and wifi_remocon has its live
 // view. isc_cgi takes its 16 KiB from the shared pool with the MN's own allocator (src/lab/memblock.mjs), under the
@@ -25,14 +29,18 @@
 import { FirmwareError } from './errors.mjs';
 import { A53Isc, CGI_BUF, PENDING, POOL_MN, POOL_SIZE, PORT } from './a53isc.mjs';
 import { AccessPoint } from './a53ap.mjs';
+import { BlePeer } from './blepeer.mjs';
 import { Memblock } from './memblock.mjs';
 import { WifiPeer } from './wifipeer.mjs';
+import { MODEL } from '../fw/model.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 
 export const NODE = 4, LOCK_GROUP = 7, FIFO_HEAD = 12, MESSAGE_MAX = 128, STATE_MASK = 0x3000, STATE_RUN = 0x2000;
 export const POOL_LOCK = 5;                              // the pool's bit of LOCK_GROUP
 export const BELL_ISC = 0x4000, BELL_STOP = 0x8000;
-export const BLE_START = 1, BLE_STOP = 2, BLE_ADVERTISE = 12, BLE_NO_RADIO = -102, BLE_FAILED = -1, BLE_START_NS = 50 * 100e6;
+export const BLE_START = 1, BLE_STOP = 2, BLE_ADVERTISE = 12, BLE_STANDBY = 129, BLE_NO_RADIO = -102;
+// the time of blebridge's tries, and E147's wait for a server it starts again in command 12
+export const BLE_OPEN_NS = (model) => (model === 'E147' ? 10 : 50) * 100e6, BLE_SERVER_NS = (model) => (model === 'E147' ? 500e6 : 0);
 const CONTROL = 0x97F00C00, LOCKS = 0x97000000, LOCK_STRIDE = 0x40, NODES = 5, POOL_PAGE = 0x2a3fe0, POOL_BLOCK = 4096;
 
 // a receive FIFO in the machine's memory (sim: read, write)
@@ -71,11 +79,16 @@ export class A53Node {
     this.isc = null;                 // the daemons, while the A53 runs
     this.out = [];                   // messages waiting for their FIFO: [node, port, bytes]
     this.ble_due = null;             // blebridge's answer to a start (lab ns)
+    this.ble_down = false;           // blebridge ended its bsa_server, which the A53's start runs (E147, 0x16470)
     this.starts = 0; this.stops = 0;
     this.halted = 0;                 // the power's start count the stop doorbell ended: one node a start
     this.log = [];                   // [kind, detail], the last ones
     this.ap = null;                  // S-A53AP, while the A53 runs
     this.peer = new WifiPeer({ now: () => this.lab.lab_time(), note: (what) => this.note('station', what), send: (event, data) => this.isc.olnetEvent(event, data) });
+    // S-BLEPEER (--ble shutter, phone), which outlives the A53's halts; E147's blebridge alone has record 20
+    // (its 0x13010)
+    const kind = session.opts.ble ?? 'none';
+    this.ble_peer = kind === 'none' ? null : new BlePeer({ kind, version: MODEL === 'E147', note: (what) => this.note('Bluetooth', what), send: (rec, value, data) => this.isc.bleSend(rec, value, data) });
     this.frees = [];                 // isc_cgi's buffers to give back
     this.mutant = null;              // 'a53-silent': no start-complete (the start's 10 s timer runs out); 'no-wlan':
                                      // isc_olnet finds no wlan0
@@ -132,22 +145,27 @@ export class A53Node {
     this.ap.on_stop = () => this.peer.stopped();
     this.peer.ap = this.ap;
     this.isc = new A53Isc({ send: (node, port, bytes) => (this.hold_frames && port === PORT.REMO_FRAME ? this.held_frames : this.out).push([node, port, bytes]), mem: this.mem(), pool: this.pool(), ble: (cmd, rec) => this.ble(cmd, rec),
-      olnet: (cmd, data) => this.ap.command(cmd, data), remocon: this.peer.remocon, remoWin: this.remo_window });
+      olnet: (cmd, data) => this.ap.command(cmd, data), bleSeen: (cmd, rec) => { if (this.ble_peer && cmd === BLE_STANDBY) this.ble_peer.command(cmd, rec); }, remocon: this.peer.remocon, remoWin: this.remo_window });
     this.note('start', `the A53 runs: node ${NODE}'s FIFO at ${h8(f.at)}, ${f.size} bytes`);
     if (this.mutant !== 'a53-silent') this.isc.start();
   }
   halt(why) {
     if (this.isc === null) return;
     this.peer.end(why);
-    this.isc = null; this.ap = this.peer.ap = null; this.out = []; this.held_frames = []; this.frees = []; this.ble_due = null;
+    this.ble_peer?.end();
+    this.isc = null; this.ap = this.peer.ap = null; this.out = []; this.held_frames = []; this.frees = []; this.ble_due = null; this.ble_down = false;
     this.stops += 1;
     this.note('stop', why);
   }
-  // A-A53NORADIO: blebridge's commands with no Bluetooth controller (a53isc.mjs, X)
+  // blebridge's commands: S-BLEPEER's answers, or A-A53NORADIO, no Bluetooth controller (a53isc.mjs, X)
   ble(cmd, rec) {
-    if (cmd === BLE_START) { this.ble_due = this.lab.lab_time() + BLE_START_NS; return PENDING; }
-    if (cmd === BLE_STOP) return 0;
-    if (cmd === BLE_ADVERTISE) return BLE_FAILED;
+    if (this.ble_peer) return this.ble_peer.command(cmd, rec);
+    if (cmd === BLE_START || cmd === BLE_ADVERTISE) {
+      const again = cmd === BLE_ADVERTISE && rec[4] === 1 && this.ble_down ? BLE_SERVER_NS(MODEL) : 0;
+      this.ble_due = this.lab.lab_time() + again + BLE_OPEN_NS(MODEL);
+      return PENDING;
+    }
+    if (cmd === BLE_STOP) { this.ble_down = true; return 0; }
     throw new FirmwareError(`S-A53ISC: blebridge's command ${cmd} [${[...rec].map((b) => b.toString(16).padStart(2, '0')).join('')}] without a Bluetooth controller was not observed (docs/a53-spec.md 9.3)`);
   }
   // a message to a daemon; one no daemon here answers stops the session by name
@@ -183,7 +201,7 @@ export class A53Node {
         this.receive(m.port, m.data);
       }
     }
-    if (this.ble_due !== null && this.lab.lab_time() >= this.ble_due) { this.ble_due = null; this.isc.bleDone(BLE_NO_RADIO); }
+    if (this.ble_due !== null && this.lab.lab_time() >= this.ble_due) { this.ble_due = null; this.ble_down = true; this.isc.bleDone(BLE_NO_RADIO); }
     if (this.pool_step()) done = true;
     this.peer.watch(this.isc.cgi);
     while (this.out.length) {

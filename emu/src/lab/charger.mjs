@@ -47,13 +47,15 @@ export class IntCharger {
 // docs/hle-gaps/4.7.md 4.7.63): the charger driver writes 16-bit words, low byte first, as [0x12, register, low, high], and
 // reads them back as the IIC write-read [0x12, register], [0x13] and two bytes (D). The address is 0x09, the usual one of
 // an SMBus charger; the chip is not named in the images (?). A register keeps what is written (I); a read of a register not
-// written in the session (its value on the camera is ?), another address or length stops the session.
+// written in the session (its value on the camera is ?), another address or length stops the session. The charge program
+// reads two that nobody writes, 0x3a and 0x85: with a pack on it (status_words, src/lab/charge.mjs) that answers them
 export const SMBUS_CHARGER_ADDRESS = 0x09;
 export class SmbusCharger {
   constructor() {
     this.label = 'S-SMBCHARGER';
     this.address = SMBUS_CHARGER_ADDRESS;   // its controller is the eye sensor's chip's too (src/lab/sio.mjs)
     this.regs = new Map();                // register -> the 16-bit word last written
+    this.status_words = null;             // (register) -> the word of one only the charger writes, or undefined
     this.ptr = null;                      // the register a following read answers
     this.log = [];                        // [op, register, word]
   }
@@ -69,7 +71,7 @@ export class SmbusCharger {
   read(addr, n) {
     if (addr !== SMBUS_CHARGER_ADDRESS) this.fail(`a read from address 0x${addr.toString(16)}`);
     if (n !== 2 || this.ptr === null) this.fail(`a read of ${n} bytes ${this.ptr === null ? 'with no register named' : `of register 0x${this.ptr.toString(16)}`}`);
-    const reg = this.ptr, word = this.regs.get(reg);
+    const reg = this.ptr, word = this.status_words?.(reg) ?? this.regs.get(reg);
     this.ptr = null;
     if (word === undefined) throw new ChargerError(`S-SMBCHARGER: a read of register 0x${reg.toString(16)}, which was not written in this session: its value on the camera is not known (?)`);
     this.log.push(['read', reg, word]);

@@ -27,9 +27,10 @@
 //               end; ISEQ_MAIN goes on after both ends. The unit takes no memory: the frames' values come from the lab's
 //               scenes (camapp.mjs takepic_nd_sum), since a series is larger than the lab's DRAM
 //               What the program computes is read (D; 4.3.119): the sum of min(pixel - the frame's own black, the
-//               site's clip level) over the frames, times ceil(2^19 / their number), >> 19, plus the target's black: their
+//               site's clip level) over the frames, times ceil(2^19 / their number), >> 19, rounded, plus the target's black: their
 //               mean. Eight frames of 1/125 s so have the brightness of one, as an exposure of 1/15 s behind an ND8 has
-//   A-NDSUM-1   (I) the last bit of that mean: the shift by 19 cuts off, as the same core's 0xd7 does, and does not round
+//   A-NDSUM-1   (I) the last bit of that mean: the shift by 19 rounds half up, as the same code (A 0xd4) has to in the jobs 5 and 10
+//               (docs/hle-gaps/4.6.md 4.6.43); at most one level
 //   S-GNDSUM    jobs 19 and 18, Live GND's composition on E146 and E147 (gndsum.mjs; docs/hle-gaps/4.3.md 4.3.106)
 //   S-LIVECOMP  job 2's output (docs/hle-gaps/4.3.md 4.3.107): LIVE COMP's picture so far. The image library's 0x504902e8 asks
 //               for it with the frame before, the new frame and the picture so far (none at the first merge), and waits 1000

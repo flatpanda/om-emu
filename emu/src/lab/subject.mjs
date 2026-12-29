@@ -124,20 +124,21 @@ export class SubjectFrames {
   }
   // The frames for the subjects of the kind at time t (s): their boxes in MDET's coordinates, the larger first, the
   // boxes of their parts placed the same way ({name: box} per subject, a part with nothing inside the clip left out;
-  // S-DML writes them, S-SUBJECT does not), the subjects' distances and the aspect code DISP_FRAME computes for the frame
+  // S-DML writes them, S-SUBJECT does not), the subjects' distances, their groups of the network's
+  // classes (scene.mjs SUBJECTS) and the aspect code DISP_FRAME computes for the frame
   frames(kind, t) {
     const { aspect, height, place } = this.placer();
     const pair = this.f.aspect_pairs[aspect];
     if (!pair) throw new SubjectError(`S-SUBJECT: DISP_FRAME's aspect code ${aspect} has no pair in MDET's getter (0x5083a368..0x5083a3f8)`);
     const subjects = SC.subjectsAt(this.s.scene, t, height).filter((x) => x.subject === KINDS[kind]).sort((a, b) => b.area - a.area);
-    const boxes = [], parts = [], depths = [];
+    const boxes = [], parts = [], depths = [], groups = [];
     for (const sub of subjects) {
       const m = place(sub.box);
       if (m === null || boxes.length >= this.f.table.max) continue;
-      boxes.push(m); depths.push(sub.depth_m);
+      boxes.push(m); depths.push(sub.depth_m); groups.push(sub.group);
       parts.push(Object.fromEntries(Object.entries(sub.parts ?? {}).map(([name, b]) => [name, place(b)]).filter(([, b]) => b !== null)));
     }
-    return { t, aspect, pair, boxes, parts, depths };
+    return { t, aspect, pair, boxes, parts, depths, groups };
   }
   // Every subject in view at time t (s), of any kind, as {layer, box} in the same frame (S-TRCRESULT, trcsrc.mjs)
   things(t) {
@@ -146,14 +147,17 @@ export class SubjectFrames {
   }
   // Where a part of the scene's frame lies in the 640 x 480 frame a detector works in, by the way DISP_FRAME draws that
   // frame's places on the panel, taken back: {aspect: its aspect code, height: the frame's over its width, place([u0,
-  // v0, u1, v1], fractions of the frame): the box, or null where nothing of it is inside the clip}. Used by face.mjs
-  // too
+  // v0, u1, v1], fractions of the frame): the box, or null where nothing of it is inside the clip, axes: the same the
+  // other way, per axis {from, per, clip}: the place m of the 640 x 480 frame shows the fraction from + per m of what
+  // the live view shows (its window), for m inside the clip (mdetnet.mjs)}. Used by face.mjs too
   placer() {
     const s = this.s, { frame, crop, src, size, at } = s.lv?.device === s.device ? s.lv.geometry : s.lv_geometry(), scale = PLANE_SCALE[s.device];
     const aspect = this.call(this.f.aspect_code).d0 & 0xFF, tr = this.transform(aspect);
     const on = (u, k) => at[k] + ((u * frame[k] - crop[k]) * size[k]) / src[k];       // a fraction of the frame, on the panel
     const window = s.lv_window();                                                     // (magnified: of the part it shows)
-    return { aspect, height: frame[1] / frame[0], place: (box) => {
+    const axes = [tr.x, tr.y].map(({ num, den, off, clip }, k) => ({ from: (((off * scale - at[k]) * src[k]) / size[k] + crop[k]) / frame[k],
+      per: ((num / den) * scale * src[k]) / size[k] / frame[k], clip: clip.map((v) => ((v - off) * den) / num) }));
+    return { aspect, height: frame[1] / frame[0], axes, place: (box) => {
       const b = inWindow(box, window);
       return b && toMdet([on(b[0], 0), on(b[1], 1), on(b[2], 0), on(b[3], 1)].map((v) => v / scale), tr);
     } };

@@ -19,7 +19,8 @@
 // after the release of a command of kind 3 or 4 and falls at the release of the a0 that took its answer. Each change
 // comes at an idle point of its own (A-SIOIIC-1's rule), so the MN's side of it runs first. miso's strap is high: the
 // 8 MHz link (0 is 1 MHz, 0x50141c20). Byte 0 of a reply is the payload's length (I: the driver does not read it).
-// The values are a camera at rest: every answer's status 0, every field 0 (versions, temperatures, angles, deflection),
+// The values are a camera at rest: every answer's status 0, every field 0 (versions, temperatures without --heat,
+// whose words S-CAMTEMP gives, src/lab/heat.mjs; angles, deflection),
 // but the words the MN wrote itself, which read back (opcode 81 what 80 wrote, 83 what 82 wrote), and the handheld High
 // Res Shot's moves.
 //
@@ -95,13 +96,14 @@ export class IsMcu {
   // pins: the MN's side of the lines, src/dev/ispins.mjs (or a test's: {level: {mosi}, isOutput(name), setInput(name,
   // level), connect(far)}); statusRx: 0a's reply (E143's and E146's 3, E147's 9); two controls: readyLow, a controller
   // that never raises RDY, and noStep, one that reports no move of 27
-  constructor(pins, { statusRx = 3, readyLow = false, noStep = false } = {}) {
+  constructor(pins, { statusRx = 3, readyLow = false, noStep = false, temperature = () => 0 } = {}) {
     this.label = 'S-ISMCU';
     this.rawLink = true;                 // src/lab/sio.mjs: transfers of plain bytes, not IIC segments
     this.pins = pins;
     this.statusRx = statusRx;
     this.readyLow = readyLow;
     this.noStep = noStep;
+    this.temperature = temperature;      // the words of 0a: {u8 error, u16 cam_temp_ad} (E143 0x50142035), on E147 four words
     this.select = 1;
     this.reset = 0;
     this.resets = 0;                     // releases of the reset
@@ -192,6 +194,7 @@ export class IsMcu {
     p[0] = n;
     const put = (at, v) => { p[1 + at] = v & 0xFF; p[2 + at] = v >> 8 & 0xFF; };
     if (d.read) c.subarray(1).forEach((tag, i) => put(2 * i, this.words[d.read].get(tag) ?? (d.read === 'state' ? this._stepWord(tag) : 0)));
+    if (d.rx === 'status') for (let at = 1; at + 1 < n; at += 2) put(at, this.temperature(at < 7 ? 51 : 56));   // (the fourth: command 56's)
     if (op === 0x27) {
       STEP_TAGS.forEach((tag, k) => put(STEP_AT + 2 * k, this._stepWord(tag)));   // (the step before this one)
       this.step27 = [s8(c[1]), s8(c[2])];
@@ -314,7 +317,7 @@ export function isMcuBringUp(session) {
   if (!session.sio_map) fail('PER_SIO\'s channel map is not set (H-SIOMAP)');
   const readyLow = session.opts.mutant === 'ismcu-ready-low';
   const code = isMcuCode(lab.image, BOARD.is_link.pins), noStep = session.opts.mutant === 'ismcu-no-step';
-  const mcu = new IsMcu(pins, { statusRx: code.status_rx, readyLow, noStep });
+  const mcu = new IsMcu(pins, { statusRx: code.status_rx, readyLow, noStep, temperature: (command) => session.heat?.reading(command) ?? 0 });
   if (session.sio) session.sio.attach(code.channel, mcu);
   else {
     session.sio = new SioBus(lab, [{ channel: code.channel, device: mcu }]);

@@ -110,8 +110,9 @@ function cpuChecks(sim) {
   check(regs.sp === SP && regs.mdr === 14 && regs.d0 === 12 && regs.lar === 16, regs);
   regs = one('de 00 10', { mdr: LAND });
   check(regs.pc === LAND && regs.sp === SP + 16, regs);
+  // (a store into the code: past its first 64 KiB, which take stores since A-FLASHRAM)
   for (const [code, inputs, reason] of [['f2 c0', {}, 1], ['70', { a0: 0xdead0000 }, 2], ['60', { a0: 0xdead0000 }, 2],
-    ['70', { a0: OUT + 1 }, 3], ['cf 01', {}, 4], ['60', { a0: BASE }, 2]]) {
+    ['70', { a0: OUT + 1 }, 3], ['cf 01', {}, 4], ['60', { a0: BASE + 0x10000 }, 2]]) {
     regs = one(code, inputs);
     check(regs.fault === reason && regs.pc === PROGRAM, [code, regs]);
   }

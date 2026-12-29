@@ -16,6 +16,7 @@ const CHOICES = {
   lv_frames: ['auto', 'off', 'on'],
   wifi: ['stand-in', 'native'],
   loader: ['stand-in', 'native'],
+  dml: ['auto', 'net', 'scene'],         // (absent: the Worker's choice, auto where it has the networks' learning data)
 };
 // the query's 0 or 1, true or absent from the page (web/index.html); any other text comes as it is and is refused
 const FLAGS = ['no_bgdraw', 'debug_api'], KEPT = ['nvram', 'card'];

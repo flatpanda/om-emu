@@ -150,6 +150,57 @@ export async function load(createHash) {
   if (romTail && !isTailOf(romTail, rom)) throw new Error(`OPFS cache: the main code block's container tail does not match the block (${await drop()}; load the .BIN again)`);
   return { rom, romTail, res, nand, manifest: m };
 }
+// The learning data of the subject networks (web/learning.mjs), apart from the cache: files of their own in its
+// directory, an item each, and a manifest of their own, written last. A cache from before they were kept stays whole
+// without them and is not outdated: only who wants them is asked for the .BIN again. clear() removes them with the cache;
+// store() leaves them, the same body's.
+export const LEARNING = 'learning.json', learningFile = (i) => `learning-${i}.bin`;
+const learningWanted = () => MODEL_INFO.res_nand?.learning_sha256 ?? null;
+// The items' files as they are now, or null where they are not all kept. Lengths only: a session checks each item's
+// digest when it reads it (src/lab/resnand.mjs learning)
+export async function learning() {
+  const want = learningWanted();
+  if (!want || await refused()) return null;
+  try {
+    const d = await dir(false), m = JSON.parse(new TextDecoder().decode(await get(d, LEARNING))), files = [];
+    if (JSON.stringify(m.items?.map((x) => x.sha256)) !== JSON.stringify(want)) return null;
+    for (const [i, { len }] of m.items.entries()) {
+      const f = await (await d.getFileHandle(learningFile(i))).getFile();
+      if (f.size !== len) return null;
+      files.push(f);
+    }
+    return files;
+  } catch (e) {
+    if (e?.name === 'NotFoundError' || e instanceof SyntaxError) return null;       // (none kept, or a store that was cut)
+    throw new Error(`the kept learning data in OPFS ${DIR} cannot be read: ${e?.message ?? e}`);
+  }
+}
+// Keep the items: [{size, sha256}] and read(item, i), each one's bytes, asked for one at a time and given back. One tab
+// at a time; whole ones are left as they are. A store that fails leaves none
+export async function storeLearning(items, read) {
+  const held = await holdCard(`${DIR}-learning`);
+  if (held.why) throw new Error(held.why);
+  try {
+    if (await learning()) return;
+    const d = await dir(true);
+    await dropLearning();
+    try {
+      for (const [i, item] of items.entries()) {
+        const b = await read(item, i);
+        if (b?.length !== item.size || await sha256(b) !== item.sha256) throw new Error(`the file does not hold this camera's learning data (item ${i}): choose ${MODEL_INFO.bin}`);
+        await put(d, learningFile(i), b);
+        giveBack(b);
+      }
+      await put(d, LEARNING, new TextEncoder().encode(JSON.stringify({ version: 1, items: items.map((x) => ({ len: x.size, sha256: x.sha256 })) })));
+    } catch (e) { await dropLearning().catch(() => {}); throw e; }
+  } finally { held.release(); }
+}
+export async function dropLearning() {
+  if (unsupported()) return;
+  let d;
+  try { d = await dir(false); } catch (e) { absent(e); return; }
+  for (const name of [LEARNING, ...(learningWanted() ?? []).map((_, i) => learningFile(i))]) await d.removeEntry(name).catch(absent);
+}
 // Forget this model's cached firmware; a directory that stays (another tab writes in it) is an error
 export async function clear() {
   if (unsupported()) return;                         // nothing kept

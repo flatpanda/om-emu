@@ -101,8 +101,10 @@
 //           moves instead); the packing at 0x504792d0..0x5047937a writes it beside a last pixel +0xb5ac of w + 2x - 1,
 //           a margin of x on both sides; and the address of a picture written from its last pixel is taken at
 //           ((x + w) / 16) * 2 16-byte units past the row (0x5047f1bb..0x5047f201). I: that the unit starts each row
-//           there. The model writes each row 2x bytes on; an odd x (the builders clear bit 0), one of more than 16
-//           bits, one that leaves the pitch, and any for the two planes of 3079 (none seen) are refused
+//           there. The model writes each row 2x bytes on, in the image format 3079 the rows of both planes x bytes on
+//           (docs/hle-gaps/4.8.md 4.8.62; X: 240, the time-lapse movie's 4:3 picture in the middle of 1920 columns;
+//           D: the packing's one write of the word is for every format, and the picture's address has no x in it); an
+//           odd x (the builders clear bit 0), one of more than 16 bits and one that leaves the pitch are refused
 //   +0x8c4 the output's direction, bits 7..6 of the destination's image format, and +0x8b4 its bit 5 (0x5047ec62..7b;
 //           the page writer 0x50482b9d copies both on every set-up): docs/hle-gaps/4.8.md 4.8.41. The source is turned
 //           on its way out, its sizes +0xb5a0 and +0xb5ac staying the unturned ones, and the packing puts +0xb560 at
@@ -204,7 +206,10 @@
 // 5026 (E146 0x50474dee, E147 0x50483671); src/lab/rec.mjs reads the counts from the body's copy (resizerCopy) and
 // gives them with still_programs(). Their go (E146 0x504738f6) tests the job's byte +186 for 1 before +0x0e8 / +0x0f4
 // and returns without either where it is not 1 and +187 is 1 (E146 0x50473b24..0x50473b4d), as the still's go does
-// there (X), so no still go is kept on those bodies: the still program's words stay storage until the encode's.
+// there (X). So their development's go is its write of +0x024, the last (STILL_DEV_SHORT), and S-PIPESTILL keeps it
+// there (4.3.126; until then none was kept on those bodies); +0x0e8 is left to the encode's go (the measuring pass,
+// below). A request without unit 11 has C and +0x03c without its bit 9 on E143 too (0x900, 0x800: a multiple
+// exposure's, X), where +0x0e8 and +0x0f4 = 0 follow: the same go, and the two words are added to it.
 // The second program (X, the request of unit 12, kind 19, in its phase 5: masks A 0x98080, B 0x1190101, C 0x507, the
 // JPEG encode: C bits 1 and 2, the codec's side and stream) writes the pages +0x2000 (A bit 7, the second block at
 // +0x80 and +0x378, the writer 0x504827f1), +0x2a00, +0x3200, +0x3800 (0x50482a82.., 0x50482aef..), +0x9c00 (the
@@ -425,7 +430,7 @@
 // set-up's words are storage, as in still mode, so that the go can be refused with what was asked (development()): what
 // its units compute (I: from Bayer to a luma picture) is not modelled. S-HANDLUMA (docs/hle-gaps/4.3.md 4.3.104): a go that
 // the lab has let through (luma_go, src/lab/take.mjs) and whose words are those of that job (lumaJob()) runs and writes no
-// pixel; the lab answers for the picture's readers (src/lab/hireshand.mjs)
+// pixel here: the lab writes the picture (src/lab/hireshand.mjs lumaOf)
 // The raw programs (the library's request kinds 1, 11 and 2; docs/hle-gaps/4.3.md 4.3.89, 4.3.108) are imgraw.mjs's: a
 // Bayer frame of the image format 1031 brought to a common black and white balance, the sum of two with their gains,
 // and an exposure less its dark frame.
@@ -503,9 +508,10 @@ export const RESIZER_PROGRAM = { 1: 0x30000, 2: 0x40000 };
 // at 0x504819da..e4 before the codec's start)
 // and +0x224 = 1, its go's in place of +0x220 where unit 12 runs first (0x50481b57)
 const STILL_OWN = new Set([0x1a4, 0x224]);
-// S-PIPESTILL: the still's development program's masks (X, E143: every picture mode whose run ends; the third is 0x900
-// where unit 11 has no part in the run, as for a multiple exposure's sum, docs/hle-gaps/4.3.md 4.3.122)
-const STILL_DEV_MASKS = [[0x004, [0x80051]], [0x014, [0x640002]], [0x01c, [0xb00, 0x900]]];
+// S-PIPESTILL: the still's development program's masks (X, E143: every picture mode whose run ends)
+const STILL_DEV_MASKS = [[0x004, 0x80051], [0x014, 0x640002], [0x01c, 0xb00]];
+// a request's without unit 11, which on E146 and E147 ends with +0x024 (above; X): C, and the go's words before it
+const STILL_DEV_SHORT = [...STILL_DEV_MASKS.slice(0, 2), [0x01c, 0x900], [0x034, 0x640002], [0x03c, 0x800], [0x0cc, 0]], STILL_DEV_GO = [0x024, 0x80000];
 // S-STILLMEAS: the still's encode program's masks (X) and its two goes' words: the first pass's, which waits for unit
 // 12, and a repeat's. The enables +0x140 are the encode's own (4 a measure, 8 a stream). The masks A and B: at the still's
 // size, and with the first output smaller than the still, a RAW file's preview (above)
@@ -537,14 +543,14 @@ const J_OFFS = new Set(Object.values(J));
 const ENC_MASKS = [[0x004, 0], [0x014, 0], [0x01c, 0x107]], ENC_GO = [[0x0c8, 2], [0x03c, 0x107], [0x0cc, 5]];
 const J_ENCODE = 0x8008, J_MEASURE = 0x20;
 export const JE = { ack: 0x0000, status: 0x1008, len: 0x1020, len_hi: 0x1024, flag: 0x1014, mcus: 0x1058, mcus_hi: 0x105c, width: 0x1060, height: 0x1064, flag2: 0x1078 };
-const JE_FIXED = [[J.mode2, 0x8200], [0x1068, 2], [0x1070, 0x10], [0x1074, 0], [0x10a0, 0x100], [0x10a4, 1], [0x10b8, 0x1100], [0x10bc, 0x11]];
-const JE_FLAGS = [[0xe0, 4], [0x60, 0]];
+export const JE_FIXED = [[J.mode2, 0x8200], [0x1068, 2], [0x1070, 0x10], [0x1074, 0], [0x10a0, 0x100], [0x10a4, 1], [0x10b8, 0x1100], [0x10bc, 0x11]];
+export const JE_FLAGS = [[0xe0, 4], [0x60, 0]];
 const JE_WORDS = [...JE_FIXED.map(([o]) => o), JE.flag, JE.flag2, J.lim0, J.lim1, JE.mcus, JE.mcus_hi, JE.width, JE.height];
 // the Huffman tables as the driver writes them: [class << 4 | id, the code lengths' place, the values', their number]
-const JE_HUFF = [[0x00, 0x1200, 0x1300, 12], [0x10, 0x1280, 0x1400, 162], [0x01, 0x1240, 0x1340, 12], [0x11, 0x12c0, 0x1800, 162]];
-const JE_QUANT = [0x1c00, 0x1c80];
+export const JE_HUFF = [[0x00, 0x1200, 0x1300, 12], [0x10, 0x1280, 0x1400, 162], [0x01, 0x1240, 0x1340, 12], [0x11, 0x12c0, 0x1800, 162]];
+export const JE_QUANT = [0x1c00, 0x1c80];
 const words = (at, n) => Array.from({ length: n }, (_, i) => at + 4 * i);
-const JE_NEED = [...JE_WORDS, ...JE_QUANT.flatMap((o) => words(o, 32)), ...JE_HUFF.flatMap(([, b, v, n]) => [...words(b, 16), ...words(v, n)])];
+export const JE_NEED = [...JE_WORDS, ...JE_QUANT.flatMap((o) => words(o, 32)), ...JE_HUFF.flatMap(([, b, v, n]) => [...words(b, 16), ...words(v, n)])];
 const JE_OFFS = new Set([...JE_NEED, JE.ack, JE.status]), JE_READS = new Set([J.mode, JE.status, JE.len, JE.len_hi]);
 const ENC_SET = 0x108, ENC_FULL = 0x1a4, ENC_FULL_BIT = 32, ENC_DONE = 1, ENC_MEASURED = 4, ENC_END = 8, ENC_B088 = 3, ENC_LIMIT = 24, ENC_CAP = 8, OVER_SET = 0x44;
 // the scaled encode's go (above): the memory program's with the codec's words
@@ -614,7 +620,7 @@ export const C420 = { side: 0x3a10, rows: 0x3a14 };
 // the image format 3079 (docs/hle-gaps/4.3.md 4.3.42): +0x8b8's low nibble 7 (the set-up's class 3 subtype 7,
 // 0x5047ed32..0x5047ed54), a luma plane of a byte a pixel from +0xb560 << 4 and a chroma plane of half its rows from
 // +0xb574 << 4 at the same pitch, +0x8ac bits 16..3 in units of 128 pixels (0x5047efb4..0x5047eff7); A-IMGPIPE-7
-const FORMAT_3079 = 7, DST2 = 0xb574, PITCH_BYTES = 128;
+const FORMAT_3079 = 7, DST2 = 0xb574, PITCH_BYTES = 128, PLANES_KEPT = 8;
 // the image format 3076 (docs/hle-gaps/4.8.md 4.8.45): the low nibble 1 (class 3 subtype 4, 0x5047ed5a -> 0x5047ee70), the
 // luma plane alone, its pitch unit by the page's subtype word +0x8c0 (0x5047ef6d, the table 0x6065b000), 0 for 128
 const FORMAT_LUMA = 1, LUMA_KIND = 0x8c0;
@@ -772,7 +778,7 @@ export function turn(out, dw, dh, dir) {
 }
 
 // (a half rounds up; the 1e-9 keeps the float arithmetic's last bits from deciding it: the level +5's gain is 1.5)
-const nearest = (v) => clamp8(Math.floor(v + 0.5 + 1e-9));
+export const nearest = (v) => clamp8(Math.floor(v + 0.5 + 1e-9));
 // A-IMGPIPE-19: the matrix m (nine numbers in 1/128, each row adding up to 128) on R, G, B as what it does to the
 // centred Cb and Cr: Y' = Y + yb Cb + yr Cr, Cb' = bb Cb + br Cr, Cr' = rb Cb + rr Cr (full-range BT.601)
 const KR = 0.299, KB = 0.114, KG = 1 - KR - KB;
@@ -787,6 +793,13 @@ export function chromaMatrix(m) {
   return { yb, yr, bb, br, rb, rr };
 }
 
+// the tables a driver wrote into the codec, j its words (A-IMGPIPE-13: an entry of 0 as 1), or the reason they are refused
+export function codecTables(j) {
+  const table = JE_QUANT.map((o) => Array.from({ length: 64 }, (_, k) => (j(o + 4 * (k >> 1)) >>> (k & 1 ? 8 : 0)) & 0xff));
+  const huff = new Map(JE_HUFF.map(([tc, b, v, n]) => [tc, [words(b, 16).map(j), words(v, n).map(j)]]));
+  if (JE_HUFF.some(([tc, , , n]) => huff.get(tc)[0].reduce((a, b) => a + b, 0) !== n)) return 'the codec\'s Huffman tables: their code lengths do not add up to their values';
+  return { table, zero: table.some((q) => q.includes(0)), quant: table.map((q) => q.map((v) => Math.max(v, 1))), huff };
+}
 export class ImgPipe {
   // cfg: the board's imgpipe {base, codec, irq}; bus: the machine's om1.bus (src/dev/bus.mjs)
   constructor(machine, clock, intc, bus, cfg) {
@@ -808,6 +821,7 @@ export class ImgPipe {
     this.copy_runs = 0;                // the memory program's runs without the map (A-IMGPIPE-6)
     this.planar_runs = 0;              // the runs into the image format 3079's two planes (A-IMGPIPE-7)
     this.luma_runs = 0;                // the runs into the image format 3076's one plane (A-IMGPIPE-22)
+    this.pictures_made = new Map();    // the pictures of 3079 its runs left: the luma's address -> {c, pitch} (venc.mjs)
     this.reduced_runs = 0;             // the decodes through the reduction unit (A-IMGPIPE-8)
     this.partial_runs = 0;             // the runs through it whose source is not a whole number of its blocks (A-IMGPIPE-15)
     this.work_runs = 0;                // the view decodes whose picture went to the work buffer too (A-IMGPIPE-14)
@@ -837,6 +851,8 @@ export class ImgPipe {
     this.still = false;                // S-PIPESTILL: the still's program accepted as storage (src/lab/rec.mjs)
     this.still_gos = [];               // its newest goes: {n, t_ns, masks: [A, B, C], starts: {0x024, 0x0e8, 0x0f4}, words}
     this.still_n = 0;
+    this.still_open = true;            // the body's development go does not write +0x0e8: the encode's first does (4.3.92)
+    this.still_short = null;           // the newest of them while it is one kept at +0x024 alone
     this.still_stream = null;          // the lab's stream of the shot, whose length a measure reports (A-STILLMEAS-1; src/lab/rec.mjs)
     this.still_picture = null;         // (w, h) -> that stream's picture reduced to w x h, in 3074's rows (A-STILLENC-1; src/lab/rec.mjs)
     this.develop = null;               // S-IMGDEV (imgdev.mjs): the still's picture computed, in place of the two above (src/lab/rec.mjs)
@@ -1029,16 +1045,21 @@ export class ImgPipe {
       // S-PIPESTILL: the still's go, kept (no run, no end); of the development program alone
       if (this.busy()) return no('a start while a run is in progress');
       const r = (o) => this.r(o);
-      if (!STILL_DEV_MASKS.every(([o, v]) => this.written.has(o) && v.includes(r(o)))) {
+      // (E143's without unit 11: the go kept at its +0x024 goes on to these two words)
+      if (this.still_short && this.written.size === 1 && this.written.has(0x0e8)) {
+        Object.assign(this.still_short.starts, { 0x0e8: r(0x0e8), 0x0f4: value });
+        this.still_open = false; this.still_short = null;
+        this.written.clear(); this.jwritten.clear(); this.started = false;
+        this.regs[off >> 2] = value;
+        return;
+      }
+      if (!STILL_DEV_MASKS.every(([o, v]) => this.written.has(o) && r(o) === v)) {
         const masks = STILL_DEV_MASKS.map(([o], i) => `${'ABC'[i]} ${this.written.has(o) ? hex8(r(o)) : 'not written'}`);
         this.written.clear(); this.jwritten.clear(); this.started = false;
         return no(`a go in still mode with the masks ${masks.join(', ')}: only the still's development program is kept (S-PIPESTILL)`);
       }
-      this.still_n += 1;
-      this.still_gos.push({ n: this.still_n, t_ns: this.clock.t, masks: [r(0x004), r(0x014), r(0x01c)], starts: { 0x024: r(0x024), 0x0e8: r(0x0e8), 0x0f4: value }, words: this.written.size });
-      if (this.still_gos.length > GOS_KEPT) this.still_gos.shift();
-      this.develop?.development(this.regs, this.written);
-      this.written.clear(); this.jwritten.clear(); this.started = false;
+      this.still_open = false;
+      this.stillGo({ 0x024: r(0x024), 0x0e8: r(0x0e8), 0x0f4: value });
       this.regs[off >> 2] = value;
       return;
     }
@@ -1058,7 +1079,16 @@ export class ImgPipe {
     this.written.add(off);
     if (off >= REGS_SIZE) { this.far.set(off, value); return; }
     this.regs[off >> 2] = value;
+    if (this.still && off === STILL_DEV_GO[0] && value === STILL_DEV_GO[1] && STILL_DEV_SHORT.every(([o, v]) => this.written.has(o) && this.r(o) === v)) { this.stillGo({ 0x024: value }); this.still_short = this.still_gos.at(-1); return; }
     if (IRQ_PAIRS.some(([, e]) => e === off) || IRQ2_PAIRS.some(([, e]) => e === off)) this.update();
+  }
+  // S-PIPESTILL: the still's development go, kept with its start words
+  stillGo(starts) {
+    this.still_n += 1; this.still_short = null;
+    this.still_gos.push({ n: this.still_n, t_ns: this.clock.t, masks: [0x004, 0x014, 0x01c].map((o) => this.r(o)), starts, words: this.written.size });
+    if (this.still_gos.length > GOS_KEPT) this.still_gos.shift();
+    this.develop?.development(this.regs, this.written);
+    this.written.clear(); this.jwritten.clear(); this.started = false;
   }
   jread(off, size, dbg) {
     if (size !== 4 || !(off === J.mode || (this.encoding && JE_READS.has(off)))) return this.unknown('read', this.cfg.codec + off, size, 0, dbg);
@@ -1325,9 +1355,10 @@ export class ImgPipe {
     const luma = fmt === FORMAT_LUMA, named = fmt === FORMAT_3074 ? '' : ` in the image format ${luma ? 3076 : 3079}`;
     if (luma && (!this.written.has(LUMA_KIND) || r(LUMA_KIND) !== 0 || !this.written.has(DST2) || r(DST2) !== 0)) return `the luma plane's words +0x8c0 ${hex8(r(LUMA_KIND))}, +0xb574 ${hex8(r(DST2))}: only the image format 3076's 0 and 0 are modelled`;
     // A-IMGPIPE-9: the row starts x pixels on, in the image format 3076 as many bytes (I: Vintage II's texture is put down in
-    // columns of 1536 at x 0, 1536 and on, X, in rows of 5248 bytes, which two bytes a pixel would leave)
-    const x = r(P.dst_x), xb = luma ? x : 2 * x;
-    if (x >>> 16 || (x & 1) || (x && fmt === FORMAT_3079)) return `the destination's x ${hex8(x)}${named}: only an even pixel of the image formats 3074's and 3076's rows is modelled`;
+    // columns of 1536 at x 0, 1536 and on, X, in rows of 5248 bytes, which two bytes a pixel would leave), and in 3079 in
+    // both planes
+    const x = r(P.dst_x), xb = fmt === FORMAT_3074 ? 2 * x : x;
+    if (x >>> 16 || (x & 1)) return `the destination's x ${hex8(x)}${named}: only an even pixel of the row is modelled`;
     const dir = r(TURN.dir), pitch = ((r(P.pitch) >>> 3) & 0x3fff) * PITCH_BYTES, bytes = dw * 2;
     if (dir > HALF || r(TURN.mirror) !== 0 || (dir && fmt !== FORMAT_3074)) return `the output's direction ${hex8(dir)} and mirror ${hex8(r(TURN.mirror))}${named}: only the turns 0 to 3 of the image format 3074 are modelled`;
     if (dir) {
@@ -1347,10 +1378,10 @@ export class ImgPipe {
     if (fmt === FORMAT_3074) return { dw, dh, dst, pitch, bytes, x };
     if (luma) return { dw, dh, dst, pitch, bytes, luma };
     if (!this.written.has(DST2)) return 'the image format 3079\'s chroma plane +0xb574 not written since the last run';
-    const c = { dst: (r(DST2) << 4) >>> 0, rows: (dh + 1) >> 1 };
+    const c = { dst: ((r(DST2) << 4) + xb) >>> 0, rows: (dh + 1) >> 1 };
     if (!fits(c.dst, c.rows)) return `the chroma plane's ${c.rows} rows of ${used} bytes from ${hex8(c.dst)} (pitch ${pitch}) are not on the bus's memory`;
     if (c.dst < dst + dh * pitch && dst < c.dst + c.rows * pitch) return `the chroma plane ${hex8(c.dst)} overlaps the luma plane ${hex8(dst)}`;
-    return { dw, dh, dst, pitch, bytes, c };
+    return { dw, dh, dst, pitch, bytes, c, x };
   }
   // The run's writes for the resampled 3074 rows `out` (bytes a row): as they are for 3074, or turned (the record's
   // dst_width and dst_height are then the picture's as it lies in memory); for 3079 the luma plane
@@ -1878,13 +1909,7 @@ export class ImgPipe {
     return null;
   }
   // the tables the driver wrote into the codec (A-IMGPIPE-13: an entry of 0 as 1), or the reason they are refused
-  codecTables() {
-    const j = (o) => this.jregs[o >> 2];
-    const table = JE_QUANT.map((o) => Array.from({ length: 64 }, (_, k) => (j(o + 4 * (k >> 1)) >>> (k & 1 ? 8 : 0)) & 0xff));
-    const huff = new Map(JE_HUFF.map(([tc, b, v, n]) => [tc, [words(b, 16).map(j), words(v, n).map(j)]]));
-    if (JE_HUFF.some(([tc, , , n]) => huff.get(tc)[0].reduce((a, b) => a + b, 0) !== n)) return 'the codec\'s Huffman tables: their code lengths do not add up to their values';
-    return { table, zero: table.some((q) => q.includes(0)), quant: table.map((q) => q.map((v) => Math.max(v, 1))), huff };
-  }
+  codecTables() { return codecTables((o) => this.jregs[o >> 2]); }
   // S-IMGDEV: the picture this go encodes (imgdev.mjs), coded with the driver's tables at the codec's size: {stream, of: the
   // picture}, or the reason it is refused. Its DCT is kept for the next pass, which has other tables alone
   developStill(first, w, h) {
@@ -1912,7 +1937,7 @@ export class ImgPipe {
     if (this.develop && (r(0x004) !== STILL_ENC_MASKS[0][0] || r(0x014) !== STILL_ENC_MASKS[0][1])) return `the still's encode with the masks ${at(0x004)}, ${at(0x014)}: a first picture smaller than the still, whose reduction S-IMGDEV does not compute`;
     const first = r(0x13c) === STILL_ENC_FIRST[1][1], measure = (j(J.mode) & J_MEASURE) !== 0;
     const go = [...STILL_ENC_GO, ...(first ? STILL_ENC_FIRST : STILL_ENC_AGAIN), [SCALE_ENABLE, measure ? ENC_MEASURED : ENC_END],
-      [0x0e8, first && this.still_n === 0 ? 0x700000 : 0x100000]];
+      [0x0e8, first && this.still_open ? 0x700000 : 0x100000]];
     const bad = go.filter(([o, v]) => !this.written.has(o) || r(o) !== v);
     if (value !== GO.at(-1)[1] || bad.length) return `the still's encode go ${bad.map(([o]) => at(o)).join(', ')} and ${hex8(value)}: only 0x5048198b's go with the codec is modelled`;
     const w = j(JE.width), h = j(JE.height), need = JE_NEED.filter((o) => !this.jwritten.has(o));
@@ -2029,6 +2054,12 @@ export class ImgPipe {
     if (out) for (let y = 0; y < rec.dst_height; y++) this.bus.write(rec.dst + y * rec.pitch, out, y * row, row);
     if (second) for (let y = 0; y < rec.dst_height; y++) this.bus.write(second.dst + y * second.pitch, out, y * row, row);
     if (c) for (let y = 0; y < c.rows; y++) this.bus.write(c.dst + y * rec.pitch, c.out, y * row, row);
+    // (the place without the destination's x: where the whole picture's rows start; the latest PLANES_KEPT of them)
+    if (c) {
+      const x = rec.dst_x ?? 0, y = rec.dst - x >>> 0;
+      this.pictures_made.delete(y); this.pictures_made.set(y, { c: c.dst - x >>> 0, pitch: rec.pitch });
+      if (this.pictures_made.size > PLANES_KEPT) this.pictures_made.delete(this.pictures_made.keys().next().value);
+    }
     this.keep(rec);
     if (rec.direct) this.regs[DIRECT_STATUS >> 2] = (this.regs[DIRECT_STATUS >> 2] | DIRECT_END) >>> 0;
     else {

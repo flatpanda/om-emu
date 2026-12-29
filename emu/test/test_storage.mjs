@@ -139,7 +139,7 @@ const EXIF_BODY = { E143: { model: 'OM-1', version: '0231', ...OM }, E146: { mod
   E145: { model: 'TG-7', version: '0231', ...OM }, E132: { model: 'TG-5K', version: '0231', ...OLY },
   E122: { model: 'PEN-F', version: '0230', ...OLY }, E118: { model: 'E-M5MarkII', version: '0230', ...OLY, make: 'OLYMPUS IMAGING CORP.' },
   E120: { model: 'E-M10MarkII', version: '0230', ...OLY } };
-// The still path below S2 where REC_IMAGE runs natively (docs/hle-gaps/4.3.md 4.3.12): what of it runs in one shot, per
+// The still path below S2 where REC_IMAGE runs natively (hle-gaps/4.3a.md 4.3.12): what of it runs in one shot, per
 // body, [what, address, runs]; each address's first instructions read on its body (D; E146's and E147's placed by the
 // cross-build map). rec_ImgPro_CreateParam and its four calls, which fill the request's format word (+8), flags (+12)
 // and kind byte and apply the request's extensions; the extensions' test, from CreateParam and from the release; the
@@ -153,7 +153,7 @@ const EXIF_BODY = { E143: { model: 'OM-1', version: '0231', ...OM }, E146: { mod
 // constructors, the second step's call for the kind byte, the library's run and its generic kind handler (S-JPEGENC),
 // TAKE's exposure-record fill (StlRdy1's), its shot-record fill (StlRdy2's), takepic (its AF maker-note fill stood in
 // by S-AFMKNT), the lens fill and the third fill run once each, in H-TAKEFILLS (src/fw/facts.mjs takeExposure and
-// takeFills, docs/hle-gaps/4.3.md 4.3.13; takepic since 2026-11-17, before it never). TAKE's shot allocation and its free run once each,
+// takeFills, docs/hle-gaps/4.3a.md 4.3.13; takepic since 2026-11-17, before it never). TAKE's shot allocation and its free run once each,
 // under api_rec's calls that H-SHOTALLOC makes as the application's CapBuf_TakeBuff does (src/fw/facts.mjs takeShot;
 // each body's pair read on its body, D). The per-shot EXIF fill inside the EXIF set is the
 // observers' control: it runs once. select: the stage-table fill, whose a0 is the create's handle with the request's
@@ -853,7 +853,7 @@ export async function storageSession() {
         ok(version === body?.version && x.makernote?.header === body.notes && x.ifd1?.has(0x201) && thumbLen > 0 && x.ifd1.get(0x202) === thumbLen,
           `ExifVersion ${version} (${MODEL}'s ${body?.version}), the maker notes '${x?.makernote?.header}' (${MODEL}'s '${body?.notes}', ${x?.makernote?.length} bytes), IFD1's thumbnail slot of length ${thumbLen} (S-JPEGENC's thumbnail): ${x?.ifd1?.get(0x202)}`);
         // REC_IMAGE's own task made the picture where REC is recFile's version, E143, E146 and E147 (src/lab/rec.mjs
-        // H-RECIMAGE, S-RECREQ; docs/hle-gaps/4.3.md 4.3.3, 4.3.5), and on the 16 bodies before them
+        // H-RECIMAGE, S-RECREQ; docs/hle-gaps/4.3a.md 4.3.3, 4.3.5), and on the 16 bodies before them
         // (test_recimage_old.mjs has their brackets)
         if (whole) {
           const used = pl.stand_ins_in_use(), run = rec.images[0], y = run?.reply;
@@ -869,7 +869,7 @@ export async function storageSession() {
           ok(rec.images.length === 1 && run.task === rec.image.task.id && run.encoded === 1 && rec.waiting(rec.image.task.id), `the encode ran once in REC_IMAGE's task (${rec.image.task.id}), which waits on its queue again: ${JSON.stringify(run && { task: run.task, encoded: run.encoded })}`);
           // S-JPEGENC from ImageParam's parameter set on, at the points the rule reads (fact rec_image encode; E146
           // and E147 since 2026-11-11): CreateParam, the create (its handle in the packet, on E146 and E147 in the
-          // image record), ImageParam's body and the release natively (docs/hle-gaps/4.3.md 4.3.4, 4.3.9); the handle read
+          // image record), ImageParam's body and the release natively (docs/hle-gaps/4.3a.md 4.3.4, 4.3.9); the handle read
           // at the rule's id the one ImageParam hands the set
           const steps = run?.steps;
           ok(steps && steps.set === 1 && steps.run === 1 && steps.result === 1 && steps.id !== 0 && steps.id === steps.handle && steps.released === 1, `S-JPEGENC's steps: the parameter set skipped once, the run and Jpeg_Result stood in once, the create's id (the set's handle) and the release native: ${JSON.stringify(steps)}`);
@@ -878,7 +878,7 @@ export async function storageSession() {
           // logged TAKE's 0x25000402 and MM's handle-to-address 0x08010004 for handle 0: four pairs a shot, on E146
           // and E147 the first lookup's log twice; that is what this check gives with H-SHOTALLOC taken out, X)
           ok(JSON.stringify(run?.errlog) === '[]', `no error log up to the parameter set's call (ImageParam's sources find the shot's buffers): ${JSON.stringify(run?.errlog)}`);
-          // H-SHOTALLOC (src/fw/facts.mjs takeShot; docs/hle-gaps/4.3.md 4.3.13): the shot api_rec's allocation gave, its
+          // H-SHOTALLOC (src/fw/facts.mjs takeShot; docs/hle-gaps/4.3a.md 4.3.13): the shot api_rec's allocation gave, its
           // entry as TAKE's allocation left it (the flags of the Bayer and thumbnail handles 1, the record 4, and the
           // buffers 0x10 and 0x40, which ImageParam's sources look up; each handle not 0), its record the block the
           // EXIF set ran on (the packet's pExifParam) and the one TAKE's own lookup gives while it is allocated;
@@ -888,7 +888,7 @@ export async function storageSession() {
           ok(T && sh && used.includes('H-SHOTALLOC') === !pl.session.camapp?.takepic_replies && sh.id >= 1 && sh.id < T.record.ids && (sh.flags & 0x55) === 0x55 && [2, 10, 12, 16, 24].every((o) => h16(o) !== 0)
             && sh.record === setRuns[0] && sh.record === ((eb[T.record.at] | eb[T.record.at + 1] << 8 | eb[T.record.at + 2] << 16 | eb[T.record.at + 3] << 24) >>> 0) && flagsNow === 0,
             `H-SHOTALLOC: the shot ${sh?.id} of TAKE's table (ids below ${T?.record.ids}), its flags 0x${sh?.flags?.toString(16)} (want the bits 0x55), its handles ${[2, 10, 12, 16, 24].map((o) => `+${o} 0x${h16(o).toString(16)}`).join(' ')} (each not 0), its record ${hx8(sh?.record)} the EXIF set's block ${hx8(setRuns[0])}; the entry's flags after the shot ${flagsNow} (want 0: freed)`);
-          // the still path's coverage (STILL_PATH; docs/hle-gaps/4.3.md 4.3.12): each landmark's runs in the shot, the
+          // the still path's coverage (STILL_PATH; docs/hle-gaps/4.3a.md 4.3.12): each landmark's runs in the shot, the
           // control (the per-shot EXIF fill) once, so an observer that never fires cannot pass
           const runs = still ? still.at.map(([what, , n]) => [what, n, still.runs.get(what)]) : [];
           const off = runs.filter(([, n, got]) => got !== n).map(([what, n, got]) => `${what} ${got} (want ${n})`);
@@ -915,13 +915,13 @@ export async function storageSession() {
         }
         // the EXIF set natively where the rule reads it (E143, E146, E147; src/lab/rec.mjs S-EXIFPRM after IMG_PRECON's
         // init, H-RECPRECON's or on TAKE's native route H-EXPINIT's,
-        // docs/hle-gaps/4.3.md 4.3.11): run once for the shot, on the packet's block, seen at its entry; in the file
+        // docs/hle-gaps/4.3a.md 4.3.11): run once for the shot, on the packet's block, seen at its entry; in the file
         // (refs/exif.mjs) what it writes over the template's: X and Y resolution 350/1 (the template's 0/0), the
         // digital zoom ratio from the record's +38028 (100/100 since 2026-11-16: the shot-record fill's 100 where
         // setting 33729 is not 1, 0x503bbca3, H-TAKEFILLS; 0/100 on S-EXIFPRM's copies before), the time offsets; and its conversions of takepic's
         // shooting values. Tv and Av come from TAKE's exposure record, which S-EXIFPRM fills with TAKE's own fill from
         // the settings store and copies as takepic does, with TAKE_EXPOSE's shutter range (src/fw/facts.mjs
-        // takeExposure, docs/hle-gaps/4.3.md 4.3.13): on E143 S-EXPOSE's plan published them, Tv 2052 for the default
+        // takeExposure, docs/hle-gaps/4.3a.md 4.3.13): on E143 S-EXPOSE's plan published them, Tv 2052 for the default
         // scene, which the set gives as 1/250 s (X); E146's and E147's own plan has Tv 1924, which their set gives as
         // 1/200 s (X). Until 2026-11-14 their start ended at a GUI state where S-EXPOSE does not plan, and this shot
         // (S1 and S2 from the start) found Tv 0, the set's 1 s; since then it ends on the shooting screen
@@ -1668,12 +1668,11 @@ export async function storageSlots() {
     const f1 = has(cardA, 1);
     ok(s.storage.files.length === 1 && s.storage.files[0].path.startsWith(`${names.drive}:`) && f1 && f1.size === s.storage.files[0].size && s.camapp.card_images(0) === 1,
       `one card, the save slot back at slot 1: S2's file ${s.storage.files[0]?.path} on the card (${f1?.size} bytes, read independently), the firmware's image count ${s.camapp.card_images(0)}`);
-    // Dual Independent with one card is refused (the application's card check refuses it, and what the release then
-    // does is not read: src/lab/camapp.mjs record_cards); with two each gets its JPEG (docs/hle-gaps/4.8.md 4.8.24)
+    // Dual Independent with the arrow down and one card is a release without a card: no file (src/lab/camapp.mjs
+    // media_counted, docs/hle-gaps/4.3.md 4.3.124); with two each gets its JPEG (docs/hle-gaps/4.8.md 4.8.24)
     s.set(MODE, 2); idle(s, 300);
-    let stop = null;
-    try { shoot(s); } catch (e) { stop = e.message; }
-    ok(/Dual Independent/.test(stop ?? ''), `the save mode (setting ${MODE}) 2: S2 stops the session, Dual Independent not made: ${(stop ?? 'no stop').slice(0, 160)}`);
+    shoot(s);
+    ok(s.storage.files.length === 1 && s.camapp.images.length === 1 && s.camapp.card_images(0) === 1, `the save mode (setting ${MODE}) 2, one card: S2 makes no file: ${J(s.storage.files.map((f) => f.path))}`);
   } catch (e) { bad.push(`one card: ${e.message.slice(0, 500)}`); }
   try { pl?.close_session(); } catch { /* closed */ }
   for (const c of [cardA]) { c.state = 'idle'; c.selected = false; c.bus4 = false; }
@@ -1738,7 +1737,7 @@ export async function storageSlots() {
   // names as the panel titles them, each position the setting's value; Dual Same (the arrow down, then up) records S2's
   // picture on both cards through REC_FILE's double-slot record, the same bytes under each card's own next DCF
   // number; with the arrow up and the second card out, on the first card alone; with the arrow down (set through the
-  // store's setter) and one card, a stop (the second card is put back in its slot for the sessions after)
+  // store's setter) and one card, no file (the second card is put back in its slot for the sessions after)
   try {
     for (const c of [cardA, cardB]) { c.state = 'idle'; c.selected = false; c.bus4 = false; }
     pl = player(cardB, cardA);
@@ -1813,9 +1812,8 @@ export async function storageSlots() {
     ok(st.files.length === nf && f.path.startsWith(`${names0.drive}:`) && e?.size === f.size && s.camapp.card_images(0) === k1 + 1 && cardA.writes === wA && vol(cardA) && !has(cardA, f.number),
       `Dual Same with the arrow up, the second card out: S2's picture ${f?.path} on the first card alone (${e?.size} bytes; ${cardA.writes - wA} sectors written on the second), its count ${s.camapp.card_images(0)}`);
     s.set(MODE, 4); idle(s, 300);
-    let stop = null;
-    try { shoot(s); } catch (x) { stop = x.message; }
-    ok(s.lab.get(MODE) === 4 && /Dual Same with the arrow down/.test(stop ?? ''), `Dual Same with the arrow down and one card: S2 stops the session: ${(stop ?? 'no stop').slice(0, 160)}`);
+    shoot(s); shoot(s);
+    ok(s.lab.get(MODE) === 4 && st.files.length === nf && s.camapp.card_images(0) === k1 + 1, `Dual Same with the arrow down and one card: two S2, no file (docs/hle-gaps/4.3.md 4.3.124): ${J(st.files.slice(nf).map((f) => f.path))}`);
   } catch (e) { bad.push(`the save settings: ${e.message.slice(0, 500)}`); }
   try { pl?.close_session(); } catch { /* closed */ }
   cardA.insert();
@@ -1931,7 +1929,7 @@ export async function storageSlots() {
           `camapp 3, two cards: the media manager mounts the second card itself (${x.ports[1]} commands on its port), both flags 1; its menu is camapp 1's with two cards (${same.pixels} pixels differ): ${show(x)}`);
         // the second card out and in: the manager's own unmount and mount, with the sequence in its standby (101) and
         // the save slot at slot 1. (The removal of the card the save slot names stopped under camapp 3 until the sequence
-        // parts' read of module 9's state, 0x50c8a335, joined CMP_MODULE9_READERS, docs/hle-gaps/4.3.md 4.3.10; the
+        // parts' read of module 9's state, 0x50c8a335, joined CMP_MODULE9_READERS, docs/hle-gaps/4.3a.md 4.3.10; the
         // first slot's is test_nocard.mjs's.) Before S2, not after it: the sequence parts hand a card switch's change on
         // to the manager only in the phases 101, 102 and 103 (0x50c93ac7's test at 0x50c93b82..0x50c93ba7, D); in
         // 106, where S-TAKERDY's unanswered take-picture request leaves the sequence after S2, the phase's own case

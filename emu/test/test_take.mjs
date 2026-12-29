@@ -40,7 +40,7 @@ export const START = [...CP0, 'TAKE_FUNC <= 13', 'TAKE_FUNC -> TAKE_EXPOSE 0 syn
   'TAKE_FUNC <= 18', 'TAKE_FUNC -> TAKE_FOCUS 0 sync (native)', 'TAKE_FOCUS <= 0', 'TAKE_FOCUS -> reply', 'TAKE_FUNC -> reply'];
 const C22 = ['TAKE_FUNC <= 22', 'TAKE_FUNC -> TAKE_FOCUS 2 sync (native)', 'TAKE_FOCUS <= 2', 'TAKE_FOCUS -> reply', 'TAKE_FUNC -> reply'];
 export const START_COMPONENTS = [...START, 'TAKE_FUNC <= 29', 'TAKE_FUNC -> reply', ...C22];
-// camapp 1 since 2026-11-11 (docs/hle-gaps/4.3.md 4.3.8): the probe starts with the Fn lever at API_LEVER_SW_2
+// camapp 1 since 2026-11-11 (docs/hle-gaps/4.3a.md 4.3.8): the probe starts with the Fn lever at API_LEVER_SW_2
 // (play.mjs LEVER_PROBE_STATE) and S-SEQSTANDBY takes the start's setFocusModeChange(1), so the application asks
 // TAKE for the focus mode's change (command 22) as camapp 2's start does
 export const START_LAB = [...START, ...C22];

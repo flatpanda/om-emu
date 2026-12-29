@@ -85,7 +85,8 @@ export const CPU2_STAND_INS = ['H-CPU2RELEASE', 'H-CPU2CACHE', 'A-UARTFREE', 'K-
   'A-CPU2RESET', 'A-COREPAGE', 'A-COREID', 'A-INTERLEAVE', 'A-KICK', 'H-CPU2GATE', 'H-CPUCONN0', 'H-CPU2LOADER', 'H-CPU2TASKS',
   'K-CFLUSH2'];
 const K_CFLUSH = A(0x5004E68A), XCPU_CFLUSH_RETURN = A(0x500486D9);   // K-CFLUSH2
-const BOOT_TURNS = 200, IDLE_TURNS = 500, DEVICE_LOG = 64, TASK_DEVICES = 8;
+// (IDLE_TURNS: a white balance's evaluation of a frame by WB_MOV runs more than a million instructions, X; livewb.mjs)
+const BOOT_TURNS = 200, IDLE_TURNS = 20000, DEVICE_LOG = 64, TASK_DEVICES = 8;
 // H-CPU0SERVE: the kernel's cross-CPU wait 0x50017bdd (0x50017c26 -> 0x50010c71) goes on only when no other CPU's
 // pending-wake list holds a TCB (the list the word +332 of the per-CPU block points to, its first word -1 when empty,
 // 0x50010ca9..0x50010cb0, D). CPU 0 empties its own (0x50010be8) once it runs: at its idle point it takes the kick the

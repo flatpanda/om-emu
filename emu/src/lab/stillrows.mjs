@@ -3,15 +3,14 @@
 // so that a 5184 x 3888 picture is never held whole. The lab's own arithmetic, no firmware evidence. Each gives
 // next(y, cb, cr) of jpeg.mjs jpegOfRows: the next row's samples, Cb and Cr one for two pixels.
 import { sensorBands } from './hiresscene.mjs';
-import { mergeFrame, stackFrame } from './scene.mjs';
-import { stackWindow, BLOCK } from './focusstack.mjs';
+import { mergeFrame } from './scene.mjs';
 
-const TILE = 1024, STACK_WIDE = 800;             // (S-FOCUSMERGE's blocks are 8 pixels of a drawing this wide)
+const TILE = 1024;
 
 // H-JPEGHALF: how many of the file's pixels a side a drawn one takes. 1, which takes seconds a capture; 2 for an HDR merge,
 // a focus stack and a picture of a series, one with another capture less than SERIES_S from it; 4 from the series'
 // fourth on. A merge's and a stack's own captures, near each other, make no series of it. A picture made of Bayer frames
-// (view.picture) is not drawn here. times: the lab times of the captures kept, s. from: the time of the series' first,
+// (view.picture) is not drawn here, nor is a stack's (focusrun.mjs). times: the lab times of the captures kept, s. from: the time of the series' first,
 // which tells one series from another; null outside one
 export const SERIES_S = 1;
 export function drawnScale(view, times) {
@@ -27,18 +26,13 @@ export function drawnScale(view, times) {
 // the size a picture of [w, h] is drawn at for the display: with --jpeg full, whose files are larger than any, 1600 wide
 export const drawnSize = (size, full) => (full && size?.[0] > 1600 ? [1600, Math.round(1600 * size[1] / size[0])] : size);
 
-// view: the capture's (play.mjs scene_capture), one scene, an HDR merge's captures or a focus stack's; [w, h] the file's
+// view: the capture's (play.mjs scene_capture), one scene or an HDR merge's captures; [w, h] the file's
 // size, `full` the width of the live view's frame at its height, whose middle the picture keeps (play.mjs picture_frame).
-// scale: drawnScale's; tile: a tile's side in drawn pixels (the test's); one: a stack's first capture alone (the mutant stack-one)
-export function sceneRows(view, [w, h], full, { scale = 1, one = false, tile = TILE } = {}) {
+// scale: drawnScale's; tile: a tile's side in drawn pixels (the test's)
+export function sceneRows(view, [w, h], full, { scale = 1, tile = TILE } = {}) {
   const size = { full, high: h, w, h }, how = { scale, tile: tile * scale };
-  let of = view;
-  if (view.stack) {
-    const block = BLOCK * Math.max(1, Math.round(full / scale / STACK_WIDE));       // (pixels of the drawing)
-    of = { ...view, window: stackWindow(view.window) };
-    Object.assign(how, { scenes: view.stack.map((v) => v.scene), grid: 2 * scale * block, draw: (W, H, frame, k, window, into) => stackFrame(view.stack, W, H, frame, k, one, { window, into, block })[2] });
-  } else if (view.merge) Object.assign(how, { scenes: view.merge.map((v) => v.scene), draw: (W, H, frame, k, window, into) => mergeFrame(view.merge, W, H, frame, k, window, into)[2] });
-  const bands = sensorBands(of, size, [0, 0], how);
+  if (view.merge) Object.assign(how, { scenes: view.merge.map((v) => v.scene), draw: (W, H, frame, k, window, into) => mergeFrame(view.merge, W, H, frame, k, window, into)[2] });
+  const bands = sensorBands(view, size, [0, 0], how);
   let rows = [], at = 0;
   return (Y, Cb, Cr) => {
     if (at === rows.length) { rows = bands.next().value; at = 0; }

@@ -74,3 +74,30 @@ export function stillRate(img) {
   if (check === undefined || !places(img.subarray(check, check + 0x20), CHECK_07).length) throw new Error(`${rule}: the function at ${D(p)} calls no check with 0.7 of the limit`);
   return { at: 0x50000000 + p, check: 0x50000000 + check, in: -limit - 4, limit: -4, scale: field(RATE_AT.scale), bounds: RATE_AT.bounds.map(field), powers: RATE_AT.powers.map(field) };
 }
+
+// The levels a still's development takes from the shot's record on the bodies before the OM-1 (src/lab/rec.mjs
+// encode_old; docs/model-survey.md finding 224): the image library's parameter set describes the source frame with the
+// four black levels, `movhu (BLACK + 2 k,aN),d0`, k 0..3 (E144 0x503febde, 28612), and with the full level, the
+// record's 12 bits times 4: `movhu (CLIP,aN),d0; mov (n,sp),a0; asl2 d0; movhu d0,(274,a0)` (E144 0x503fed16, 6708; an
+// instruction of its own between them on some, the description 4 bytes further on the older of them). The four gains, R,
+// Gr, Gb and B with 128 for 1.0, lie 94 bytes before the blacks on each body: the set adds that offset to the record too,
+// `add GAINS,aN` (E144 0x503f92d0, 28518). D; X on E144, E139 and E130: the values reach the block's levels words
+// (+0x574..+0x588). Returns {black, clip, gains}; {skip: why} where the image has none (E143, E146, E147: another
+// description) or where the places do not agree
+const LEVEL_AT = [274, 278], LEVEL_GAINS = 94, LEVEL_BACK = 0x240;
+export function stillLevels(img) {
+  const u16 = (p) => img[p] | img[p + 1] << 8, load = (p) => img[p] === 0xfa && (img[p + 1] & 0xfc) === 0x60, found = new Map();
+  for (let p = img.indexOf(0x54); p >= 0; p = img.indexOf(0x54, p + 1)) {
+    if (img[p + 1] !== 0xfa || img[p + 2] !== 0x70 || !LEVEL_AT.includes(u16(p + 3))) continue;
+    const at = [1, 2, 3].map((n) => p - n - 4).find(load);
+    if (at === undefined) continue;
+    const reads = [];
+    for (let q = at - LEVEL_BACK; q < at; q++) if (load(q)) reads.push(u16(q + 2));
+    const black = reads.find((v, i) => [1, 2, 3].every((k) => reads[i + k] === v + 2 * k));
+    if (black !== undefined) found.set(`${u16(at + 2)} ${black}`, { black, clip: u16(at + 2), gains: black - LEVEL_GAINS });
+  }
+  if (found.size !== 1) return { skip: `${found.size} descriptions of a still's source frame, want one` };
+  const [F] = found.values(), adds = (p) => img[p] === 0xfa && (img[p + 1] & 0xfc) === 0xd0 && u16(p + 2) === F.gains;
+  for (let p = img.indexOf(0xfa); p >= 0; p = img.indexOf(0xfa, p + 1)) if (adds(p)) return F;
+  return { skip: `no add of the gains' place ${F.gains} to a record` };
+}

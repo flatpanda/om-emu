@@ -7,7 +7,7 @@ import { FirmwareError } from './hle.mjs';
 import { ruleOf } from '../fw/rules.mjs';
 import { FLASH_VIEW } from '../fw/facts-const.mjs';
 import { focusSeries } from '../fw/facts-focus.mjs';
-import { FOCUS_SERIES } from './take.mjs';
+import { FOCUS_SERIES, closeFocusBlock } from './take.mjs';
 
 const BUDGET = 2000000;
 
@@ -17,6 +17,7 @@ export class FocusSeries {
     if (!f || !s.lens) throw new FirmwareError(`S-RELSEQ: Focus BKT ${f ? 'with S-LENS, which has no focus group (OM_EMU_LENS=native has, on a body with a native lens),' : 'without the AF library\'s plan of the series'} is not modelled`);
     this.s = s;
     this.f = f;
+    closeFocusBlock(s);
     this.block = new Uint8Array(FOCUS_SERIES.block);                               // kind 0, no completion
     this.block.set([av & 0xFF, av >> 8 & 0xFF], FOCUS_SERIES.av_at);
     this.last = false;

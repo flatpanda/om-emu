@@ -23,6 +23,33 @@
 //       64 bits: the one kind whose longer form is read
 // Any other kind is refused.
 
+// Where the kind 21 handler 0x5046dfaa lays the buffers between the units in the request's work memory
+// (docs/hle-gaps/4.3.md 4.3.126; D 0x5046e01a..0x5046e2e4 on E143, the addresses the units get X there and on E146 and
+// E147). source: the request's picture {pitch in pixels, width, height}, a mosaic of the format 1031; u11: its +2157
+// (2: the unit's first pass ran as a kind 18), u12: its +2158; plane: whether the caller has its own place for the 3076
+// picture. Offsets from the memory's start, null for what the form has not:
+//   planes, mosaic  unit 11's own planes and its output (behind them 1024 rows of it with unit 12, else all)
+//   whole           unit 12's output, of the whole height: what a repeat of the request reads
+//   ring, side      the development's picture (3333) and its 3076 plane, unit 12's sources; work: unit 12's own planes
+const upTo = (v, n) => Math.ceil(v / n) * n;
+export function chainMemory({ pitch, width: w, height: h }, { u11, u12, plane = false }) {
+  const at = { planes: null, mosaic: null, whole: null, ring: null, side: null, work: null }, a = upTo(w, 64), half = w >>> 1;
+  const rows = Math.min(h, u11 ? (u12 ? 1024 : 8192) : plane ? 4096 : 2048);
+  let next = 0;
+  if (u11) {
+    at.planes = 2 * a * h;                                                            // (behind room for the first pass's output, whatever u11)
+    at.mosaic = at.planes + 2 * a * h + upTo(half, 64) * h + 2 * ((half + 77) & -64) * ((h >>> 1) + 14);
+    next = at.mosaic + Math.floor(pitch / 80) * 128 * rows;                              // (80 pixels in 128 bytes, 0x50479691)
+  }
+  if (u12) {
+    at.whole = next;
+    at.ring = at.whole + 4 * pitch * h;
+    at.side = plane ? null : at.ring + 4 * pitch * rows;
+    at.work = at.ring + 4 * pitch * rows + (plane ? 0 : upTo(w, 128) * rows);
+  }
+  return { ...at, rows };
+}
+
 // a source record, 64 bytes: +0 address, +8 image format, +10 pitch in pixels, +12 / +14 size, +16 / +18 the part used,
 // +20 / +22 where that part starts, +24 / +26 its centre (0x5046e36e..0x5046e3be, 0x504a85f1..0x504a8650)
 export const SOURCE_BYTES = 64;

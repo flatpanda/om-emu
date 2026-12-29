@@ -12,10 +12,12 @@
 //           start is kept as that run's (images, the debug API's dml op and the tests read it), the output area is
 //           zeroed and the run completes after RUN_NS of lab time: bit 14 of +0x004 is set and IRQ dml.irq raised,
 //           high while the bit is set (A-DML-1)
-//   +0x1118 the output area's address >> 4, +0x111c the records per class: the run writes CLASSES classes of that many
-//           16-byte records from the address on (I: MDET reads 9 classes, its count of them is 9 for every kind, and
-//           a record of score 0 is an empty slot), zeroed at the start; then the records the lab's source gives for
-//           the run, if one is set: each {cls, score, h, w, cy, cx} as the u16 words +0 score (13 bits), +2 h, +4 w,
+//   +0x1100 the network's classes, +0x1118 the output area's address >> 4, +0x111c the records per class: the run writes
+//           that many classes (20 at every kind, X) of that many 16-byte records from the address on (I, strong: the
+//           next owner's pool starts 0x2800 bytes on, E143 0xb64f8480 by 0x50871ef8, D; docs/hle-gaps/4.6.md 4.6.42),
+//           zeroed at the start. MDET reads the first CLASSES of them (dml_start sets 9 at every kind, 0x5080cb89, D);
+//           a record of score 0 is an empty slot. Then the records the lab's source gives for the run, if one is set
+//           (it is asked with the run's registers, reg(offset)): each {cls, score, h, w, cy, cx} as the u16 words +0 score (13 bits), +2 h, +4 w,
 //           +6 cy, +8 cx (10 bits each), +10..+15 zero, packed from slot 0 of its class (spec 5.2: MDET reads the
 //           first *count* entries of a class); a record that does not fit is the lab's error
 //   +0x1400..+0x142c the power words: 1 to +0x1408 / +0x1418 / +0x140c / +0x141c with 7 to +0x1420 / +0x1424 at the
@@ -33,7 +35,7 @@ import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';
 import { hex8 } from '../util/hex.mjs';
 
 const DML_SIZE = 0x2000;
-export const CTRL = 0x000, STATUS = 0x004, START = 0x010, OUT_ADDR = 0x1118, OUT_COUNT = 0x111c;
+export const CTRL = 0x000, STATUS = 0x004, START = 0x010, OUT_CLASSES = 0x1100, OUT_ADDR = 0x1118, OUT_COUNT = 0x111c;
 export const S_DONE = 0x4000, CLASSES = 9, RECORD = 16;
 const POWER_UP = new Set([0x1408, 0x1418, 0x140c, 0x141c]), POWER_DOWN = new Set([0x1400, 0x1410, 0x1404, 0x1414]);
 // A-DML-1: a run takes 10 ms of lab time (I: the engine's time per frame is not known; MDET waits for the interrupt
@@ -55,7 +57,7 @@ export class Dml {
     this.runs = 0;                     // starts so far
     // the newest runs: {n, t_ns, regs: [[offset, value]...], out: [address, bytes], records (how many written)}
     this.images = [];
-    this.source = null;                // the lab's records for a run: () => [{cls, score, h, w, cy, cx}], or null
+    this.source = null;                // the lab's records for a run: (reg) => [{cls, score, h, w, cy, cx}], or null
     this.dropped = 0;                  // images dropped from the front of images
     addRegion({ base: cfg.base, size: DML_SIZE, kind: K_MMIO, name: 'om1.dml',
       dev: { read: (a, w, dbg) => this.read(a - cfg.base, w, dbg), write: (a, v, w, dbg) => this.write(a - cfg.base, v, w, dbg) } });
@@ -91,9 +93,11 @@ export class Dml {
   }
   // A start: the image written since the last one kept, the output area zeroed, the completion due after RUN_NS
   start(off, size, value) {
-    const out = (this.regs[OUT_ADDR >> 2] << 4) >>> 0, count = this.regs[OUT_COUNT >> 2], bytes = CLASSES * count * RECORD;
+    const out = (this.regs[OUT_ADDR >> 2] << 4) >>> 0, count = this.regs[OUT_COUNT >> 2];
+    const classes = this.regs[OUT_CLASSES >> 2], bytes = classes * count * RECORD;
+    if (classes < CLASSES) return this.unknown('write', off, size, value, false, `${classes} classes: MDET reads ${CLASSES}`);
     if (!count || !this.bus.span(out, bytes)) return this.unknown('write', off, size, value, false, `the output area ${hex8(out)}, ${count} records per class, is not in the DRAM`);
-    const area = new Uint8Array(bytes), records = this.source ? this.source() : [];
+    const area = new Uint8Array(bytes), records = this.source ? this.source((o) => this.regs[o >> 2]) : [];
     const dv = new DataView(area.buffer), used = new Array(CLASSES).fill(0);
     for (const r of records) {
       const fits = Number.isInteger(r.cls) && r.cls >= 0 && r.cls < CLASSES && used[r.cls] < count &&

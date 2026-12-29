@@ -46,7 +46,7 @@ const thrown = (f) => { try { f(); return null; } catch (e) { return e.message; 
 export async function sessionlogUnits() {
   const t = tester(), { ok } = t;
   const F = await import('../src/lab/sessionfile.mjs');
-  const { Player, replayC3dRefusal, replayDspRefusal, replayLvFramesRefusal } = await import('../src/lab/player.mjs');
+  const { Player, replayC3dRefusal, replayDspRefusal, replayDmlRefusal, replayLvFramesRefusal } = await import('../src/lab/player.mjs');
   const { PlayApi } = await import('../src/lab/playapi.mjs');
   const { MODEL, MODEL_INFO, LENS_DEFAULT } = await import('../src/fw/model.mjs');
   const { MODELS } = await import('../src/fw/models.mjs');
@@ -148,6 +148,8 @@ export async function sessionlogUnits() {
   ok(bdoc.battery === '5:2' && B.session_doc().battery === '5:2' && cmd[cmd.indexOf('--battery') + 1] === '5:2' && parsePlayArgs(cmd.slice(cmd.indexOf('--model') + 2)).battery === '5:2' && !('battery' in player().session_doc()) && !/battery/.test(ask(player()).log.replay), `the battery's option is in the document and its command: ${bdoc.replay}`);
   ok(/ran with --battery "?5:2"?: refused with none \(give --battery "?5:2"?\)/.test(whyB(bdoc, null) ?? '') && /refused with --battery 60 /.test(whyB(bdoc, '60') ?? '') && whyB(bdoc, '5:2') === null && /names no --battery: refused with --battery 60 \(leave it out; .*add "battery": "60"/.test(whyB(JSON.parse(saved()), '60') ?? '') && whyB({}, null) === null && whyB(bdoc, null, 'd/s.jsonl') === null,
     `another battery is refused by name: ${whyB(bdoc, null)}; ${whyB({}, '60')}`);
+  const factor = (nvram) => F.sessionFile({ ...base(), ...(nvram ? { nvram } : {}) }, END).replay, kept = { start: null, sessions: [] };
+  ok(/^(OM_EMU_LENS=\S+ )?OM_EMU_START_FACTOR=1 node /.test(factor({ ...kept, start_factor: '1' })) && !/START_FACTOR/.test(factor(kept) + factor(null)), `a start factor is in the command that plays it back: ${factor({ ...kept, start_factor: '1' })}`);
   const old = { args: { usb: 'cable' }, stand_ins: ['H-PWRCHECK'], inputs: [] };
   ok(/a --battery that the file does not name/.test(whyB(old, null) ?? '') && whyB(old, '60') === null && whyB({ ...old, args: { usb: 'charger' } }, null) === null && whyB({ ...old, args: { usb: 'charger' }, battery: '60' }, '60') === null, `a document from before the field: ${whyB(old, null)}`);
   ok(thrown(() => player({ replay: file }, { readReplay: () => J({ ...bdoc, inputs: [] }) }).run()) === whyB(bdoc, null), 'the Player refuses it before a session starts');
@@ -169,6 +171,10 @@ export async function sessionlogUnits() {
   const taken = (args, ...given) => { const a = parsePlayArgs(['--replay', file, ...given]), why = takeReplayJpeg(a, J({ args, inputs: [] })); return [a.jpeg, why === null]; };
   ok(J([taken({}), taken({ jpeg: 'full' }), taken({}, '--jpeg', 'full'), taken({ jpeg: 'full' }, '--jpeg', 'blocks'), taken({}, '--jpeg', 'blocks')]) === J([['blocks', true], ['full', true], ['full', false], ['blocks', false], ['blocks', true]]),
     `--replay without --jpeg, and with one the log agrees with or not: ${J([taken({}), taken({ jpeg: 'full' }), taken({}, '--jpeg', 'full'), taken({ jpeg: 'full' }, '--jpeg', 'blocks')])}`);
+  // --dml the same way: a session saved on the browser's page ran with auto
+  const took = (args, ...given) => { const a = parsePlayArgs(['--replay', file, ...given]); takeReplayJpeg(a, J({ args, inputs: [] })); return [a.dml, replayDmlRefusal(file, J({ args, inputs: [] }), a.dml) === null]; };
+  const dmls = [took({}), took({ dml: 'auto' }), took({ dml: 'auto' }, '--dml', 'scene'), took({}, '--dml', 'net')];
+  ok(J(dmls) === J([['scene', true], ['auto', true], ['scene', false], ['net', false]]), `--replay without --dml, and with one the log has not: ${J(dmls)}`);
   const plain = (args) => J({ args, inputs: [] }), logOf = (c3d) => J(player({ c3d }).session_doc()), whyC3d = (text, c3d, f = file) => replayC3dRefusal(f, text, c3d);
   ok(/ran with --c3d model: refused with --c3d stand-in \(give --c3d model\)/.test(whyC3d(logOf('model'), undefined) ?? '') && /ran with --c3d stand-in: refused with --c3d model \(give --c3d stand-in\)/.test(whyC3d(logOf('stand-in'), 'model') ?? ''),
     'the player\'s own session.json under another --c3d is refused, both ways');
@@ -177,6 +183,10 @@ export async function sessionlogUnits() {
   const dspLog = (dsp) => J(player({ dsp }).session_doc()), whyDsp = (text, dsp) => replayDspRefusal(file, text, dsp) ?? '';
   ok(/ran with --dsp model: refused with --dsp stand-in \(give --dsp model\)/.test(whyDsp(dspLog('model'))) && /ran with --dsp stand-in: refused with --dsp model/.test(whyDsp(dspLog('stand-in'), 'model')) && whyDsp(dspLog('model'), 'model') === '' && whyDsp(plain({})) === ''
     && /ran with --dsp model: refused/.test(whyFile({ args: { ...F.SAVED_ARGS, dsp: 'model' } }) ?? ''), 'a session under another --dsp is refused, in both formats');
+  // --dml the same way (what subject detection finds, docs/hle-gaps/4.6.md 4.6.42)
+  const dmlLog = (dml) => J({ args: { ...F.SAVED_ARGS, ...(dml && { dml }) }, inputs: [] }), whyDml = (text, dml) => replayDmlRefusal(file, text, dml) ?? '';
+  ok(/ran with --dml "?net"?: refused with --dml scene \(give --dml net\)/.test(whyDml(dmlLog('net'))) && /ran with --dml "?scene"?: refused with --dml auto \(give --dml scene\)/.test(whyDml(plain({}), 'auto')) && whyDml(dmlLog('auto'), 'auto') === '' && whyDml(plain({})) === '' && whyDml('{', 'net') === '',
+    'a session under another --dml is refused, both ways, and one that names none ran with the scene\'s');
   ok(whyC3d(plain({}), undefined) === null && /ran with --c3d stand-in: refused with --c3d model/.test(whyC3d(plain({}), 'model') ?? ''), 'a log whose args name none ran with the stand-in, and is refused with model');
   ok([undefined, 'model'].every((c) => [['{}', file], ['{', file], [plain({ c3d: 'model' }), 'd/s.jsonl']].every(([x, f]) => whyC3d(x, c, f) === null)), 'a document without args, a malformed one and a session.jsonl are not checked');
   const foreign = { args: { ...F.SAVED_ARGS, c3d: 'native' } };

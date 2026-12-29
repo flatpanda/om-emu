@@ -21,7 +21,7 @@
 //                  (A-VSCHIST-6); they reach CapPlh's four buffers and the GUI draws them as four panels of bars in
 //                  GUI layer 1, white, red, green and blue, each bar ceil(bin * 78 / 32) rows high; the detail view's
 //                  frame composes, with its highlight warning on (test_hilight.mjs)
-//   histEvfSession  the EVF switch under the running histogram (docs/hle-gaps/4.2.md 4.2.7, docs/hle-gaps/4.3.md 4.3.6, docs/hle-gaps/4.3.md 4.3.10): the lab's
+//   histEvfSession  the EVF switch under the running histogram (docs/hle-gaps/4.2.md 4.2.7, docs/hle-gaps/4.3a.md 4.3.6, docs/hle-gaps/4.3a.md 4.3.10): the lab's
 //                  DISPLAY cmd 2 OPEN of the EVF made with a run on (the open of the lab's own switch, camapp 1 and
 //                  2's, and camapp 3's until its switch became the firmware's own): the run that is on ends on the
 //                  TFT's channel, which still runs (the open has changed the opened word and not yet closed the

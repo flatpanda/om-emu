@@ -12,11 +12,12 @@
 //            only as the one before ends
 //   burst    D0DC = 3, a sequential held for 600 ms: every frame to the PC and, equal, on the card, in their order
 //   bracket  D0DC = 1, an AE bracket of three frames
+//   slot2    D0DC = 1, the save slot 2: the JPEG and the element asked for with the form's bit 0x8000 as well
 //   raw      D0DC = 1, RAW + JPEG twice: a JPEG, then an .ORF for each, and one answer for the two; then RAW alone, D0DC = 3
 //   full     (E143, a control) a sequential held until REC_IMAGE gets no image buffer: refused by name
 //   gone     the card taken out: the control ends (C105), the camera stops its controller, an operation is refused; the
 //            row chosen again, a new link and the control once more
-//   node emu/test/test_tetherqueue.mjs [units|card|queue|burst|bracket|raw|full|gone ...]   (OM_EMU_MODEL=E146 for the
+//   node emu/test/test_tetherqueue.mjs [units|card|queue|burst|bracket|slot2|raw|full|gone ...]   (OM_EMU_MODEL=E146 for the
 //   OM-1 II)
 import { showScene } from './testscene.mjs';
 import { open } from './test_ptphost.mjs';
@@ -194,6 +195,17 @@ export async function bracketSession() {
   t.ok(x.end(), `${tag}: the control's end`);
   return t;
 }
+export async function slot2Session() {
+  const t = tester(), { ok } = t, x = await start(1, { set: (s) => s.step('SET:1130=1') }), tag = `the save slot 2, a picture for the PC (${x.MODEL})`, forms = [];
+  const { RECVIEW_REQUEST: R } = await import('../src/lab/camapp.mjs'), ask = x.ca.recview_request.bind(x.ca);
+  x.ca.recview_request = (q, w, ...more) => { const r = ask(q, w, ...more); if (r) { const b = x.lab.sim.read((w[3] >>> 0) + R.form_at, 2); forms.push(b[0] | b[1] << 8); } return r; };
+  x.shoot();
+  const view = await jpegCells(x.host.transact(0x9485).data), image = await jpegCells(x.images()[0][0]);
+  ok(forms.join() === String(R.jpeg | R.second) && view.size === '1024x768' && apart(view.cells, image.cells) < 0.5 && x.ca.recview_images === 1 && x.ca.recview_jpegs === 1, `${tag}: the form ${forms.map(h)}, ${view.size}, ${apart(view.cells, image.cells).toFixed(2)} apart, ${x.ca.recview_images} and ${x.ca.recview_jpegs}`);
+  drain(x, t, tag, (n) => n === 1, false);
+  ok(x.end(), `${tag}: the control's end`);
+  return t;
+}
 export async function rawSession() {
   const t = tester(), { ok } = t, x = await start(1, { set: (s) => s.set_group(QUALITY, [HQ, 1]) }), { s, rec, host } = x, tag = `RAW + JPEG for the PC (${x.MODEL})`;
   x.shoot(); x.shoot();
@@ -239,7 +251,7 @@ export async function goneSession() {
   return t;
 }
 
-export const TETHER_QUEUE = { units: queueUnits, card: cardSession, queue: queueSession, burst: burstSession, bracket: bracketSession, raw: rawSession, full: fullSession, gone: goneSession };
+export const TETHER_QUEUE = { units: queueUnits, card: cardSession, queue: queueSession, burst: burstSession, bracket: bracketSession, slot2: slot2Session, raw: rawSession, full: fullSession, gone: goneSession };
 if (import.meta.url === `file://${process.argv[1]}`) {
   const which = process.argv.slice(2);
   const { partNamed } = await import('./testrun.mjs');

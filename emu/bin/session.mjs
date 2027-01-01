@@ -114,12 +114,13 @@
 // on E147 also c5 and m1 to m5 for its movie modes, or all) and settings-load:FILE (such a text given back to the
 // camera; the record's settings_text.not_taken holds the lines it did not take, in its own words, and
 // other_camera says when the text names another model or version, which is loaded all the same), on E134, E139,
-// E143, E144, E146, E147 and E148, written and read by the firmware's own code (H-SETTEXT),
+// E143, E144, E146, E147 and E148, written and read by the firmware's own code (H-SETTEXT), photo and photo:steps (the
+// settings a photo taken now would be made with, without taking it, host/photosettings.mjs),
 // card-ls, card-get:DOS/PATH=LOCAL, card-put:DOS/PATH=LOCAL (the file as it is on the first slot's card
 // while the camera runs, by taking the card out, writing it and putting it in again), card-photo:LOCAL (a JPEG put there
 // for playback, as bin/card.mjs put --photo makes it, under the next DCF name, which the record's put field gives),
 // exif:DOS/PATH, and the checks expect:gui=NAME (or ~TEXT),
-// expect:mem:ADDR=HEX (or !=HEX), expect:setting:ID=V (or NAME, or !=V), expect:card:DOS/PATH, expect:standin:NAME, expect:exif:DOS/PATH:FIELD=TEXT (or ~TEXT); a card path may end in a
+// expect:mem:ADDR=HEX (or !=HEX), expect:setting:ID=V (or NAME, or !=V), expect:photo:SETTING=V (or !=V), expect:card:DOS/PATH, expect:standin:NAME, expect:exif:DOS/PATH:FIELD=TEXT (or ~TEXT); a card path may end in a
 // pattern with * and ? (the last match by name). Relative LOCAL and FILE paths of the tokens resolve against --out.
 // Traces and stops: trace:PC[,PC...][:stack=N] and trace:mem:ADDR:LEN[:r|w|rw] record each hit in the later steps'
 // records, with N stack words per pc hit (trace:off disarms), a PC@N core N's arrivals alone (0 to 3; a plain PC any

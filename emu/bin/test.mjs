@@ -3593,6 +3593,16 @@ if (take("the OM-5 II's choice screens and viewfinder")) {
   failed.forEach((x) => console.log('  ', x));
   bad += rs.filter((r) => r.status !== 0).length;
 }
+// the settings of a photo without taking it (test_photosettings.mjs): the units on a synthetic image, then the photo
+// tokens on E148 and, against a shot's own record, on E147, in processes of their own
+if (take("photo settings without a shot")) {
+  const { photoSettingsUnits } = await import('../test/test_photosettings.mjs');
+  const u = await photoSettingsUnits();
+  const rs = await Promise.all(['E148', 'E147'].map(async (m) => [m, await spawnPool(process.execPath, [new URL('../test/test_photosettings.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } })]));
+  console.log(`photo settings without a shot: units ${u.checks - u.bad.length}/${u.checks}, ${rs.map(([m, r]) => `${m} ${r.status === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...u.bad, ...rs.flatMap(([m, r]) => (r.status === 0 ? [] : (r.stdout + r.stderr).trim().split('\n').map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += u.bad.length + rs.filter(([, r]) => r.status !== 0).length;
+}
 // a power-on with the first card slot empty and the media status around a removal (test_nocard.mjs): its units, E143
 // here, E147 in a process of its own
 if (take("no card at the start, the media status")) {

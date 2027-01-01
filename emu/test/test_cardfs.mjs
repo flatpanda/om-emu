@@ -37,7 +37,7 @@
 //                   and on the card it saved; its refusals before the server starts)
 //   node emu/test/test_cardfs.mjs [--session]      (the units and bin/card.mjs's tests, or with --session that alone)
 import { SdCard, SECTOR, cardImage, cardFromImage, cardSectors } from '../src/lab/sdcard.mjs';
-import { openCardFs, cardDevice, cardPut, cardFile, withCardFiles, fatStamp, shortName, FIXED_STAMP, CardFsError } from '../src/lab/cardfs.mjs';
+import { openCardFs, cardDevice, cardPut, cardFile, withCardFiles, fatStamp, shortName, longName, shortAlias, FIXED_STAMP, CardFsError } from '../src/lab/cardfs.mjs';
 import { Storage } from '../src/lab/storage.mjs';
 import { FirmwareError } from '../src/lab/hle.mjs';
 import { FatVolume, mbrPartition } from '../refs/fat.mjs';
@@ -59,6 +59,40 @@ const bytes = (n, k = 1) => Uint8Array.from({ length: n }, (_, i) => (i * 7 + k 
 // a test volume's disk as the writer's device
 const diskDevice = (v) => ({ read: v.read, write: (lba, b) => v.disk.set(b, lba * SECTOR) });
 
+// FAT32 long names, read back by refs/fat.mjs, which shares no code with the writer
+function longNames(ok) {
+  const f = buildFat32(), w = openCardFs(diskDevice(f)), vol = () => new FatVolume((lba, n) => f.read(lba, n), f.start);
+  const twelve = 'FILMLOOKBASE.TXT', thirteen = 'E100NIGHT.ISP', long = `${'a long name with every part full '.repeat(3)}.jpeg`;
+  const names = [thirteen, 'E100NIGHTLY.ISP', twelve, 'A.TEXT', 'a+b, [c].x.txt', '.profile', long];
+  names.forEach((n, i) => w.put(`LOOKS/${n}`, bytes(700 + i, i)));
+  let v = vol();
+  const list = v.list(v.find('LOOKS').cluster).slice(2), shorts = list.map((x) => x.short);
+  ok(JSON.stringify(list.map((x) => x.name)) === JSON.stringify(names) && names.every((n, i) => same(v.data(v.find(`LOOKS/${n}`)), bytes(700 + i, i))) && v.check().length === 0,
+    `long names read back with their case (13 characters fill an entry, ${long.length} take ${Math.ceil(long.length / 13)}), the directory grown: ${JSON.stringify(list.map((x) => x.name))}; consistent: ${v.check()}`);
+  ok(JSON.stringify(shorts) === JSON.stringify(['E100NI~1.ISP', 'E100NI~2.ISP', 'FILMLO~1.TXT', 'A~1.TEX', 'A_B__C~1.TXT', 'PROFIL~1', 'ALONGN~1.JPE']), `their short aliases: ${shorts}`);
+  ok(shortAlias('ABCDEFGHI.TXT', (x) => /~\dT/.test(x)) === 'ABCDE~10TXT', 'the tail grows to two digits when ~1 to ~9 are taken');
+  // the same file by its long name in another case and by its alias: replaced in place, one entry, both names kept
+  const count = list.length, one = w.put('LOOKS/e100night.isp', bytes(40, 8)), two = w.put('LOOKS/E100NI~1.ISP', bytes(50, 9));
+  v = vol();
+  const e = v.find(`LOOKS/${thirteen}`);
+  ok(one.replaced && two.replaced && e?.short === 'E100NI~1.ISP' && same(v.data(e), bytes(50, 9)) && v.list(v.find('LOOKS').cluster).length === count + 2 && v.check().length === 0, 'replaced by either name');
+  // a long directory name, and a file deleted by its long name with all its entries
+  w.put('Long Folder Name/Another one/x.bin', bytes(9));
+  w.rm(`LOOKS/${long}`);
+  v = vol();
+  ok(v.find('Long Folder Name/Another one/X.BIN')?.size === 9 && v.find(`LOOKS/${long}`) === null && v.list(v.find('LOOKS').cluster).length === count + 1 && v.check().length === 0,
+    `a long directory name; a long name deleted: ${v.check()}`);
+  // names() gives the short names; a directory with a long name goes with the long names in it
+  ok(JSON.stringify(w.names('LOOKS').map((x) => x.name)) === JSON.stringify(shorts.slice(0, -1)) && w.names('Long Folder Name')[0].name === 'ANOTHE~1', `names(): ${JSON.stringify(w.names('LOOKS'))}, ${JSON.stringify(w.names('Long Folder Name'))}`);
+  const free = v.freeClusters();
+  w.rmtree('long folder NAME');
+  v = vol();
+  ok(v.find('Long Folder Name') === null && v.find('LOOKS')?.dir && v.freeClusters() === free + 3 && v.check().length === 0, `a tree with long names deleted, its three clusters given back: ${v.freeClusters() - free}; ${v.check()}`);
+  // the checksum ties the long name to its short entry: with another one the writer does not take the name
+  const at = f.disk.findIndex((x, i) => x === 0x41 && i % 32 === 0 && f.disk[i + 11] === 0x0f && f.disk[i + 1] === 0x45);
+  f.disk[at + 13] ^= 1;
+  ok(at > 0 && throwsLike(() => w.rm(`LOOKS/${thirteen}`), /no such file/), 'control: a long name whose checksum is not its short entry\'s is not found');
+}
 function fatUnits(ok) {
   const f = buildFat32(), dev = diskDevice(f), vol = () => new FatVolume(f.read, f.start);
   const w = openCardFs(dev), v0 = vol(), free0 = v0.freeClusters();
@@ -118,11 +152,14 @@ function fatUnits(ok) {
   // names Unicode's upper-casing turns into 8.3 ones (sharp s, the fi ligature, long s, dotless i): refused by put and
   // rm, not folded into STRASSE.TXT or FILM.BIN, and not found by the reader under them
   const folds = ['stra\u00dfe.txt', '\ufb01lm.bin', '\u017f.txt', '\u0131.txt'];
-  ok(folds.every((n) => throwsLike(() => w.put(n, a), /not an 8\.3 name/)) && throwsLike(() => w.rm('\ufb01lm.bin'), /not an 8\.3 name/) && same(f.disk, snap)
+  ok(folds.every((n) => throwsLike(() => w.put(n, a), /not a name this writer/)) && throwsLike(() => w.rm('\ufb01lm.bin'), /not a name this writer/) && same(f.disk, snap)
     && vol().find('\ufb01lm.bin') === null && vol().find('stra\u00dfe.txt') === null && vol().find('film.bin')?.size === 10,
     `a name upper-cased into an 8.3 one refused, the volume unchanged, FILM.BIN kept and not found under '\ufb01lm.bin': ${folds.map((n) => { try { return shortName(n); } catch { return 'refused'; } })}`);
-  ok(throwsLike(() => w.put('Long Name.jpg', a), /not an 8\.3 name/) && throwsLike(() => shortName('ABCDEFGHI.TXT'), /8\.3/) && throwsLike(() => shortName('A.TEXT'), /8\.3/) && throwsLike(() => shortName('A B.TXT'), /8\.3/),
-    'a name 8.3 does not take is refused, not shortened');
+  ok(['', 'a:b.txt', 'a?.txt', 'end.', 'end ', ' start', 'x'.repeat(256)].every((n) => throwsLike(() => longName(n), /not a name this writer/))
+    && throwsLike(() => w.put('a*b.txt', a), /not a name this writer/) && same(f.disk, snap), 'a name FAT32 does not take is refused, the volume unchanged');
+  ok(throwsLike(() => shortName('ABCDEFGHI.TXT'), /8\.3/) && throwsLike(() => shortName('A.TEXT'), /8\.3/) && throwsLike(() => shortName('A B.TXT'), /8\.3/),
+    'shortName: a name 8.3 does not take is refused, not shortened');
+  longNames(ok);
   ok(throwsLike(() => w.put('EMPTY/X.TXT', a), /is a file/) && throwsLike(() => w.rm('NONE.TXT'), /no such file/) && throwsLike(() => w.rm('DCIM'), /is a directory/)
     && throwsLike(() => w.put('DCIM', a), /is a directory/) && throwsLike(() => w.rm('NODIR/A.TXT'), /no such directory/) && throwsLike(() => w.put('A/../B', a), /'\.\.'/),
     'a path through a file, a missing file or directory, a directory as a file and .. refused');
@@ -403,7 +440,7 @@ export function cardCliTests() {
     const saved = cardFromImage(new Uint8Array(fs.readFileSync(file))), v = openVolume((lba, n) => saved.read(lba, n));
     ok(v.check().length === 0 && v.find('OM3MOD/DEBUG.TXT')?.size === 5000, `the saved card is consistent: ${v.check()}`);
     // refusals (1) and usage errors (2)
-    const refused = [['put', file, local, 'Long Name.jpg', /not an 8\.3 name/], ['put', file, local, 'stra\u00dfe.txt', /not an 8\.3 name/], ['ls', blank, /the card is blank \(not formatted\): node emu\/bin\/card\.mjs new/], ['put', blank, local, 'A.TXT', /the card is blank/],
+    const refused = [['put', file, local, 'a*b.jpg', /not a name this writer/], ['put', file, local, 'stra\u00dfe.txt', /not a name this writer/], ['ls', blank, /the card is blank \(not formatted\): node emu\/bin\/card\.mjs new/], ['put', blank, local, 'A.TXT', /the card is blank/],
       ['new', file, /exists \(--force/], ['ls', path.join(tmp, 'none.omsd'), /cannot read it \(ENOENT\)/], ['ls', local, /not an OMSD/], ['rm', file, 'DCIM', /is a directory/], ['get', file, 'DCIM', back, /is a directory/],
       // a LOCAL get cannot write: the reason on one line, no Node stack
       ['get', file, 'OM3MOD/DEBUG.TXT', path.join(tmp, 'none', 'x.bin'), /^card\.mjs: .*x\.bin: cannot write it \(ENOENT\)\n$/], ['get', file, 'OM3MOD/DEBUG.TXT', tmp, /^card\.mjs: .*: cannot write it \(EISDIR\)\n$/]];
@@ -483,7 +520,7 @@ export async function cardfsSession() {
       return s.camapp.images.length === 0 && n === 0 ? `refused (the firmware's remaining shots ${n}, no picture)` : null;
     } catch { return null; }
   };
-  const host = bytes(70000, 5);
+  const host = bytes(70000, 5), LONG = 'E100NIGHT.ISP';       // a name past 8.3, as a mod's card folder has them
   // steps 1 to 3 on a blank card of gib GiB (8: SDHC, FAT32; 64: SDXC, the body's choice, exFAT on E143 and E147):
   // {kept: the card as the writer left it before step 3, putName, pic}, or null when the first session made no picture
   const round = (gib) => {
@@ -517,7 +554,7 @@ export async function cardfsSession() {
     // the file (the writer marked it dirty); after the player's power cycle (the hook does not put again) S2's next
     // picture
     let saved = null, put = null;
-    pl = player(withCardFiles({ open: () => card, save: (c) => { saved = cardImage(c); } }, [{ path: 'MISC/HOST.BIN', bytes: host }], { results: (r) => { put = r; } }));
+    pl = player(withCardFiles({ open: () => card, save: (c) => { saved = cardImage(c); } }, [{ path: 'MISC/HOST.BIN', bytes: host }, { path: `MISC/${LONG}`, bytes: bytes(3000, 7) }], { results: (r) => { put = r; } }));
     try {
       pl.open_session();
       ok(put?.[0]?.made?.[0] === 'MISC', `${tag}: the hook put the host's file before the mount: ${JSON.stringify(put)}`);
@@ -526,6 +563,14 @@ export async function cardfsSession() {
       ok(st?.dcf?.folder === 100 && st.dcf.file === 6, `${tag}: the firmware's DCF numbering mount takes the number after the writer's 0005: next ${JSON.stringify(st?.dcf)}`);
       const n = imageCount(pl.session.lab);
       ok(n === 1, `${tag}: the firmware's own image count finds the writer's picture: ${n}`);
+      const sto = pl.session.storage, io = sto.f.fileif;
+      if (io && gib === 8) {      // the firmware's own fopen takes the short alias this writer made, not the long name (X)
+        const open = (name) => sto.fileif(io.open, [sto.cstr(`C:\\MISC\\${name}`), sto.cstr('rb')], 'fopen') >>> 0;
+        const fp = open('E100NI~1.ISP'), none = open('E100NI~2.ISP');
+        ok(fp !== 0 && none === 0, `${tag}: the firmware opens ${LONG} by its alias E100NI~1.ISP (${fp !== 0}), and not an alias that is not there (${none === 0})`);
+        notes.push(`${MODEL}: fopen by the long name ${LONG}: ${open(LONG) ? 'opened' : 'not opened (the firmware finds it by its alias)'}`);
+        if (fp) sto.fileif(io.close, [fp], 'fclose');
+      } else if (!io) notes.push(`${MODEL}: no file layer entries (src/fw/models.mjs card_fs.fileif): ${LONG} not opened by the firmware`);
       pl.close_session();
       const sv = saved && cardFromImage(saved), sf = sv && volOf(sv).find('MISC/HOST.BIN');
       ok(sf && same(volOf(sv).data(sf), host), `${tag}: the host saved the card at the close with the hook's file on it`);

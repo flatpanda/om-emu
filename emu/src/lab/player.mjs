@@ -591,6 +591,7 @@ export class Player {
     this.unwound = false;            // a scripted session ended at a debug stop: nothing of it runs on (card_settle)
     this.opened = false;             // a session was opened (the first one's start is the log's)
     this.patch_tasks = new Set();
+    this.mod_tasks = new Set();                   // H-MODCODE, over every session
     this.rec_ran = new Set();        // the recorder's stand-ins that ran in the closed sessions (rec.mjs): the card keeps their pictures
     this.shadow_ran = false;         // Shadow Adj ran in a closed session (S-SATMAP): the card keeps its files
     this.closed_stand_ins = null;    // the last closed session's stand_ins_in_use()
@@ -810,6 +811,11 @@ export class Player {
     if (this.session?.fwupdate?.running) return null;          // the update's request waits for a reply that never comes (fwupdate.mjs)
     try { return this.app_wait?.blocked() ?? null; } catch (e) { if (!(e instanceof LabError)) throw e; return null; }
   }
+  // the tasks that started in a modification's loaded code (H-MODCODE), as run-time addresses
+  mod_tasks_doc() {
+    for (const t of this.session?.lab?.lt?.mod_tasks ?? []) this.mod_tasks.add(t);
+    return [...this.mod_tasks].map((t) => '0x' + (t >>> 0).toString(16).padStart(8, '0'));
+  }
   // the audit after the bring-up and the tasks the patch made that started (H-PATCHTASK)
   patch_audit_doc() {
     for (const t of this.session?.lab?.lt?.patch_tasks ?? []) this.patch_tasks.add(t);
@@ -1005,6 +1011,7 @@ export class Player {
     if (this.session?.lab?.fw_version !== undefined) used.push('S-FWVERSION');             // the release from the .BIN's block tail (menu.mjs)
     if (this.session?.lab?.sim?.loads) used.push('S-STALERAM');                            // the loaded-ranges mode (sim.mjs)
     if (this.patch_tasks.size || this.session?.lab?.lt?.patch_tasks?.length) used.push('H-PATCHTASK');   // a task a patch overlay made started (kernel.mjs), in any session
+    if (this.mod_tasks_doc().length || this.session?.lab?.mod_flushes?.length) used.push('H-MODCODE');     // a task or a cache flush of code a modification loaded (patchaudit.mjs ModCode)
     if (this.session?.lab?.patch_flushes?.length) used.push('H-PATCHFLUSH');                // a patch overlay's own cache flush answered (menu.mjs K-CFLUSH)
     if (this.session?.lab?.store_log?.crange.size) used.push('K-CRANGE');                    // the kernel's range cache maintenance answered (menu.mjs)
     if (this.session?.lab?.iic_answered) used.push('S-IICWAIT');                            // a body whose firmware waits on the IIC bus

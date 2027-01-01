@@ -4,12 +4,13 @@
 //                    header documentation, and default/choice parity with host/playcli.mjs.
 //   node emu/test/test_session_cli.mjs
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { UsageError } from '../checks/lib/args.mjs';
 import {
   TokenError,
-  CPU2_CHOICES, CAMAPP_CHOICES, PLAY_NATIVE_CHOICES,
+  CPU2_CHOICES, CAMAPP_CHOICES, PLAY_NATIVE_CHOICES, SessionRefused, dirFiles,
   validateCpu2, validateCamapp, validatePlayNative,
 } from '../host/session.mjs';
 
@@ -118,6 +119,23 @@ export function sessionCliUnits() {
     const r = cli(args);
     ok(r.rc === 2 && /OK: not a token/.test(r.err) && !r.lines.length, `CLI valid ${what}: rc ${r.rc} ${r.err.slice(0, 200)}`);
   }
+
+  // --mod-code: its form checked before any lab (exit 2; the range itself, ModCode, in test_patch.mjs); --card-dir's files
+  for (const [arg, re] of [['nonsense', /--mod-code nonsense: 0xLO-0xHI/], ['0x1000', /--mod-code 0x1000: 0xLO-0xHI/]]) {
+    const r = cli(['--mod-code', arg, 'wait:1']);
+    ok(r.rc === 2 && re.test(r.err) && !r.lines.length, `CLI --mod-code ${arg}: rc ${r.rc} ${r.err.slice(0, 200)}`);
+  }
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'om-emu-carddir-'));
+  try {
+    fs.mkdirSync(path.join(tmp, 'OMKIT/APPS'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, 'OMKIT/CORE.BIN'), 'core');
+    fs.writeFileSync(path.join(tmp, 'OMKIT/APPS/A.BIN'), 'a');
+    const got = dirFiles(tmp).map((f) => `${f.path}=${Buffer.from(f.bytes)}`).join();
+    ok(got === 'OMKIT/APPS/A.BIN=a,OMKIT/CORE.BIN=core', `dirFiles lists the files under a folder: ${got}`);
+    fs.symlinkSync('CORE.BIN', path.join(tmp, 'OMKIT/LINK.BIN'));
+    const e = thrown(() => dirFiles(tmp));
+    ok(e instanceof SessionRefused && /OMKIT\/LINK.BIN is neither a file nor a folder/.test(e.message), `dirFiles refuses a link: ${e?.message}`);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 
   return t;
 }

@@ -4,7 +4,8 @@
 // line at the end; the human lines on stderr. The module is host/session.mjs openSession, the supported scripting API
 // (emu/README.md "Scripted sessions").
 //   node emu/bin/session.mjs [--model CODE] [--patch FILE... | --main FILE] [--card FILE] [--no-card] [--card-locked]
-//                            [--card-put DOS/PATH=LOCAL]... [--card-get DOS/PATH=LOCAL]... [--nvram off|FILE]
+//                            [--card-put DOS/PATH=LOCAL]... [--card-dir DIR]... [--card-get DOS/PATH=LOCAL]...
+//                            [--mod-code 0xLO-0xHI]... [--nvram off|FILE]
 //                            [--loaded auto|on|off] [--sec-ready] [--cpu-faults strict|lenient|report] [--strict on|cache|off] [--creative-dial K] [--held KEY]... [--lens KEY|none|list] [--nand extract|bin] [--a15 auto|off|on] [--device tft|evf]
 //                            [--hdmi off|on] [--usb cable|host|storage|charger] [--battery PERCENT[:RATE]|silent|empty] [--rotate auto|off|on] [--cpu2 auto|stand-in|native] [--loader stand-in|native] [--jpeg blocks|full] [--lv-frames auto|off|on] [--speaker-drc off|on] [--af stand-in|native] [--dml scene|net|auto] [--wifi stand-in|native] [--irq any] [--time lab|machine [--insn-ns NS]]
 //                            [--camapp auto|1|2|3] [--play-native auto|on|off] [--lang CODE] [--sleep off|on]
@@ -37,6 +38,7 @@
 // than a camera (15 pictures a second). A weak subject takes up to 11 pictures, 0.7 s, to appear, and lone frames may blink.
 // --lens KEY puts a lens on the mount (play's --lens: a key of --lens list, or a part only one has); --nand bin reads the
 // whole NAND from the model's .BIN, for a record the unpacked extract does not keep (src/fw/nand.mjs).
+// --card-dir puts every file under DIR on the card; --mod-code names RAM a mod loads its own code into (H-MODCODE).
 // --irq any, the default and the only choice, accepts interrupts at every instruction boundary where PSW IE and IM
 // allow it (emu/ARCHITECTURE.md F03; the TB-layout look model, tb, was removed on 2026-12-14).
 // --osd-errors fail, the default, fails a step in which the OSD engine refused a picture (no body's stock screens
@@ -150,7 +152,9 @@ export const SPEC = [
   { opt: '--no-card', type: 'flag', default: false },
   { opt: '--card-locked', type: 'flag', default: false },
   { opt: '--card-put', type: 'str', repeat: true, metavar: 'DOS/PATH=LOCAL' },
+  { opt: '--card-dir', type: 'path', repeat: true, metavar: 'DIR' },          // every file under DIR, at the same path on the card
   { opt: '--card-get', type: 'str', repeat: true, metavar: 'DOS/PATH=LOCAL' },
+  { opt: '--mod-code', type: 'str', repeat: true, metavar: '0xLO-0xHI' },      // RAM a modification loads its code into (H-MODCODE)
   { opt: '--nvram', type: 'str', default: 'off', metavar: 'off|FILE' },
   { opt: '--loaded', type: 'str', choices: ['auto', 'on', 'off'], default: 'auto' },
   { opt: '--cpu-faults', type: 'str', choices: ['strict', 'lenient', 'report'], default: 'lenient' },   // src/core/cpufaults.mjs
@@ -211,12 +215,13 @@ async function main(argv) {
   // the usage checks that need no lab, before any (the controls the model has are checked once the lab is imported)
   if (a.main !== undefined && a.patch.length) a.error('--main and --patch exclude each other (--main is the whole change to the main code block)');
   for (const [opt, list] of [['--card-put', a.card_put], ['--card-get', a.card_get]]) for (const x of list) if (!/^[^=]+=.+$/.test(x)) a.error(`${opt} ${x}: DOS/PATH=LOCAL`);
+  for (const x of a.mod_code) if (!/^0x[0-9a-f]{1,8}-0x[0-9a-f]{1,8}$/i.test(x)) a.error(`--mod-code ${x}: 0xLO-0xHI`);
   tokens.forEach(parseToken);
   const { provision } = await importLab(PROG, new URL('../host/firmware.mjs', import.meta.url).href);     // after takeModel
   if (await provision(PROG, { make: false })) return 1;       // no download here: a model without its blocks is refused
   let s;
   try {
-    s = await openSession({ patch: a.patch, main: a.main, card: a.card, noCard: a.no_card, cardLocked: a.card_locked, cardPut: a.card_put, cardGet: a.card_get, nvram: a.nvram, loaded: a.loaded, cpuFaults: a.cpu_faults, secReady: a.sec_ready, strict: a.strict ?? undefined,
+    s = await openSession({ patch: a.patch, main: a.main, card: a.card, noCard: a.no_card, cardLocked: a.card_locked, cardPut: a.card_put, cardDir: a.card_dir, modCode: a.mod_code, cardGet: a.card_get, nvram: a.nvram, loaded: a.loaded, cpuFaults: a.cpu_faults, secReady: a.sec_ready, strict: a.strict ?? undefined,
       creativeDial: a.creative_dial, held: a.held, lens: a.lens, nand: a.nand, a15: a.a15, device: a.device, hdmi: a.hdmi, usb: a.usb, battery: a.battery, rotate: a.rotate, sleep: a.sleep, heat: a.heat, packTemp: a.pack_temp, cpu2: a.cpu2, loader: a.loader, jpeg: a.jpeg, lvFrames: a.lv_frames, speakerDrc: a.speaker_drc, af: a.af, dml: a.dml, wifi: a.wifi, ble: a.ble, irq: a.irq, time: a.time, insnNs: a.insn_ns ?? null, camapp: a.camapp, playNative: a.play_native, lang: a.lang, osdErrors: a.osd_errors, onReset: a.on_reset, frameErrors: a.frame_errors, maskReport: a.mask_report, imageRequests: a.image_requests, settle: a.settle, out: a.out, tokens, say: err, onRecord: line });
   } catch (e) {
     if (!(e instanceof SessionRefused)) throw e;

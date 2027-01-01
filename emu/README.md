@@ -2008,6 +2008,12 @@ node emu/bin/session.mjs --model E139 --patch ~/.om-emu/thirdparty/E-M1-Miii/mod
   wait:1500 expect:mem:0x606983f9=cbcb
 ```
 
+A file may also be an OMKit platform patch (`release/platforms/<platform>/<firmware>/patch.json`), the edits that put
+OMKit's card loader into the firmware. It is anchored by its component's `payload_sha256_before` and
+`payload_sha256_after`, as a digest-anchored file is; only the main code block (`0x0100`) is taken, and a file that edits
+another component is refused. The code the loader then reads comes from the card: see "A mod that loads its code from the
+card" under Scripted sessions.
+
 The overlay is refused, with the reason and exit 1 before any lab starts, unless every file can be read, every patch
 is well formed, every patch's `old` bytes are the stock block's at its offset, no two patches overlap (across files
 too) and each lies inside what the tool loads (`src/fw/patch.mjs`; debug.mjs loads the main code block alone, so it
@@ -2061,6 +2067,10 @@ name a 32-bit word: the section loader's end words, `sections.ends`):
   lab does not model): no stock task's code is there, so it is a task the patch made. The task runs natively, the
   status's stand-ins list H-PATCHTASK and `patch_audit.tasks` its entries (X: caduceus-om3 v0.27's film loader at E147
   `0x50a6e603`, started at power-on).
+- H-MODCODE (`bin/session.mjs --mod-code 0xLO-0xHI`, `openSession`'s `modCode`): a task start whose entry lies in that
+  RAM range, and a call of the kernel's cache flush that returns there, are taken as the patch's own are. It is for code
+  a mod loads from the card, which no patched byte marks. Without the option both are refused. The summary's
+  `mod_tasks` lists the tasks' entries.
 - H-PATCHFLUSH: a call of the kernel's cache flush whose calling instruction and return address are on patched bytes
   (a stock call followed by a patched instruction does not count) is answered as the stock
   callers the lab lists are (K-CFLUSH returns at once: the lab has no caches, `emu/FIDELITY-NOTES.md` 4.1), where any
@@ -2492,9 +2502,48 @@ session: `UnloadedCode`), an input the player refused or dropped, a failed expec
 `--card-put`, an `--out` it cannot make); 2 a usage error. A failure ends the run: no step after it runs, and nothing is
 retried or swallowed.
 
+**A mod that loads its code from the card.** Put the mod's folder on a formatted card, start its loader from a script,
+and take its log off at the end. OMKit on the OM-5 II (E148), with `CARD` a folder that holds the release's `OMKIT` folder
+and nothing else:
+
+```sh
+node emu/bin/card.mjs new card.omsd --model E148
+node emu/bin/session.mjs --model E148 --patch patch.json --card card.omsd --card-dir CARD \
+    --mod-code 0x6345a000-0x6375a000 --script start.txt 's1 ok ok wait:1500' power:off \
+    --card-get OMKIT/LOG/CORE.LOG=CORE.LOG
+```
+
+`start.txt`, what this body's start does and the lab does not run:
+
+```
+wait:1500
+write:0x61e43b88=00f00000            # the card mounted
+write:0xa26e2694=ff030000            # the boot's sections and stages ready
+write:0xa26e2698=ff030000
+write:0x6084417a=ca77                # skips the wait on the bus buffer's drain, a register the lab does not model
+call:0x605af510:space=runtime        # the loader's hook, which the camera calls from FastEndCb
+wait:3000
+```
+
+- `--card-dir DIR` (repeatable, needs `--card`) puts every file under DIR on the card at the same path, as `--card-put`
+  puts one: names as in "The card's files", a link refused, and a path given twice refused.
+- `--mod-code 0xLO-0xHI` (repeatable, hi exclusive, either DRAM view) names RAM outside the main code block (H-MODCODE,
+  Patch overlays). It is needed when the loaded code starts a task of its own or calls the kernel's cache flush.
+
+A debug core, or one with `[optics] effects = on`, also reads a program of the image engine from the update's blocks at
+its start: job 13's, 1536 bytes at flash `0x44464400`, through the firmware's flash read `0x60179b28` (E148, run-time
+addresses). The unpacked NAND extract has it (S-RESNAND; element 13 of the program table at `0x44300020`; X,
+`test/test_modcode.mjs`).
+
+X (2026-12-24, caduceus-om5 v0.3.0-alpha1, its OMKit core 1.47): the core starts from the card, loads its extension and
+five modules with the effects on, opens Studio from the control panel and logs a clean power-off. Studio's own drawing
+does not show: the lab stands in for the unit it draws with. It starts no task of its own there, so `mod_tasks` is
+empty. The pokes are in the summary's `pokes`. The lab has no caches by default, so a mod whose cache handling is wrong
+still runs here (`--strict cache` has a model of the data cache).
+
 **The scripting contract.** Stable, for projects that script om-emu: the module `host/session.mjs` with
-`openSession(options)` (options `model`, `patch`, `main`, `card`, `noCard`, `cardLocked`, `cardPut`, `cardGet`, `nvram`,
-`loaded`, `creativeDial`, `lens`, `a15`, `device`, `hdmi` (`'off'` or `'on'`), `usb`, `sleep`, `osdErrors`,
+`openSession(options)` (options `model`, `patch`, `main`, `card`, `noCard`, `cardLocked`, `cardPut`, `cardDir`,
+`cardGet`, `modCode`, `nvram`, `loaded`, `creativeDial`, `lens`, `a15`, `device`, `hdmi` (`'off'` or `'on'`), `usb`, `sleep`, `osdErrors`,
 `frameErrors`, `maskReport`, `imageRequests`, `nand`, `settle`, `out`, `tokens`, `say`, `goOn`) and the session's
 `step(token)`, `run(tokens)`, `input(json)`, `status()`, `stopped()` (true when the camera cannot run on: a lab error,
 or a host error inside a call), `summary()` and `close()`; its errors `TokenError` (a usage error) and `SessionRefused`;
@@ -2970,6 +3019,7 @@ firmware finding matched.
 | `node emu/test/test_ruleplaces.mjs` | also in `bin/test.mjs`: the functions and words a rule of `src/fw/facts.mjs` places where the cross-build map has another place, on every body on disk and in the committed table; `bin/xto.mjs`'s answer | the firmware of the bodies on disk |
 | `node emu/test/test_identify.mjs [--units] [--files] [--session]` (`OM_EMU_MODEL=E147` for the OM-3) | what a firmware file is and `--main` on a `.BIN` (Patch overlays). The units (pure, also in both suites above): made-up bodies and containers the test builds, every status with its reason, two bodies with main blocks of one length told apart by the head and the digest where a length-only gate takes either for the other, a failing reader answered, `--main`'s patches from a modified container with what is not applied and its refusals, a release's head and stock block cut or without the resource block answered `unknown`, the lab's gate naming a refused file and passing a reader's own error through unchanged. `--files` (in `bin/test.mjs`): every `MODELS` body's `.BIN` and unpacked block at hand is `stock` (a body without one is a counted skip). `--session` (in `bin/test.mjs` on E143, E147 in a process of its own): `--main` with the stock `.BIN` refused, with a `.BIN` the test makes from it (16 padding bytes changed, written under `~/.cache/om-emu-tmp` and removed) the bare block's records and the stock session's frames, the checksum note present or not, the gate's refusal of both, another body's `.BIN` refused by name | nothing for the units; the `.BIN`s in `fw/`, `fw/old/` or `$OM_FW_DIR` for the rest |
 | `node emu/test/test_fwcheck.mjs [--units] [--session] [--quick] [--bin FILE]` (`OM_EMU_MODEL=E146` or `E147` for those bodies) | also in `bin/test.mjs`, the units in `bin/test-pure.mjs`: the camera's own validation of an update file, its updater's function run natively (`analysis/oly-fw-analysis/README.md` 9): one made-up file per check with the error it answers, the files it takes although a field is wrong, the vendor's `.BIN`, and on E143 the no-op repack, the ND128 candidate and mode 0 up to its first write; `--quick` without the whole files (22 s of CPU each), `--bin FILE` only the answer to that file: exit 0 only where the checks pass and the updater takes a block; an error code, an empty file, a file without a block it knows and one its code stops on exit 1 with the reason. Of a file it takes, a `WARNING` line names each thing the updater does not check that differs from the release: a load address (where it writes the block), the blocks there, bytes after the last, the version. It says nothing about the flash write or the boot | the body's firmware; its `.BIN` for the whole files (else NOT RUN) |
+| `node emu/test/test_modcode.mjs` | also in `bin/test.mjs`: code a mod keeps in RAM past the main block (H-MODCODE) on E147 and E148: a made-up task started by the firmware's kernel, with the range, without it and with a range too short, `--card-dir`'s file on the card; on E148 the program OMKit's core reads from the update's blocks | the bodies' firmware; E148's `.BIN` for the last |
 | `node emu/test/test_fwtools.mjs` | also in both suites above: `tools/olyfw.py` on a cut container, `tools/omfw_download.sh` with a stand-in curl on an HTTP error, a short file and a reply without `file_size`; the scripts of `tools/a53-oracle` on a made-up listing, tree and guest, `run-isc.sh` with a stand-in QEMU | python3 for the first and for `run-isc.sh` (else NOT RUN) |
 | `node emu/test/test_patch.mjs [--session] [--overlay]` (`OM_EMU_MODEL=E139` or `E142` for `--overlay`) | also in `bin/test.mjs`, the units in `bin/test-pure.mjs`: the patch files' reader and its refusals (Patch overlays), patched sessions; with `--overlay` the run-time bytes a change of a stored byte makes | nothing for the reader; the body's firmware |
 | `node emu/test/test_strict_cave.mjs` | the strict mode's `cave-store` class on a synthetic block (firmware-free): the ranges a raised end word gives (a lowered or unchanged one, no loads, no stock image: none), the stores into it aggregated as one finding (sites, first and last, the stock sites, the span, a digest blind to the counts), a stock section's store and a gap's store kept per site as `image-store`, the cap per class, and the controls without an overlay or a stock image (also in `npm test`) | none |

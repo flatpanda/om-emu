@@ -3,10 +3,11 @@
 //   node emu/bin/camrecord.mjs check FILE.json...
 //   node emu/bin/camrecord.mjs compare CAMERA.json EMULATOR.json|CORE.LOG [--tolerance UNIT=N]...
 // CORE.LOG is the log OMKit's core wrote in the lab (session.mjs --card-get OMKIT/LOG/CORE.LOG=FILE): the record's own
-// log lines are looked up in it. It must come from the build the record names; the log does not say which it was.
+// log lines are looked up in it. It must come from the build the record names: the log's banner has the core's version
+// alone, so it is printed on stderr beside the record's build, not judged.
 // No firmware is read. Exit 0: every record is well formed, every observation matches; 1: not so; 2: usage.
 import fs from 'node:fs';
-import { RecordError, checkRecord, compareRecords, measureLike } from '../refs/camrecord.mjs';
+import { RecordError, checkRecord, compareRecords, measureLike, readLog } from '../refs/camrecord.mjs';
 
 const USAGE = 'usage: camrecord.mjs check FILE.json... | compare CAMERA.json EMULATOR.json|CORE.LOG [--tolerance UNIT=N]...';
 class Usage extends Error {}
@@ -40,9 +41,14 @@ function main([cmd, ...rest]) {
   }
   if (cmd !== 'compare' || files.length !== 2) throw new Usage('');
   const camera = load(files[0]);
-  const lab = /\.json$/i.test(files[1]) ? load(files[1]) : measureLike(camera, readText(files[1]), { id: 'lab', source: files[1], date: new Date().toISOString().slice(0, 10) });
+  const log = /\.json$/i.test(files[1]) ? null : readText(files[1]);
+  const lab = log === null ? load(files[1]) : measureLike(camera, log, { id: 'lab', source: files[1], date: new Date().toISOString().slice(0, 10) });
   for (const unit of Object.keys(tolerance)) if (!camera.observations.some((o) => o.unit === unit)) throw new Usage(`--tolerance ${unit}: no observation of ${files[0]} is in ${unit}`);
   const { ok, rows } = compareRecords(camera, lab, { tolerance });
+  if (log !== null) {
+    console.error(`the record's build: ${camera.build?.name ?? 'stock'}`);
+    for (const banner of new Set(readLog(log).map((run) => run[0].text))) console.error(`the log's: ${banner}`);
+  }
   const span = ([a, b], u) => `${a === b ? a : `${a}..${b}`} ${u}`;
   for (const r of rows) {
     const gaps = r.gaps ? `; ${r.gaps} lab run(s) without it` : '';

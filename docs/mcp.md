@@ -56,6 +56,7 @@ The tokens are those of `bin/session.mjs` (`emu/README.md`, "Scripted sessions")
 | `wait:1000` | lab time, in ms |
 | `power:off`, `restart` | a power cycle |
 | `expect:gui~MENU`, `setting:MODE_MOVIE`, `read:0xa32de590:4` | a check, a setting, memory |
+| `photo`, `expect:photo:color_tone=3` | the settings a photo taken now would be made with, without taking it ([photo-settings.md](photo-settings.md)) |
 | `settings-save:all=mine.txt`, `settings-load:mine.txt` | the camera's settings to a text file and back (E143, E146, E147, E134, E139, E144, E148) |
 
 What to know when reading the answers:

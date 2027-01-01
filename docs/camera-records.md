@@ -44,7 +44,8 @@ node emu/bin/camrecord.mjs compare emu/refs/camera/e148-omkit-camera-1.json CORE
 
 `compare` finds the record's log lines in an OMKit `CORE.LOG` written in the lab. For anything else, write the lab's
 measurements as a record with `"on": "emulator"` and the same observation names, and give that file instead. The two
-must be of the same body, firmware and build.
+must be of the same body, firmware and build. A log names only the core's version, so `compare` prints the log's banner
+beside the record's build: check that they agree.
 
 A number matches when every lab value lies in the camera's own range, widened by both resolutions and by the tolerance
 you give. There is no default tolerance: how close is close enough depends on the question. An observation the lab did

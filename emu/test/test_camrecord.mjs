@@ -58,7 +58,7 @@ export function camrecordUnits() {
     const T1 = (n, s) => { const f = path.join(tmp, n); fs.writeFileSync(f, s); return f; };
     const cam = T1('cam.json', JSON.stringify(rec())), good = T1('GOOD.LOG', log([[0, 110]])), off = T1('OFF.LOG', log([[0, 130]])), broken = T1('bad.json', '{}');
     const run = (...a) => { const r = spawnSync(process.execPath, [path.join(EMU, 'bin/camrecord.mjs'), ...a], { encoding: 'utf8' }); return [r.status, r.stdout + r.stderr]; };
-    for (const [args, rc, re] of [[['check', cam], 0, /made-up, camera E148 1.1, 1 observation/], [['check', cam, broken], 1, /bad.json: format/], [['compare', cam, good], 0, /^match +ready/], [['compare', cam, off], 1, /^differs +ready/],
+    for (const [args, rc, re] of [[['check', cam], 0, /made-up, camera E148 1.1, 1 observation/], [['check', cam, broken], 1, /bad.json: format/], [['compare', cam, good], 0, /^match +ready[^]*the record's build: stock\nthe log's: =+ OMKit core 9 =+\n$/], [['compare', cam, off], 1, /^differs +ready/],
       [['compare', cam, off, '--tolerance', 'ms=10'], 0, /^match/], [['compare', cam, off, '--tolerance', 'mm=10'], 2, /no observation .* is in mm/], [['compare', cam], 2, /usage/], [[], 2, /usage/], [['check', path.join(tmp, 'none')], 1, /cannot read/]]) {
       const [status, out] = run(...args);
       ok(status === rc && re.test(out), `camrecord.mjs ${args[0]}: exit ${status}, expected ${rc}: ${out.slice(0, 200)}`);
